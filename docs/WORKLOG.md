@@ -13,6 +13,7 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 - Report expired X access accurately and preserve the original media and privacy when a quoted post becomes a real save. Keep quoted context out of personal totals, search and channels.
 - Bound feed candidates, cover member counts and avoid ranking every reaction twice. See [database measurements](database-performance.md) for the 100,000-save comparison.
 - Patch dependencies and keep runtime data out of standalone builds. Tested invitation and playback flows with synthetic accounts in Chromium and mobile WebKit. Real phones and external proxies need their own check.
+- In review. Update both Linux stages to Node 26.15.0 and enforce Debian security updates during the build and the native smoke test after both image scans caught stale base packages.
 
 ## 2026-11-06 — Send the video from the share card
 

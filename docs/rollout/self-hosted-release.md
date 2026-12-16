@@ -57,16 +57,24 @@ native jobs on the current revision before recommending merge. The required
 `build` status depends on these native builds, avoiding a third app compilation.
 Release PRs use validated version/changelog checks; see [the release flow](../releasing.md).
 
-The image also enforces the October2026 Brotli fixes independently in each
-runtime: Node26.12.1, Debian `libbrotli1 >= 1.1.0-2+deb13u1`, and Python
-Brotli1.2.1 in the downloader virtual environment. The native smoke check
-verifies the installed versions and Python compression/decompression. Updating
-only the OS library does not update Node’s bundled decoder or Python’s wheel.
-See the [Node security release](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases),
+The build and runtime use the same [Node 26.15.0 security release](https://nodejs.org/en/blog/release/v26.15.0/).
+The slim base may predate the latest Debian security packages. Refresh the
+affected packages explicitly and check the [minimum Debian versions](../../scripts/security/check-debian.sh)
+both at build time and inside the finished image. The build mounts that
+script as an input so changing a minimum invalidates the cached install step.
+The December refresh covers [glibc](https://security-tracker.debian.org/tracker/CVE-2026-136270),
+[Zstandard](https://security-tracker.debian.org/tracker/CVE-2026-124851),
+[shadow](https://security-tracker.debian.org/tracker/CVE-2026-150246)
+and [zlib](https://security-tracker.debian.org/tracker/CVE-2026-85091).
+
+Keep independent checks for the three Brotli decoders. Node bundles its own,
+Debian supplies `libbrotli1`, and the downloader uses Python Brotli 1.2.1 in
+its virtual environment. The native smoke check also exercises Python
+compression and decompression. See the [October Node security release](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases),
 [Debian advisory](https://security-tracker.debian.org/tracker/DSA-6582-1) and
-[Python advisory](https://github.com/advisories/GHSA-9v8h-qqgm-4m35). Cached
-layers must be rebuilt when these floors change; the assembled-image scanner
-remains the gate for newly published fixable high/critical advisories.
+[Python advisory](https://github.com/advisories/GHSA-9v8h-qqgm-4m35).
+The assembled-image scanner still blocks newly reported high and critical
+advisories with available fixes.
 
 To repeat full container checks locally after building the selected revision:
 
