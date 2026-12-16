@@ -98,6 +98,29 @@ for (const group of [true, false]) {
         const me = await (await page.request.get('/api/auth/me')).json()
         expect(me.user.username).toBe(username)
         expect(me.isAdmin).toBe(false)
+        if (group) {
+          // Both Web Share Target and the iPhone Shortcut need an explicit
+          // choice, even after the owner approves the new browser.
+          expect(me.user.privateDefault).toBe(true)
+          const writes: string[] = []
+          page.on('request', (request) => {
+            if (request.method() === 'POST' && request.url().endsWith('/api/share/queue'))
+              writes.push(request.url())
+          })
+          const first = 'https://x.com/e2ealice/status/9000000000000000101'
+          const second = 'https://x.com/e2ebob/status/9000000000000000102'
+          await page.goto('/share/receive?text=' + encodeURIComponent('Look ' + first))
+          await expect(page.getByRole('radio', { name: 'Just for me' })).toBeChecked()
+          await expect(page.getByText(first.slice(8), { exact: true })).toBeVisible()
+          await expect(page).toHaveURL(E2E_ORIGIN + '/share/receive')
+          await page.getByText('Your friends', { exact: true }).click()
+          await page.goto('/share/receive#url=' + encodeURIComponent(second))
+          await expect(page.getByText(second.slice(8), { exact: true })).toBeVisible()
+          await expect(page.getByRole('button', { name: 'Save just for me' })).toBeVisible()
+          await expect(page).toHaveURL(E2E_ORIGIN + '/share/receive')
+          await fits(page)
+          expect(writes).toEqual([])
+        }
         expect(pairCalls).toEqual([])
         if (group) expect(counters()).toEqual({ uses: 1, used_by: null })
         else {

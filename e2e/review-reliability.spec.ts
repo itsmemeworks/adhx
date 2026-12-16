@@ -79,7 +79,9 @@ for (const viewport of [
         (v) => v === (window as unknown as { reviewVideo: HTMLVideoElement }).reviewVideo,
       ),
     ).toBe(true)
-    await page.screenshot({ path: `/tmp/adhx-nine-${info.project.name}-${viewport.width}.png` })
+    await page.screenshot({
+      path: info.outputPath(`adhx-nine-${info.project.name}-${viewport.width}.png`),
+    })
     await sheet.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(sheet).toBeHidden()
     await expect.poll(() => video.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(false)

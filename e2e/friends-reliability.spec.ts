@@ -61,7 +61,9 @@ for (const viewport of [
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       viewport.width + 1,
     )
-    await page.screenshot({ path: `/tmp/adhx562-web-${info.project.name}-${viewport.width}.png` })
+    await page.screenshot({
+      path: info.outputPath(`adhx562-web-${info.project.name}-${viewport.width}.png`),
+    })
     await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(dialog).toBeHidden()
     expect(sent).toHaveLength(2)

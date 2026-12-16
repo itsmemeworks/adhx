@@ -1,9 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
+    "jsx": "react-jsx",
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
+    "paths": { "@/*": ["../src/*"] },
     "noEmit": true,
     "esModuleInterop": true,
     "skipLibCheck": true,

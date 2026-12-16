@@ -371,7 +371,8 @@ export async function broadcastAdded(page: Page, added: Record<string, unknown>)
           const delivered = (event as CustomEvent<{ added?: { id?: unknown; platform?: unknown } }>)
             .detail?.added
           if (
-            delivered?.id !== expected.id ||
+            !delivered ||
+            delivered.id !== expected.id ||
             (delivered.platform ?? 'twitter') !== (expected.platform ?? 'twitter')
           ) {
             return
