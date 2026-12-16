@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleName</key>
+	<string>ADHX</string>
+	<key>ADHXJoinHost</key>
+	<string>$(ADHX_JOIN_HOST)</string>
 	<key>ADHXAppGroup</key>
 	<string>group.$(ADHX_BUNDLE_PREFIX)</string>
 	<key>CFBundleURLTypes</key>
@@ -12,6 +16,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>adhx</string>
+				<string>com.adhx.share</string>
 			</array>
 		</dict>
 	</array>

@@ -349,7 +349,7 @@ struct CoverImage: View {
         Theme.placeholder
             .overlay {
                 if let url {
-                    AsyncImage(url: url) { phase in
+                    MediaImage(url: url) { phase in
                         if let image = phase.image { image.resizable().scaledToFill() } else { Theme.placeholder }
                     }
                 }

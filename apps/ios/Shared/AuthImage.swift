@@ -12,17 +12,13 @@ final class AuthImageLoader {
 
     private let cache: NSCache<NSURL, UIImage> = {
         let cache = NSCache<NSURL, UIImage>()
-        cache.countLimit = 300
+        cache.countLimit = 180
+        cache.totalCostLimit = 40 * 1024 * 1024
         return cache
     }()
     private var running: [URL: Task<UIImage?, Never>] = [:]
 
-    private static let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 20
-        config.waitsForConnectivity = false
-        return URLSession(configuration: config)
-    }()
+    private var generation = UUID()
 
     func cached(_ url: URL) -> UIImage? {
         cache.object(forKey: url as NSURL)
@@ -32,37 +28,35 @@ final class AuthImageLoader {
     func image(for url: URL) async -> UIImage? {
         if let hit = cached(url) { return hit }
         if let inFlight = running[url] { return await inFlight.value }
+        let epoch = generation
         let task = Task.detached(priority: .utility) { await AuthImageLoader.fetch(url) }
         running[url] = task
         let image = await task.value
+        guard epoch == generation else { return nil }
         running[url] = nil
-        if let image { cache.setObject(image, forKey: url as NSURL) }
+        if let image {
+            let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 1
+            cache.setObject(image, forKey: url as NSURL, cost: cost)
+        }
         return image
     }
 
     /// Forget everything (a different phone key or server).
     func clear() {
+        generation = UUID()
+        for task in running.values { task.cancel() }
+        running.removeAll()
         cache.removeAllObjects()
     }
 
     private nonisolated static func fetch(_ url: URL) async -> UIImage? {
-        var request = URLRequest(url: url)
+        let client = Store.client()
+        var request = MediaAccess.request(url, server: client?.server, key: client?.key)
         request.setValue("image/*", forHTTPHeaderField: "Accept")
-        if let server = Store.server, sameOrigin(url, server), let key = Store.key {
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await MediaAccess.session.data(for: request),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let image = UIImage(data: data) else { return nil }
         return image.preparingForDisplay() ?? image
-    }
-
-    /// Same scheme, host and port: the key never leaves your ADHX.
-    nonisolated static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
-        func port(_ u: URL) -> Int? { u.port ?? (u.scheme?.lowercased() == "https" ? 443 : 80) }
-        return a.scheme?.lowercased() == b.scheme?.lowercased()
-            && a.host?.lowercased() == b.host?.lowercased()
-            && port(a) == port(b)
     }
 }
 
@@ -95,5 +89,26 @@ struct AuthImage<Placeholder: View>: View {
             loaded = image
             loadedFor = url
         }
+    }
+}
+
+/// Poster and full-screen images use the same memory and credentials as faces.
+struct MediaImage<Content: View>: View {
+    let url: URL?
+    @ViewBuilder var content: (AsyncImagePhase) -> Content
+    @State private var phase: AsyncImagePhase = .empty
+    @State private var forURL: URL?
+
+    var body: some View {
+        content(forURL == url ? phase : .empty)
+            .task(id: url) {
+                forURL = url
+                phase = .empty
+                guard let url else { return }
+                let image = await AuthImageLoader.shared.image(for: url)
+                guard !Task.isCancelled else { return }
+                if let image { phase = .success(Image(uiImage: image)) }
+                else { phase = .failure(URLError(.cannotDecodeContentData)) }
+            }
     }
 }

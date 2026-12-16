@@ -51,6 +51,7 @@ enum KeptFiles {
     /// bytes so far and the bytes expected (0 while unknown), across all files.
     static func download(_ post: PhonePost, server: URL,
                          progress: (@MainActor (Int64, Int64) -> Void)? = nil) async -> Export? {
+        guard let captured = Store.captureConnection(), captured.client.server == server else { return nil }
         let sources = sources(of: post, server: server)
         guard !sources.isEmpty, await !stillKeeping(post) else { return nil }
         let directory = FileManager.default.temporaryDirectory
@@ -77,12 +78,13 @@ enum KeptFiles {
                 }
             }
             defer { watcher?.stop() }
-            guard let from = comps.url,
-                  let (file, response) = try? await URLSession.shared.download(from: from, delegate: watcher)
+            guard captured.isCurrent, let from = comps.url else { return nil }
+            let request = MediaAccess.request(from, server: server, key: captured.client.key)
+            guard let (file, response) = try? await MediaAccess.session.download(for: request, delegate: watcher)
             else { return nil }
             done += (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
             defer { try? FileManager.default.removeItem(at: file) }
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, captured.isCurrent,
                   let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
             let suggested = (response.suggestedFilename as NSString?)?.pathExtension.lowercased() ?? ""
             let ext = suggested.isEmpty ? (source.isVideo ? "mp4" : "jpg") : suggested

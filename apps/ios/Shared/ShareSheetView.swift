@@ -100,7 +100,7 @@ struct ShareSheetScreen: View {
             MessageContent(
                 flow: flow,
                 title: "Connect the app first",
-                message: "Open ADHX Share and sign in with your email, or scan the code in Settings → Phone app on your ADHX.",
+                message: "Open the ADHX app and tap Connect this phone. Once you see your feed, share the post again.",
                 button: "OK",
                 showWordmark: true)
         case .problem(let title, let message):
@@ -222,12 +222,8 @@ private struct ButtonsRow: View {
     var body: some View {
         VStack(spacing: 10) {
             if flow.canSend { SendButton(flow: flow) }
-            HStack(spacing: 10) {
-                Button("Open in ADHX") { flow.openInADHX() }
-                    .buttonStyle(PillButtonStyle(kind: .raised, fontSize: 16, cornerRadius: cardInnerRadius))
-                Button("Done") { flow.requestClose() }
-                    .buttonStyle(PillButtonStyle(kind: .primary, cornerRadius: cardInnerRadius))
-            }
+            Button("Done") { flow.requestClose() }
+                .buttonStyle(PillButtonStyle(kind: .primary, cornerRadius: cardInnerRadius))
         }
     }
 }

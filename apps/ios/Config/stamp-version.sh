@@ -5,6 +5,13 @@
 # working tree had changes. Without tags (a shallow clone) it's the commit.
 set -u
 out="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/build-info.txt"
+# Private TestFlight builds precede a release tag. Show the version testers
+# see in TestFlight, even when the server checkout has uncommitted changes.
+if [ "${ADHX_TESTFLIGHT:-}" = YES ]; then
+  mkdir -p "$(dirname "$out")"
+  printf '%s (%s)' "$MARKETING_VERSION" "$CURRENT_PROJECT_VERSION" > "$out"
+  exit 0
+fi
 git="/usr/bin/git -C ${SRCROOT}"
 described=$($git describe --tags --match 'v[0-9]*' --long --dirty 2>/dev/null) || described=""
 if [ -n "$described" ]; then

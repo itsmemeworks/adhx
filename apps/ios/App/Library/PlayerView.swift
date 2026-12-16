@@ -670,9 +670,18 @@ private struct PostPage: View {
         .padding(.trailing, 12)
     }
 
-    /// Round frosted buttons, 52 across: React, Save, Share, the network, More.
+    /// Sound stays directly on the video, alongside React, Save, Share and More.
     private var rail: some View {
-        VStack(spacing: extras.railSpacing) {
+        VStack(spacing: post.plays ? min(6, extras.railSpacing) : extras.railSpacing) {
+            if post.plays && onScreen {
+                RailButton(accessibility: playback.muted ? "Turn sound on for every video" : "Turn sound off") {
+                    playback.setSound(playback.muted)
+                    say(playback.muted ? "Sound off" : "Sound on for every video")
+                } icon: {
+                    Image(systemName: playback.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 19, weight: .regular))
+                }
+            }
             if let react = extras.react, onScreen {
                 RailButton(on: react.isOpen, accessibility: react.isOpen ? "Close reactions" : "React") {
                     react.toggle()
@@ -854,7 +863,7 @@ private struct MoreSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 if let poster = ADHXClient.resolve(post.posterUrl, against: server) {
-                    AsyncImage(url: poster) { phase in
+                    MediaImage(url: poster) { phase in
                         if let image = phase.image { image.resizable().scaledToFill() } else { Theme.placeholder }
                     }
                     .frame(width: 40, height: 64)
@@ -1399,7 +1408,7 @@ private struct Poster: View {
         // the whole page past the screen and push the caption off it.
         Theme.stage
             .overlay {
-                AsyncImage(url: url) { phase in
+                MediaImage(url: url) { phase in
                     if let image = phase.image {
                         image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
                     } else {
@@ -1436,7 +1445,7 @@ private struct Album: View {
     }
 
     private func photo(_ url: URL) -> some View {
-        AsyncImage(url: url) { phase in
+        MediaImage(url: url) { phase in
             if let image = phase.image {
                 image.resizable().scaledToFit()
             } else if phase.error != nil {
@@ -1809,7 +1818,7 @@ private struct OriginalSheet: View {
     private var avatar: some View {
         Group {
             if let url = avatarURL {
-                AsyncImage(url: url) { phase in
+                MediaImage(url: url) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() } else { mark }
                 }
             } else {

@@ -259,6 +259,7 @@ enum Store {
             lastServer = Links.displayHost(server)
             username = result.username
             phoneName = result.name
+            Prefs.startPrivacy(guest: result.key.hasPrefix("g1_"))
             avatarUrl = nil
             avatarSource = nil
         }
@@ -310,14 +311,24 @@ enum Store {
 enum Prefs {
     private static var d: UserDefaults { AppGroup.defaults }
 
-    /// "Just for me by default": shares from this phone go out with
-    /// `private: true`. The server keeps the same choice for the web
-    /// (`save.privateDefault`) but has no phone route for it yet, so the
-    /// phone keeps its own; off leaves `private` out, so the server's
-    /// choice still applies.
+    /// Start a new guest privately, even if the first profile request is offline.
+    static func startPrivacy(guest: Bool) {
+        d.set(guest, forKey: "justForMeByDefault")
+        d.set(true, forKey: "readServerDefault")
+    }
+
+    /// Read the account default once per new connection. Never overwrite a
+    /// choice made on this phone or reset an existing user's preference.
+    static func seedPrivacy(_ value: Bool) {
+        if d.bool(forKey: "readServerDefault") { justForMeByDefault = value }
+    }
+
     static var justForMeByDefault: Bool {
         get { d.bool(forKey: "justForMeByDefault") }
-        set { d.set(newValue, forKey: "justForMeByDefault") }
+        set {
+            d.set(false, forKey: "readServerDefault")
+            d.set(newValue, forKey: "justForMeByDefault")
+        }
     }
 
     /// Sound for every video: Settings' "Sound on by default", and the

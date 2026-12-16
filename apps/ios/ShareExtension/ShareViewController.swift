@@ -64,7 +64,6 @@ final class ShareViewController: UIViewController {
             }
 
         flow.onFinish = { [weak self] in self?.finish() }
-        flow.onOpen = { [weak self] url in self?.open(url) }
         flow.onSendFiles = { [weak self] files, done in self?.sendFiles(files, done: done) }
 
         let host = UIHostingController(rootView: ShareSheetScreen(flow: flow).preferredColorScheme(.dark))
@@ -117,30 +116,6 @@ final class ShareViewController: UIViewController {
         sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 120,
                                                                  width: 1, height: 1)
         present(sheet, animated: true)
-    }
-
-    /// Share extensions can't call UIApplication.shared; `extensionContext.open`
-    /// only works for some extension types, so fall back to the responder chain.
-    private func open(_ url: URL) {
-        extensionContext?.open(url) { [weak self] opened in
-            guard !opened else { return }
-            DispatchQueue.main.async { self?.openThroughResponderChain(url) }
-        }
-    }
-
-    private func openThroughResponderChain(_ url: URL) {
-        let selector = NSSelectorFromString("openURL:options:completionHandler:")
-        var responder: UIResponder? = self
-        while let current = responder {
-            if current.isKind(of: NSClassFromString("UIApplication")!), current.responds(to: selector) {
-                typealias OpenMethod = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, Any?) -> Void
-                let imp = current.method(for: selector)
-                let method = unsafeBitCast(imp, to: OpenMethod.self)
-                method(current, selector, url as NSURL, NSDictionary(), nil)
-                return
-            }
-            responder = current.next
-        }
     }
 }
 

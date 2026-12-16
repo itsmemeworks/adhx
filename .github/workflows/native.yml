@@ -49,6 +49,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Test private browser sign-in and media access
+        run: |
+          swiftc apps/ios/App/BrowserConnection.swift apps/ios/Shared/MediaAccess.swift apps/ios/Tests/BrowserConnectionTests.swift -o "$RUNNER_TEMP/adhx-sign-in"
+          "$RUNNER_TEMP/adhx-sign-in"
       - name: Test live queue privacy, playback identity and Unicode handling
         run: |
           swiftc apps/ios/Shared/API.swift apps/ios/Shared/FriendsAPI.swift apps/ios/Shared/LiveQueue.swift apps/ios/Tests/LiveReliabilityTests.swift -o "$RUNNER_TEMP/adhx-live-tests"

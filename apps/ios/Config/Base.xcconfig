@@ -8,4 +8,7 @@ ADHX_BUNDLE_PREFIX = com.example.adhxshare
 // Your Apple Developer Team ID (10 characters, from developer.apple.com → Membership).
 DEVELOPMENT_TEAM =
 
+// Optional. A public HTTPS host only. Never put an invite or sign-in link here.
+ADHX_JOIN_HOST =
+
 #include? "Local.xcconfig"

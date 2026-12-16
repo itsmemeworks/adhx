@@ -301,7 +301,7 @@ struct SettingsView: View {
                 .accessibilityValue(settings.members.count > 1 ? "\(settings.members.count - 1) others" : "")
                 divider
             }
-            if settings.people?.canInvite ?? true {
+            if settings.people?.canInvite == true {
                 Button(action: invite) {
                     SettingsRow(title: "Invite someone", subtitle: "Make a link and send it") {
                         EmptyView()

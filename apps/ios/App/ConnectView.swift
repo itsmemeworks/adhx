@@ -1,14 +1,14 @@
 import SwiftUI
 import UIKit
 
-/// Connect to your ADHX: sign in with your email (a 6-digit code), or scan
-/// or type the code from Settings → Phone app.
+/// The approved browser is the first choice. Camera access is strictly opt-in.
 struct ConnectView: View {
     /// How this phone gets in.
-    enum Way { case camera, code, email }
+    enum Way { case browser, camera, code, email }
 
     @EnvironmentObject private var model: AppModel
-    @State private var way: Way = .camera
+    @State private var way: Way = .browser
+    @State private var showMore = false
     @State private var camera = QRScannerView.availability
     @State private var scanNote: String?
 
@@ -23,8 +23,12 @@ struct ConnectView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Theme.bg.ignoresSafeArea())
-        .task {
-            if camera == .undetermined {
+        .onChange(of: model.joinServer) { _, _ in
+            way = .browser
+            showMore = false
+        }
+        .task(id: way) {
+            if way == .camera, camera == .undetermined {
                 camera = await QRScannerView.requestAccess() ? .ready : .denied
             }
         }
@@ -58,7 +62,7 @@ struct ConnectView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Connect to your ADHX")
+                Text(way == .browser ? "Your saves, one tap away." : "Connect to your ADHX")
                     .font(Theme.serif(40))
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
@@ -71,6 +75,8 @@ struct ConnectView: View {
             }
 
             switch way {
+            case .browser:
+                browserPanel
             case .camera:
                 cameraPanel
                 statusRow
@@ -84,14 +90,21 @@ struct ConnectView: View {
             }
 
             VStack(spacing: 10) {
+                if way == .browser && !showMore {
+                    Button("Other ways to connect") { showMore = true }
+                        .frame(minHeight: 44)
+                        .font(Theme.sans(15, .semibold))
+                        .disabled(model.pairing)
+                }
                 ForEach(otherWays, id: \.self) { other in
                     Button(title(other)) {
                         model.pairError = nil
                         scanNote = nil
                         withAnimation(.easeInOut(duration: 0.2)) { way = other }
                     }
-                    .buttonStyle(PillButtonStyle(kind: other == .email ? .primary : .outline, height: 48,
+                    .buttonStyle(PillButtonStyle(kind: other == .browser ? .primary : .outline, height: 48,
                                                  fullWidth: false))
+                    .disabled(model.pairing)
                 }
 
                 Text("The app only talks to your ADHX.")
@@ -106,8 +119,42 @@ struct ConnectView: View {
         .padding(.bottom, 16)
     }
 
+    @ViewBuilder private var browserPanel: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Label("Share a post to ADHX", systemImage: "square.and.arrow.up")
+            Label("Watch it later or send the video", systemImage: "play.rectangle")
+        }
+        .font(Theme.sans(16, .semibold))
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 22).fill(Theme.surface))
+
+        if let server = model.joinServer {
+            VStack(spacing: 12) {
+                Text(Links.displayHost(server))
+                    .font(Theme.sans(14))
+                    .foregroundStyle(Theme.inkSoft)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(model.pairing ? "Connecting…" : "Connect this phone") {
+                    Task { await model.connectFromBrowser() }
+                }
+                .buttonStyle(PillButtonStyle(kind: .primary))
+                .disabled(model.pairing)
+                if let error = model.pairError {
+                    Text(error).font(Theme.sans(15)).foregroundStyle(Theme.warn)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
     private var intro: String {
         switch way {
+        case .browser:
+            return model.joinServer == nil
+                ? "Open ADHX in your usual browser. Once you’re in, choose Settings → Phone app → Connect this phone."
+                : "Open your invite in your usual browser first. Once you can see the feed, confirm your name to connect this phone."
         case .camera:
             return "On your computer, open your ADHX, go to Settings → Phone app and point the camera at the code. Or sign in with your email."
         case .code:
@@ -120,15 +167,17 @@ struct ConnectView: View {
     /// The other ways in, email first.
     private var otherWays: [Way] {
         switch way {
-        case .camera: return [.email, .code]
-        case .code: return [.email, .camera]
-        case .email: return [.camera, .code]
+        case .browser: return showMore ? [.email, .camera, .code] : []
+        case .camera: return [.browser, .email, .code]
+        case .code: return [.browser, .email, .camera]
+        case .email: return [.browser, .camera, .code]
         }
     }
 
     private func title(_ other: Way) -> String {
         switch other {
-        case .camera: return "Scan the code instead"
+        case .browser: return "Use your browser"
+        case .camera: return "Scan a code"
         case .code: return "Type the code instead"
         case .email: return "Sign in with email"
         }
@@ -169,7 +218,7 @@ struct ConnectView: View {
                     Text("Looking for the code…").foregroundStyle(Theme.inkSoft)
                 case .denied:
                     VStack(spacing: 8) {
-                        Text("The camera is off for ADHX Share.").foregroundStyle(Theme.inkSoft)
+                        Text("The camera is off for ADHX.").foregroundStyle(Theme.inkSoft)
                         Button("Turn it on in Settings") {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)

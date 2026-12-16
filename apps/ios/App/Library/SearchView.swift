@@ -627,7 +627,7 @@ struct PostTile: View {
         shape(Theme.surface)
             .overlay {
                 if let poster = ADHXClient.resolve(post.posterUrl, against: server) {
-                    AsyncImage(url: poster) { phase in
+                    MediaImage(url: poster) { phase in
                         if let image = phase.image {
                             image.resizable().scaledToFill()
                         } else if phase.error != nil {

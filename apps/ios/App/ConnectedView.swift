@@ -66,7 +66,7 @@ struct ConnectedView: View {
                     }
                 }
                 .buttonStyle(PillButtonStyle(kind: .primary, height: 56, fontSize: 18))
-                Text("Share from any app to save. Your saves are shared with your people unless you make them just for you.")
+                Text("In X, tap Share, then ADHX. If it’s missing, tap More. Choose Just for me or share with your friends.")
                     .font(Theme.sans(12))
                     .lineSpacing(3)
                     .foregroundStyle(Theme.inkFaint)

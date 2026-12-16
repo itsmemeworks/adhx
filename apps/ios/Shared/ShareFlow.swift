@@ -72,8 +72,6 @@ final class ShareFlow: ObservableObject {
 
     /// Called once the sheet has animated away.
     var onFinish: (() -> Void)?
-    /// Opens a link outside the extension.
-    var onOpen: ((URL) -> Void)?
 
     static let pollInterval: UInt64 = 1_500_000_000
 
@@ -96,12 +94,6 @@ final class ShareFlow: ObservableObject {
     var posterURL: URL? {
         guard let server else { return nil }
         return ADHXClient.resolve(result?.posterUrl, against: server)
-    }
-
-    /// The app, on this post when there is one; never the website.
-    var openURL: URL? {
-        if let r = result, let url = Links.post(platform: r.platform, id: r.id) { return url }
-        return Links.app
     }
 
     var networkName: String { result?.network ?? Network.name(platform) }
@@ -503,11 +495,6 @@ final class ShareFlow: ObservableObject {
         guard !closeRequested else { return }
         closeRequested = true
         sendNote()
-    }
-
-    func openInADHX() {
-        if let url = openURL { onOpen?(url) }
-        requestClose()
     }
 
     /// The sheet has gone; stop polling and hand back to the system.

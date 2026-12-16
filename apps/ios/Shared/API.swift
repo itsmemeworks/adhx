@@ -11,6 +11,7 @@ struct PairResult: Decodable {
 struct MeResult: Decodable {
     let username: String?
     let name: String?
+    var privateDefault: Bool? = nil
     /// Your picture; older servers don't send it.
     let avatarUrl: String?
     /// upload · gob · x · generated (newer servers).
@@ -402,6 +403,15 @@ private struct ErrorBody: Decodable {
 
 // MARK: - Client
 
+/// A redirect must never carry a pairing code, verifier, upload or key.
+final class NoAPIRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 /// Talks to one ADHX server with one phone key.
 struct ADHXClient {
     let server: URL
@@ -423,7 +433,9 @@ struct ADHXClient {
         config.timeoutIntervalForResource = searchTimeout + 5
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: config)
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: NoAPIRedirect(), delegateQueue: nil)
     }()
 
     func pair(code: String, name: String) async throws -> PairResult {

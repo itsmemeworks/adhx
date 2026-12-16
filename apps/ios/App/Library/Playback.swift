@@ -174,7 +174,14 @@ final class Playback: ObservableObject {
             player.replaceCurrentItem(with: nil)
             return
         }
-        let item = AVPlayerItem(url: url)
+        let item: AVPlayerItem
+        if let client = Store.client(), let key = client.key,
+           let cookie = MediaAccess.playbackCookie(for: url, server: client.server, key: key) {
+            let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]])
+            item = AVPlayerItem(asset: asset)
+        } else {
+            item = AVPlayerItem(url: url)
+        }
         item.preferredForwardBufferDuration = 4
         statusWatch = item.observe(\.status) { [weak self] item, _ in
             Task { @MainActor in self?.itemChanged(item, url: url) }
@@ -303,13 +310,11 @@ final class Playback: ObservableObject {
     /// 404 or 410 is gone (with the server's words when it says why);
     /// anything else, or no answer, is the connection.
     private func explain(_ url: URL) async {
-        var request = URLRequest(url: url, timeoutInterval: 10)
+        let client = Store.client()
+        var request = MediaAccess.request(url, server: client?.server, key: client?.key)
+        request.timeoutInterval = 10
         request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
-        // Why it's gone is for members: the key goes only to your own ADHX.
-        if let server = Store.server, AuthImageLoader.sameOrigin(url, server), let key = Store.key {
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await MediaAccess.session.data(for: request),
               let http = response as? HTTPURLResponse, [404, 410].contains(http.statusCode),
               url == currentURL
         else { return }
