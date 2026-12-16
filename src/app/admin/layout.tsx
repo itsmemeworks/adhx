@@ -36,15 +36,16 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   if (!gate.ok) redirect('/settings')
 
   const now = Date.now()
+  const waiting = waitingCount(now)
   const badges = {
-    people: waitingCount(now),
+    people: waiting,
     processing: count(
       sql`SELECT COUNT(*) AS n FROM keep_jobs WHERE status = 'unavailable' AND accepted_at IS NULL`,
     ),
     system: await systemProblems(now),
     // People who joined by a link and wait to be let in (Invites → Waiting for
     // you); an open link needs nothing from you.
-    invites: waitingCount(now),
+    invites: waiting,
   }
   return (
     <AdminShell badges={badges} server={serverInfo()}>

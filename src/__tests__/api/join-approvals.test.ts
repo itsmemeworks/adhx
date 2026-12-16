@@ -216,6 +216,27 @@ describe('Anyone, I approve', () => {
     })
   })
 
+  it('reopens a request and keeps its only session when a friend uses the same link twice', async () => {
+    const { inv } = await pendingJoiner()
+    const { GET, POST } = await import('@/app/invite/[token]/route')
+    const ctx = { params: Promise.resolve({ token: inv.token }) }
+    const url = `${BASE}/invite/${inv.token}`
+    const get = await GET(new NextRequest(url), ctx)
+    expect(get.headers.get('location')).toBe(`${BASE}/invite/waiting`)
+    const retry = await POST(
+      new NextRequest(url, {
+        method: 'POST',
+        headers: { Origin: BASE, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ username: 'another' }),
+      }),
+      ctx,
+    )
+    expect(retry.headers.get('location')).toBe(`${BASE}/invite/waiting`)
+    expect(retry.headers.get('set-cookie')).toBeNull()
+    expect(approvalOf('another')).toBeUndefined()
+    expect((await approvalStatus()).body.username).toBe('ben')
+  })
+
   it('a pending account is signed out everywhere else', async () => {
     await pendingJoiner()
     const { getCurrentUserId } = await import('@/lib/auth/session')

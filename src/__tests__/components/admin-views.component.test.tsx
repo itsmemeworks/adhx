@@ -378,29 +378,139 @@ describe('PostLookup', () => {
 })
 
 describe('InvitesView', () => {
+  const data: InvitesBoard = {
+    mode: 'admin',
+    admins: [face('pete', 'Pete')],
+    requests: [],
+    links: [],
+    groupMaxUses: 25,
+    waiting: 0,
+    used: 0,
+    signIn: {
+      delivery: 'admin',
+      links: [
+        {
+          tokenHash: 'h1',
+          intent: 'signin',
+          face: null,
+          email: 'friend@example.com',
+          url: 'https://adhx.example.com/api/auth/email/callback?token=t',
+          createdAt: new Date(Date.now() - 2 * 60_000).toISOString(),
+          expiresAt: Date.now() + 58 * 60_000,
+        },
+      ],
+    },
+  }
+  function clipboard(reject = false) {
+    const writeText = vi.fn(async (_text: string) => {
+      if (reject) throw new Error('Denied')
+    })
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    return writeText
+  }
+
+  it('copies the original group link twice and never replaces it when copying the message', async () => {
+    const write = clipboard()
+    const url = 'https://join.example/invite/example'
+    const now = new Date()
+    const expiresAt = new Date(+now + 86_400_000)
+    fetchMock.mockImplementation(() =>
+      json({ id: 'group1', url, expiresAt: expiresAt.toISOString() }),
+    )
+    const { rerender } = render(<InvitesView data={data} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Make a group link' }))
+    expect(await screen.findByLabelText('New invitation')).toHaveValue(url)
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ group: true })
+    rerender(
+      <InvitesView
+        data={{
+          ...data,
+          links: [
+            {
+              id: 'group1',
+              code: 'FRND',
+              by: null,
+              createdAt: now.toISOString(),
+              expiresAt: +expiresAt,
+              state: 'waiting',
+              usedBy: null,
+              usedByWaiting: false,
+              group: { joined: 0, maxUses: 25, joinedWaiting: 0 },
+            },
+          ],
+        }}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith(expect.stringContaining('Message me your name')),
+    )
+    expect(write.mock.calls[0]![0]).toContain(url)
+    expect(write.mock.calls[0]![0]).toContain('Just for me')
+    const buttons = screen.getAllByRole('button', { name: 'Copy link' })
+    fireEvent.click(buttons[0]!)
+    fireEvent.click(buttons[1]!)
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(3))
+    expect(write).toHaveBeenLastCalledWith(url)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    rerender(<InvitesView data={{ ...data, links: [] }} />)
+    expect(screen.queryByLabelText('New invitation')).not.toBeInTheDocument()
+  })
+
+  it('only replaces an older invite after confirming it will stop working', async () => {
+    vi.mocked(window.confirm).mockReturnValue(false)
+    render(
+      <InvitesView
+        data={{
+          ...data,
+          links: [
+            {
+              id: 'old',
+              code: 'GONE',
+              by: null,
+              createdAt: new Date().toISOString(),
+              expiresAt: Date.now() + 86400000,
+              state: 'waiting',
+              usedBy: null,
+              usedByWaiting: false,
+              group: null,
+            },
+          ],
+        }}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Replace link' }))
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('old link'))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps a private email confirmation out of the invite card when clipboard permission fails', async () => {
+    clipboard(true)
+    const change = { ...data.signIn.links[0]!, intent: 'change' }
+    render(<InvitesView data={{ ...data, signIn: { delivery: 'admin', links: [change] } }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy confirmation' }))
+    expect(await screen.findByDisplayValue(change.url)).toBeInTheDocument()
+    expect(screen.queryByLabelText('New invitation')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument()
+  })
+
+  it('refreshes a stale waiting list when the admin badge changes', () => {
+    render(<InvitesView data={data} />)
+    window.dispatchEvent(
+      new CustomEvent('adhx:invite-counts', { detail: { joins: 0, signIns: 1 } }),
+    )
+    expect(refresh).not.toHaveBeenCalled()
+    window.dispatchEvent(
+      new CustomEvent('adhx:invite-counts', { detail: { joins: 1, signIns: 1 } }),
+    )
+    expect(refresh).toHaveBeenCalledOnce()
+    window.dispatchEvent(
+      new CustomEvent('adhx:invite-counts', { detail: { joins: 0, signIns: 1, changed: true } }),
+    )
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
   it('holds the sign-in links card where the account menu sends an admin', () => {
-    const data: InvitesBoard = {
-      mode: 'admin',
-      admins: [face('pete', 'Pete')],
-      requests: [],
-      links: [],
-      groupMaxUses: 25,
-      waiting: 0,
-      used: 0,
-      signIn: {
-        delivery: 'admin',
-        links: [
-          {
-            tokenHash: 'h1',
-            face: null,
-            email: 'friend@example.com',
-            url: 'https://adhx.example.com/api/auth/email/callback?token=t',
-            createdAt: new Date(Date.now() - 2 * 60_000).toISOString(),
-            expiresAt: Date.now() + 58 * 60_000,
-          },
-        ],
-      },
-    }
     const { container } = render(<InvitesView data={data} />)
     const anchor = SIGN_IN_LINKS_HREF.split('#')[1]
     const card = container.querySelector(`#${anchor}`) as HTMLElement

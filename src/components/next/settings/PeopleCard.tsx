@@ -404,7 +404,7 @@ export function PeopleCard({
   /** Shared with the page, which shows a link the moment it's made (`NewInviteCard`). */
   invites?: Invites
 }) {
-  const own = useInvites()
+  const own = useInvites(!invites)
   const inv = invites ?? own
   const [modeBusy, setModeBusy] = useState(false)
   const [modeError, setModeError] = useState<string | null>(null)
@@ -440,6 +440,14 @@ export function PeopleCard({
 
   return (
     <SettingsCard id="people" title="Your people" note={`${count} on this server`}>
+      {data.isAdmin && (
+        <a
+          href="/admin/invites"
+          className="flex min-h-11 items-center gap-1 rounded-2xl bg-nx-plate px-4 py-3 text-sm font-bold text-nx-accent"
+        >
+          Invite a group and approve each friend
+        </a>
+      )}
       {data.isAdmin && data.requests && (
         <JoinQueue
           requests={data.requests}

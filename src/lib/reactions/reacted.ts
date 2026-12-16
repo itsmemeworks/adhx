@@ -57,12 +57,21 @@ export async function reactedPosts(
   if (!viewerId) return { items: [], total: 0, nextOffset: null }
   const moderation = readModeratedPostKeys()
   if (!moderation.ok) throw moderation.error
+  // The post index finds each thread's newest visible reaction, breaking
+  // timestamp ties by rowid. Count replies only for the returned page.
   const rows = db.all<Row>(sql`
-    WITH visible AS (
+    WITH latest AS MATERIALIZED (
       SELECT r.rowid AS rid, r.platform, r.post_id, r.created_at
       FROM post_reactions r
       JOIN users u ON u.id = r.user_id
       WHERE NOT EXISTS (SELECT 1 FROM user_bans x WHERE x.user_id = r.user_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM post_reactions newer
+          JOIN users author ON author.id = newer.user_id
+          WHERE newer.platform = r.platform AND newer.post_id = r.post_id
+            AND (newer.created_at, newer.rowid) > (r.created_at, r.rowid)
+            AND NOT EXISTS (SELECT 1 FROM user_bans x WHERE x.user_id = newer.user_id)
+        )
         AND NOT EXISTS (
           SELECT 1 FROM moderated_posts m
           WHERE m.platform = r.platform AND m.bookmark_id = r.post_id AND m.hidden = 1
@@ -76,33 +85,28 @@ export async function reactedPosts(
           SELECT 1 FROM bookmarks b
           WHERE b.platform = r.platform AND b.id = r.post_id AND ${seenBy(viewerId, 'b')}
         )
-    ),
-    ranked AS (
-      SELECT v.*,
-        ROW_NUMBER() OVER (PARTITION BY platform, post_id ORDER BY created_at DESC, rid DESC) AS rn,
-        COUNT(*) OVER (PARTITION BY platform, post_id) AS n
-      FROM visible v
     ), page AS (
-      SELECT ranked.*, COUNT(*) OVER () AS total
-      FROM ranked
-      WHERE rn = 1
-      ORDER BY created_at DESC, rid DESC
+      SELECT * FROM latest ORDER BY created_at DESC, rid DESC
       LIMIT ${limit} OFFSET ${offset}
     )
-    SELECT page.*, r.user_id, r.emoji, r.text,
+    SELECT page.*, totals.total, r.user_id, r.emoji, r.text,
+      (SELECT COUNT(*) FROM post_reactions replies
+       JOIN users author ON author.id = replies.user_id
+       WHERE replies.platform = page.platform AND replies.post_id = page.post_id
+         AND NOT EXISTS (SELECT 1 FROM user_bans x WHERE x.user_id = replies.user_id)
+      ) AS n,
       u.username, u.display_name, u.avatar_url, p.value AS avatar_source
-    FROM page
-    JOIN post_reactions r ON r.rowid = page.rid
-    JOIN users u ON u.id = r.user_id
+    FROM (SELECT COUNT(*) AS total FROM latest) totals
+    LEFT JOIN page ON 1
+    LEFT JOIN post_reactions r ON r.rowid = page.rid
+    LEFT JOIN users u ON u.id = r.user_id
     LEFT JOIN user_preferences p ON p.user_id = r.user_id AND p.key = 'avatarSource'
     ORDER BY page.created_at DESC, page.rid DESC
   `)
-  if (rows.length === 0) {
-    // Past the end: still say how many there are.
-    const total = offset > 0 ? (await reactedPosts(viewerId, 0, 1)).total : 0
-    return { items: [], total, nextOffset: null }
-  }
-  const total = Number(rows[0].total)
+  const total = Number(rows[0]?.total ?? 0)
+  // The left join preserves the count past the end without a second ranking
+  // pass or loading the first post's content.
+  if (rows[0]?.post_id == null) return { items: [], total, nextOffset: null }
   const byKey = new Map(rows.map((r) => [`${r.platform}:${r.post_id}`, r]))
   const loaded = await loadSearchItems(keysToHits([...byKey.keys()]), viewerId)
   const items = loaded.flatMap((item) => {

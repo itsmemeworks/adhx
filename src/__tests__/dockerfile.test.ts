@@ -57,6 +57,25 @@ describe('production container dependencies', () => {
     // architectures; these source guards catch accidental stage inheritance early.
   })
 
+  it('excludes local state and checks the built image input for accidental tracing', () => {
+    const ignore = readFileSync(join(root, '.dockerignore'), 'utf8').split('\n')
+    expect(ignore).toEqual(
+      expect.arrayContaining([
+        'data/',
+        '**/session-secret',
+        '**/yt-dlp-cookies.txt',
+        '.env',
+        '.env.*',
+      ]),
+    )
+    const builder = dockerfile.split('FROM deps AS builder')[1]?.split('FROM deps AS prod-deps')[0]
+    expect(builder).toMatch(
+      /touch data\/trace-check\.db.*data\/session-secret.*data\/yt-dlp-cookies\.txt.*data\/media\/photo\.jpg/,
+    )
+    expect(builder).toContain('test ! -e .next/standalone/data')
+    expect(builder).toContain('test ! -e .next/standalone/.env.production')
+  })
+
   it('keeps the standalone server and non-root runtime', () => {
     expect(dockerfile).toContain('COPY --from=builder /app/.next/standalone ./')
     expect(dockerfile).toContain('COPY --from=runtime-files --chown=nextjs:nodejs /runtime ./')

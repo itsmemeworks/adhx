@@ -1,17 +1,13 @@
 import { postKeyBatches, postKeyWhere } from '@/lib/db/post-keys'
 import { and, eq, like, or } from 'drizzle-orm'
 import { db } from '@/lib/db'
+import { seenBy } from '@/lib/people/savers'
 import { bookmarkLinks, bookmarkMedia, bookmarks, userPreferences } from '@/lib/db/schema'
 import { DEFAULT_FEED_KINDS, FEED_TYPES_KEY, parseFeedTypes, type FeedKind } from './blend'
 
-/**
- * What kind of post each one is, for the feed's "What's in your feed" filter.
- * The same reading as the phone (`toPhonePost`) and search's type filter,
- * judged from any saver's copy: an article (category, or an X article link)
- * first, then a video (sound counts as video), then photos, else text.
- */
-export async function postKinds(keys: string[]): Promise<Map<string, FeedKind>> {
-  const wanted = new Set(keys)
+// Search can match a post under more than one type. The feed selects one
+// predominant type below. Both must use the same visible copies.
+export async function visiblePostMedia(keys: string[], viewerId: string) {
   const video = new Set<string>()
   const photo = new Set<string>()
   const article = new Set<string>()
@@ -24,21 +20,44 @@ export async function postKinds(keys: string[]): Promise<Map<string, FeedKind>> 
           type: bookmarkMedia.mediaType,
         })
         .from(bookmarkMedia)
-        .where(postKeyWhere(bookmarkMedia.platform, bookmarkMedia.bookmarkId, part)),
+        .innerJoin(
+          bookmarks,
+          and(
+            eq(bookmarkMedia.platform, bookmarks.platform),
+            eq(bookmarkMedia.bookmarkId, bookmarks.id),
+            eq(bookmarkMedia.userId, bookmarks.userId),
+          ),
+        )
+        .where(
+          and(
+            postKeyWhere(bookmarkMedia.platform, bookmarkMedia.bookmarkId, part),
+            seenBy(viewerId),
+          ),
+        ),
       db
         .selectDistinct({ platform: bookmarks.platform, id: bookmarks.id })
         .from(bookmarks)
         .where(
           and(
             eq(bookmarks.category, 'article'),
+            seenBy(viewerId),
             postKeyWhere(bookmarks.platform, bookmarks.id, part),
           ),
         ),
       db
         .selectDistinct({ platform: bookmarkLinks.platform, id: bookmarkLinks.bookmarkId })
         .from(bookmarkLinks)
+        .innerJoin(
+          bookmarks,
+          and(
+            eq(bookmarkLinks.platform, bookmarks.platform),
+            eq(bookmarkLinks.bookmarkId, bookmarks.id),
+            eq(bookmarkLinks.userId, bookmarks.userId),
+          ),
+        )
         .where(
           and(
+            seenBy(viewerId),
             postKeyWhere(bookmarkLinks.platform, bookmarkLinks.bookmarkId, part),
             or(
               like(bookmarkLinks.expandedUrl, '%/article/%'),
@@ -50,12 +69,18 @@ export async function postKinds(keys: string[]): Promise<Map<string, FeedKind>> 
     for (const m of media) {
       const key = `${m.platform}:${m.id}`
       if (m.type === 'video' || m.type === 'animated_gif') video.add(key)
-      else photo.add(key)
+      else if (m.type === 'photo') photo.add(key)
     }
     for (const r of [...cats, ...links]) article.add(`${r.platform}:${r.id}`)
   }
+  return { video, photo, article }
+}
+
+/** An article takes priority over video, then photos, then plain text. */
+export async function postKinds(keys: string[], viewerId: string): Promise<Map<string, FeedKind>> {
+  const { video, photo, article } = await visiblePostMedia(keys, viewerId)
   const out = new Map<string, FeedKind>()
-  for (const key of wanted) {
+  for (const key of keys) {
     out.set(
       key,
       article.has(key) ? 'article' : video.has(key) ? 'video' : photo.has(key) ? 'photo' : 'text',

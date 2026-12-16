@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db, runInTransaction } from '@/lib/db'
 import { bookmarks, bookmarkMedia, type NewBookmarkLink } from '@/lib/db/schema'
+import { addTweetMedia } from '@/lib/bookmarks/tweet-media'
 import { upsertBookmarkLinks } from '@/lib/db/bookmark-link-merge'
 import { eq, and } from 'drizzle-orm'
 import { metrics, captureException } from '@/lib/sentry'
@@ -56,26 +57,43 @@ export async function addTweet(
     // Check for duplicate (composite key: userId + platform + tweetId — this
     // endpoint is twitter-only, so filter explicitly to avoid colliding with a
     // numerically-identical id saved from another platform)
-    const existing = await db
-      .select()
-      .from(bookmarks)
-      .where(
-        and(
-          eq(bookmarks.userId, userId),
-          eq(bookmarks.platform, 'twitter'),
-          eq(bookmarks.id, parsed.tweetId),
-        ),
-      )
-      .limit(1)
-
-    if (existing.length > 0) {
+    const key = and(
+      eq(bookmarks.userId, userId),
+      eq(bookmarks.platform, 'twitter'),
+      eq(bookmarks.id, parsed.tweetId),
+    )
+    const readSave = () => db.select().from(bookmarks).where(key).get()
+    const existing = readSave()
+    const firstSave = {
+      source,
+      isPrivate: newSavePrivate(options),
+      note: newSaveNote(options),
+    }
+    if (existing) {
       // Already saved — but the user still acted on it (re-added), so surface it
       // in the Latest pulse. Without this, re-adding a saved tweet is invisible
       // to Trending/Latest (the "missed loop"). De-duped within 60s. Pull the
       // thumbnail from stored media so a saved photo/video tweet still reads
       // rich (getTrendingItems also derives type/cover from the bookmark).
       if (!canSave()) return cancelledSave()
-      const dup = applyRepeatSave(existing[0], options)!
+      // A quote stored alongside its parent has never been saved in its
+      // own right. Promote only that placeholder, respecting today's defaults.
+      const adopted =
+        existing.source === 'quoted'
+          ? db
+              .update(bookmarks)
+              .set({ ...firstSave, processedAt: new Date().toISOString() })
+              .where(and(key, eq(bookmarks.source, 'quoted')))
+              .returning()
+              .get()
+          : undefined
+      const dup =
+        adopted ?? applyRepeatSave(existing.source === 'quoted' ? readSave() : existing, options)
+      if (!dup) return cancelledSave()
+      if (adopted) {
+        metrics.bookmarkAdded(source as 'manual' | 'url_prefix' | 'pwa_share' | 'phone_app')
+        noteSaved([{ platform: 'twitter', postId: parsed.tweetId }])
+      }
       const [firstMedia] = await db
         .select({ previewUrl: bookmarkMedia.previewUrl, originalUrl: bookmarkMedia.originalUrl })
         .from(bookmarkMedia)
@@ -105,9 +123,11 @@ export async function addTweet(
         })
       return NextResponse.json(
         {
-          success: false,
-          isDuplicate: true,
-          message: 'This tweet is already in your bookmarks',
+          success: !!adopted,
+          isDuplicate: !adopted,
+          message: adopted
+            ? 'Tweet added successfully!'
+            : 'This tweet is already in your bookmarks',
           bookmark: dup,
         },
         { status: 200 },
@@ -340,20 +360,24 @@ export async function addTweet(
           createdAt: tweet.created_at ? new Date(tweet.created_at).toISOString() : now,
           processedAt: now,
           category,
-          source, // 'manual' or 'url_prefix'
-          isPrivate: newSavePrivate(options),
-          note: newSaveNote(options),
+          ...firstSave,
           isQuote,
           quoteContext,
           quotedTweetId,
         })
-        .onConflictDoNothing()
+        // A concurrent parent may have brought a quote in during the fetch.
+        .onConflictDoUpdate({
+          target: [bookmarks.userId, bookmarks.platform, bookmarks.id],
+          set: { ...firstSave, processedAt: now, isQuote, quoteContext, quotedTweetId },
+          setWhere: eq(bookmarks.source, 'quoted'),
+        })
         .run()
       const inserted = bookmarkInsert.changes > 0
 
       if (inserted) {
         if (quotedTweetData && shouldInsertQuotedTweet) {
-          db.insert(bookmarks)
+          const context = db
+            .insert(bookmarks)
             .values({
               id: quotedTweetData.id,
               userId,
@@ -372,52 +396,53 @@ export async function addTweet(
             .onConflictDoNothing()
             .run()
 
-          for (const [i, photo] of (quotedTweetData.media?.photos || []).entries()) {
-            db.insert(bookmarkMedia)
-              .values({
-                id: `${quotedTweetData.id}_photo_${i}`,
-                userId,
-                bookmarkId: quotedTweetData.id,
-                mediaType: 'photo',
-                originalUrl: photo.url,
-                width: photo.width,
-                height: photo.height,
-              })
-              .onConflictDoNothing()
-              .run()
-          }
-          for (const [i, video] of (quotedTweetData.media?.videos || []).entries()) {
-            db.insert(bookmarkMedia)
-              .values({
-                id: `${quotedTweetData.id}_video_${i}`,
-                userId,
-                bookmarkId: quotedTweetData.id,
-                mediaType: 'video',
-                originalUrl: video.url,
-                previewUrl: video.thumbnail_url,
-                width: video.width,
-                height: video.height,
-              })
-              .onConflictDoNothing()
-              .run()
+          if (context.changes > 0) {
+            for (const [i, photo] of (quotedTweetData.media?.photos || []).entries()) {
+              db.insert(bookmarkMedia)
+                .values({
+                  id: `${quotedTweetData.id}_photo_${i}`,
+                  userId,
+                  bookmarkId: quotedTweetData.id,
+                  mediaType: 'photo',
+                  originalUrl: photo.url,
+                  width: photo.width,
+                  height: photo.height,
+                })
+                .onConflictDoNothing()
+                .run()
+            }
+            for (const [i, video] of (quotedTweetData.media?.videos || []).entries()) {
+              db.insert(bookmarkMedia)
+                .values({
+                  id: `${quotedTweetData.id}_video_${i}`,
+                  userId,
+                  bookmarkId: quotedTweetData.id,
+                  mediaType: 'video',
+                  originalUrl: video.url,
+                  previewUrl: video.thumbnail_url,
+                  width: video.width,
+                  height: video.height,
+                })
+                .onConflictDoNothing()
+                .run()
+            }
           }
         }
 
-        for (const [i, media] of (tweet.media?.all || []).entries()) {
-          db.insert(bookmarkMedia)
-            .values({
-              id: `${parsed.tweetId}_${i}`,
-              userId,
-              bookmarkId: parsed.tweetId,
-              mediaType: media.type || 'photo',
-              originalUrl: media.url || '',
-              previewUrl: media.thumbnail_url || media.url || '',
-              width: media.width || null,
-              height: media.height || null,
-            })
-            .onConflictDoNothing()
-            .run()
-        }
+        addTweetMedia(
+          userId,
+          parsed.tweetId,
+          (tweet.media?.all ?? []).map((media, i) => ({
+            id: `${parsed.tweetId}_${i}`,
+            userId,
+            bookmarkId: parsed.tweetId,
+            mediaType: media.type || 'photo',
+            originalUrl: media.url || '',
+            previewUrl: media.thumbnail_url || media.url || '',
+            width: media.width || null,
+            height: media.height || null,
+          })),
+        )
       }
 
       // Link enrichment is merge-safe and remains additive when another
@@ -428,17 +453,7 @@ export async function addTweet(
 
     if (inserted === null) return cancelledSave()
     // Fetch the created bookmark
-    const newBookmark = await db
-      .select()
-      .from(bookmarks)
-      .where(
-        and(
-          eq(bookmarks.userId, userId),
-          eq(bookmarks.platform, 'twitter'),
-          eq(bookmarks.id, parsed.tweetId),
-        ),
-      )
-      .limit(1)
+    const newBookmark = readSave()
 
     if (!inserted) {
       return NextResponse.json(
@@ -446,7 +461,7 @@ export async function addTweet(
           success: false,
           isDuplicate: true,
           message: 'This tweet is already in your bookmarks',
-          bookmark: applyRepeatSave(newBookmark[0], options),
+          bookmark: applyRepeatSave(newBookmark, options),
         },
         { status: 200 },
       )
@@ -476,7 +491,7 @@ export async function addTweet(
     return NextResponse.json({
       success: true,
       isDuplicate: false,
-      bookmark: newBookmark[0],
+      bookmark: newBookmark,
       message: 'Tweet added successfully!',
     })
   } catch (error) {

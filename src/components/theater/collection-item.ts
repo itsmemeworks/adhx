@@ -116,7 +116,9 @@ function sourceAlbum(
   const photos = media.filter((m) => m.mediaType === 'photo')
   const photoSlides = platform === 'instagram' && item.category === 'photo' ? media : photos
   return {
-    ...(platform === 'twitter' && videos.length > 1
+    // Saved feed rows have the complete media list. Mark a known single
+    // clip too so the player needn't fetch an external preview to count it.
+    ...(platform === 'twitter' && videos.length > 0
       ? {
           videoCount: videos.length,
           videoPosters: videos.map((m) => m.thumbnailUrl).filter((url): url is string => !!url),

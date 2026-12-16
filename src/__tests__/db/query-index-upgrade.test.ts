@@ -35,6 +35,7 @@ describe('query-index upgrade', () => {
     DROP TABLE post_text_keys;
     DELETE FROM migration_state WHERE key='keyword-rowid-lookup-v1';
     DROP INDEX bookmarks_user_feed_idx;
+    DROP INDEX bookmarks_member_visibility_idx;
     CREATE INDEX bookmarks_user_processed_at_idx ON bookmarks(user_id,processed_at);
     CREATE INDEX idx_bookmarks_user_id ON bookmarks(user_id);
     DROP TRIGGER understanding_last_save_deleted;
@@ -63,6 +64,7 @@ describe('query-index upgrade', () => {
         .all()
         .map((r) => (r as { name: string }).name)
       expect(indexes).toContain('bookmarks_user_feed_idx')
+      expect(indexes).toContain('bookmarks_member_visibility_idx')
       expect(indexes).toContain('post_views_user_seen_idx')
       expect(indexes).toContain('post_views_post_seen_idx')
       expect(indexes).not.toContain('bookmarks_user_processed_at_idx')

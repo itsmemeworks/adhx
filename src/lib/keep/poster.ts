@@ -3,6 +3,7 @@ import { execFile } from 'child_process'
 import sharp from 'sharp'
 import fs from 'fs/promises'
 import path from 'path'
+import { joinRuntimePath } from '../utils/runtime-path'
 import { and, eq } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
 import { bookmarks, keepSettings, keptFiles } from '@/lib/db/schema'
@@ -196,7 +197,7 @@ export function ensurePoster(platform: string, postId: string): Promise<KeptFile
     if (!allowed()) return null
     const video = snapshot(platform, postId, 'video-1')
     if (!video) return null
-    const relative = path.join(path.dirname(video.path), `poster-${randomUUID()}.jpg`)
+    const relative = joinRuntimePath(path.dirname(video.path), `poster-${randomUUID()}.jpg`)
     const out = absolutePath(relative)
     let published = false
     try {
@@ -238,7 +239,7 @@ async function repair(pauseMs: number): Promise<number> {
     const light = await brightness(absolutePath(poster.path))
     if (light === null || light >= DARK_POSTER) continue
     if (!allowed()) return fixed
-    const relative = path.join(path.dirname(poster.path), `poster-${randomUUID()}.jpg`)
+    const relative = joinRuntimePath(path.dirname(poster.path), `poster-${randomUUID()}.jpg`)
     const tmp = absolutePath(relative)
     let published = false
     try {

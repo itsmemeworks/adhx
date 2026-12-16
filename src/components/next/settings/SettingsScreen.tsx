@@ -124,6 +124,7 @@ export function SettingsScreen() {
       setHistory(data.syncs || [])
       setCounts({
         lastSyncAt: data.lastSyncAt ?? null,
+        autoEveryMinutes: data.autoEveryMinutes,
         xSynced: data.xSynced ?? 0,
         xOnAdhx: data.xOnAdhx ?? 0,
         totalBookmarks: data.totalBookmarks ?? 0,
@@ -152,8 +153,13 @@ export function SettingsScreen() {
 
   useEffect(() => {
     void fetchMe()
-    void fetchHistory()
-  }, [fetchMe, fetchHistory])
+  }, [fetchMe])
+
+  const restricted = !!me?.friendGateway
+  const showSync = !!me?.authenticated && !restricted && (me.xConnected || me.xAvailable !== false)
+  useEffect(() => {
+    if (showSync) void fetchHistory()
+  }, [showSync, fetchHistory])
 
   const xConnected = !!me?.xConnected
   useEffect(() => {
@@ -207,9 +213,9 @@ export function SettingsScreen() {
   }, [wantSync, me, cooldown.loaded, cooldown.canSync, sync, router])
 
   const people = usePeople()
-  const invites = useInvites()
+  const invites = useInvites(!!me?.authenticated && !restricted)
   const waiting = people.data?.requests?.length ?? 0
-  const showSync = !!me && (me.xConnected || me.xAvailable !== false)
+
   const sections: {
     href: string
     label: string
@@ -219,10 +225,12 @@ export function SettingsScreen() {
   }[] = [
     { href: '#you', label: 'You', icon: User },
     { href: '#people', label: 'Your people', icon: Users, badge: waiting },
-    { href: '#phone-app', label: 'Phone app', icon: Smartphone },
+    ...(!restricted ? [{ href: '#phone-app', label: 'Phone app', icon: Smartphone }] : []),
     { href: '#preferences', label: 'Watching and reading', icon: BookOpen },
     ...(showSync ? [{ href: '#sync', label: 'Your X bookmarks', icon: Bookmark }] : []),
-    { href: '#danger', label: 'Danger zone', icon: TriangleAlert, danger: true },
+    ...(!restricted
+      ? [{ href: '#danger', label: 'Danger zone', icon: TriangleAlert, danger: true }]
+      : []),
   ]
 
   return (
@@ -286,7 +294,9 @@ export function SettingsScreen() {
               Settings
             </h1>
             <p className="m-0 text-[15px] text-nx-ink/60">
-              You, your people, your phone, and how you watch and read.
+              {restricted
+                ? 'You, your people, and how you watch and read.'
+                : 'You, your people, your phone, and how you watch and read.'}
             </p>
           </div>
 
@@ -334,10 +344,12 @@ export function SettingsScreen() {
                   invites={invites}
                 />
               </div>
-              <div className="flex max-w-[760px] flex-col gap-5">
-                <PhoneAppCard />
-                <AccessKeysCard />
-              </div>
+              {!restricted && (
+                <div className="flex max-w-[760px] flex-col gap-5">
+                  <PhoneAppCard />
+                  <AccessKeysCard />
+                </div>
+              )}
             </>
           )}
 
@@ -354,8 +366,12 @@ export function SettingsScreen() {
               />
             )}
 
-            <IosShortcutSettingsCard />
-            <AndroidSettingsCard />
+            {!restricted && me?.authenticated && (
+              <>
+                <IosShortcutSettingsCard />
+                <AndroidSettingsCard />
+              </>
+            )}
 
             <PreferencesCard />
 
@@ -375,18 +391,20 @@ export function SettingsScreen() {
               </>
             )}
 
-            <DangerZone
-              onCleared={() => {
-                setNotice({
-                  type: 'success',
-                  text: 'Your data is cleared. You’re still signed in.',
-                })
-                setHistory([])
-                setCounts(NO_COUNTS)
-                notifyStatsUpdated()
-              }}
-              onError={(text) => setNotice({ type: 'error', text })}
-            />
+            {!restricted && me?.authenticated && (
+              <DangerZone
+                onCleared={() => {
+                  setNotice({
+                    type: 'success',
+                    text: 'Your data is cleared. You’re still signed in.',
+                  })
+                  setHistory([])
+                  setCounts(NO_COUNTS)
+                  notifyStatsUpdated()
+                }}
+                onError={(text) => setNotice({ type: 'error', text })}
+              />
+            )}
 
             <footer className="flex flex-col items-center gap-2 pt-4 text-[13px] text-nx-ink/45">
               <a

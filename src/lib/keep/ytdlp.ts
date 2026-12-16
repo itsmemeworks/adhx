@@ -2,6 +2,7 @@ import { execFile } from 'child_process'
 import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
+import { joinRuntimePath } from '../utils/runtime-path'
 import { ffmpegPath } from '@/lib/media/ffmpeg'
 import { inBackground } from './background'
 import { maxFileSize, mediaDir, ytdlpCookies, ytdlpCookiesText, ytdlpPath } from './config'
@@ -126,10 +127,10 @@ async function cookiesCopy(): Promise<{ file: string; remove: () => Promise<void
   const pasted = ytdlpCookiesText()
   const source = pasted ? null : ytdlpCookies()
   if (!pasted && !source) return null
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'adhx-cookies-'))
+  const dir = await fs.mkdtemp(joinRuntimePath(os.tmpdir(), 'adhx-cookies-'))
   const remove = () => fs.rm(dir, { recursive: true, force: true })
   try {
-    const file = path.join(dir, 'cookies.txt')
+    const file = joinRuntimePath(dir, 'cookies.txt')
     if (pasted)
       await fs.writeFile(file, pasted.endsWith('\n') ? pasted : `${pasted}\n`, { mode: 0o600 })
     else await fs.copyFile(source!, file)
@@ -197,7 +198,7 @@ async function commonArgs(): Promise<string[]> {
     '--fragment-retries',
     '3',
     '--cache-dir',
-    path.join(mediaDir(), '.cache', 'yt-dlp'),
+    joinRuntimePath(mediaDir(), '.cache', 'yt-dlp'),
     '--ffmpeg-location',
     await ffmpegPath(),
     // YouTube needs a JavaScript runtime for its player challenges; yt-dlp
@@ -267,9 +268,9 @@ export async function ytdlpDownload(
     '--convert-thumbnails',
     'jpg',
     '-o',
-    path.join(dir, `${prefix}%(playlist_index|1)s.%(ext)s`),
+    joinRuntimePath(dir, `${prefix}%(playlist_index|1)s.%(ext)s`),
     '-o',
-    `thumbnail:${path.join(dir, `t%(playlist_index|1)s.%(ext)s`)}`,
+    `thumbnail:${joinRuntimePath(dir, `t%(playlist_index|1)s.%(ext)s`)}`,
     '--print',
     'after_move:filepath',
   ]
@@ -297,7 +298,7 @@ export async function ytdlpDownload(
     const m = path.basename(file).match(/^[av](\d+)\./)
     if (!m) continue
     const index = Number(m[1])
-    const poster = path.join(dir, `t${index}.jpg`)
+    const poster = joinRuntimePath(dir, `t${index}.jpg`)
     results.push({
       index,
       file,

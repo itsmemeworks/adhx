@@ -1,3 +1,4 @@
+import { ownedSave } from '@/lib/people/savers'
 import { postKeyBatches, postKeyWhere } from '@/lib/db/post-keys'
 import { and, count, desc, eq, inArray } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
@@ -80,7 +81,7 @@ function toView(row: AutoChannel): AutoChannelView {
 }
 
 async function saveCount(userId: string): Promise<number> {
-  const [row] = await db.select({ n: count() }).from(bookmarks).where(eq(bookmarks.userId, userId))
+  const [row] = await db.select({ n: count() }).from(bookmarks).where(ownedSave(userId))
   return row?.n ?? 0
 }
 
@@ -89,7 +90,7 @@ async function postVectors(userId: string): Promise<{ keys: string[]; vectors: F
   const saved = await db
     .select({ platform: bookmarks.platform, id: bookmarks.id })
     .from(bookmarks)
-    .where(eq(bookmarks.userId, userId))
+    .where(ownedSave(userId))
     .orderBy(desc(bookmarks.processedAt))
     .limit(MAX_POSTS)
   return meanVectors(saved)
@@ -361,7 +362,7 @@ export async function keepAutoChannel(
     ? await db
         .select({ platform: bookmarks.platform, id: bookmarks.id })
         .from(bookmarks)
-        .where(and(eq(bookmarks.userId, userId), inArray(bookmarks.id, ids)))
+        .where(and(ownedSave(userId), inArray(bookmarks.id, ids)))
     : []
   const ownedKeys = new Set(owned.map((o) => `${o.platform}:${o.id}`))
   let added = 0

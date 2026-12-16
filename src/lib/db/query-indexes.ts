@@ -8,6 +8,7 @@ export const QUERY_INDEX_DDL = `
   CREATE INDEX IF NOT EXISTS bookmarks_shared_recent_idx
     ON bookmarks(processed_at, user_id, platform, id)
     WHERE is_private = 0 AND COALESCE(source, '') != 'quoted';
+  CREATE INDEX IF NOT EXISTS bookmarks_member_visibility_idx ON bookmarks(user_id, is_private, processed_at, source);
   CREATE INDEX IF NOT EXISTS bookmarks_user_feed_idx ON bookmarks(user_id, processed_at DESC, id DESC);
   CREATE INDEX IF NOT EXISTS bookmarks_user_platform_feed_idx ON bookmarks(user_id, platform, processed_at DESC, id DESC);
   CREATE INDEX IF NOT EXISTS bookmark_tags_user_tag_idx ON bookmark_tags(user_id, tag, platform, bookmark_id);

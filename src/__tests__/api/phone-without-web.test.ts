@@ -632,6 +632,25 @@ describe('the reactions feed', () => {
     expect((await GET(phone('/api/app/reacted', null))).status).toBe(401)
   })
 
+  it('uses the latest row for tied times, skips older inserts and keeps the total past the end', async () => {
+    reaction(BEN, 'b', 1, '❤️')
+    reaction(ANA, 'b', 1, '😄')
+    reaction(PETE, 'b', 90, '🔥')
+    testInstance.sqlite
+      .prepare(
+        "UPDATE post_reactions SET created_at = '2030-08-01T01:01:01.001Z' WHERE post_id='b' AND emoji IN ('❤️','😄')",
+      )
+      .run()
+    const key = keyFor(PETE)
+    const { body } = await reacted(key, '?limit=1')
+    expect(body.items[0]).toMatchObject({ id: 'b', reactions: { count: 4, last: { emoji: '😄' } } })
+    expect((await reacted(key, '?offset=20')).body).toMatchObject({
+      total: 3,
+      items: [],
+      nextOffset: null,
+    })
+  })
+
   it('plays posts with reactions, newest reaction first, with the last face', async () => {
     const { status, body, headers } = await reacted(keyFor(PETE))
     expect(status).toBe(200)

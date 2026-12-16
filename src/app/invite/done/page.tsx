@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
-/** Where an invite lands once you've joined: pair your phone, or skip to the feed. */
+/** Where an invite lands once you've joined: go to the feed, or connect the optional phone app. */
 export default async function InviteDonePage() {
   const userId = await getCurrentUserId()
   if (!userId) redirect('/')

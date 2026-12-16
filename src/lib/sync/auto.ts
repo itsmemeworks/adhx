@@ -4,7 +4,9 @@ import { nanoid } from '@/lib/utils'
 import { captureException } from '@/lib/sentry'
 import { claimSync } from '@/lib/sync/claim'
 import { runBookmarkSync } from '@/lib/sync/run'
-import { setting } from '@/lib/settings/value'
+import { autoSyncEveryMinutes } from './config'
+
+export { autoSyncEveryMinutes }
 
 /**
  * The hourly X bookmark sync.
@@ -22,7 +24,6 @@ import { setting } from '@/lib/settings/value'
  * second machine's scheduler.
  */
 
-const DEFAULT_EVERY_MINUTES = 50
 const TICK_MS = 5 * 60 * 1000
 const FIRST_TICK_MS = 60 * 1000
 /** X said the developer app is out of API credits: stop asking for a while. */
@@ -31,14 +32,6 @@ const NO_CREDITS_PAUSE_MS = 6 * 60 * 60 * 1000
 const RATE_LIMIT_PAUSE_MS = 15 * 60 * 1000
 /** People synced per check, so one check can't run for hours. */
 const MAX_PER_TICK = 50
-
-/** Minutes between one person's automatic syncs; 0 turns the job off. */
-export function autoSyncEveryMinutes(): number {
-  const raw = setting('AUTO_SYNC_EVERY_MINUTES')
-  if (raw === null) return DEFAULT_EVERY_MINUTES
-  const n = Number.parseInt(raw, 10)
-  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_EVERY_MINUTES
-}
 
 interface State {
   timer: ReturnType<typeof setInterval> | null

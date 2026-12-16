@@ -1,8 +1,9 @@
 import { postKeyBatches, postKeyWhere } from '@/lib/db/post-keys'
-import { and, eq, like, or, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
-import { bookmarkLinks, bookmarkMedia, bookmarks, postEmbeddings } from '@/lib/db/schema'
-import { seenBy } from '@/lib/people/savers'
+import { visiblePostMedia } from '@/lib/feed/kinds'
+import { bookmarks, postEmbeddings } from '@/lib/db/schema'
+import { ownedSave, seenBy } from '@/lib/people/savers'
 import { readModeratedPostKeys } from '@/lib/admin/moderation'
 import { SEMANTIC_MODEL_VERSION, type UnderstandingKind } from './config'
 import { queryPrompt } from './documents'
@@ -140,7 +141,7 @@ async function savedKeys(userId: string): Promise<Set<string>> {
   const rows = await db
     .select({ platform: bookmarks.platform, id: bookmarks.id })
     .from(bookmarks)
-    .where(eq(bookmarks.userId, userId))
+    .where(ownedSave(userId))
   return new Set(rows.map((r) => `${r.platform}:${r.id}`))
 }
 
@@ -168,51 +169,9 @@ export async function publishable(keys: string[], viewerId = ''): Promise<Set<st
   return ok
 }
 
-/** Which posts match a content type, judged from any saver's copy (content is shared). */
-async function ofType(keys: string[], type: SearchType): Promise<Set<string>> {
+async function ofType(keys: string[], type: SearchType, viewerId: string): Promise<Set<string>> {
   if (type === 'all') return new Set(keys)
-  const video = new Set<string>()
-  const photo = new Set<string>()
-  const article = new Set<string>()
-  for (const part of postKeyBatches(keys)) {
-    const [media, cats, links] = await Promise.all([
-      db
-        .selectDistinct({
-          platform: bookmarkMedia.platform,
-          id: bookmarkMedia.bookmarkId,
-          type: bookmarkMedia.mediaType,
-        })
-        .from(bookmarkMedia)
-        .where(postKeyWhere(bookmarkMedia.platform, bookmarkMedia.bookmarkId, part)),
-      db
-        .selectDistinct({ platform: bookmarks.platform, id: bookmarks.id })
-        .from(bookmarks)
-        .where(
-          and(
-            eq(bookmarks.category, 'article'),
-            postKeyWhere(bookmarks.platform, bookmarks.id, part),
-          ),
-        ),
-      db
-        .selectDistinct({ platform: bookmarkLinks.platform, id: bookmarkLinks.bookmarkId })
-        .from(bookmarkLinks)
-        .where(
-          and(
-            postKeyWhere(bookmarkLinks.platform, bookmarkLinks.bookmarkId, part),
-            or(
-              like(bookmarkLinks.expandedUrl, '%/article/%'),
-              like(bookmarkLinks.expandedUrl, '%/i/article/%'),
-            ),
-          ),
-        ),
-    ])
-    for (const m of media) {
-      const key = `${m.platform}:${m.id}`
-      if (m.type === 'video' || m.type === 'animated_gif') video.add(key)
-      else if (m.type === 'photo') photo.add(key)
-    }
-    for (const r of [...cats, ...links]) article.add(`${r.platform}:${r.id}`)
-  }
+  const { video, photo, article } = await visiblePostMedia(keys, viewerId)
   return new Set(
     keys.filter((k) => {
       if (type === 'videos') return video.has(k)
@@ -402,6 +361,7 @@ async function allowedOnly<T extends { key: string }>(
     const allowed = await ofType(
       out.map((r) => r.key),
       opts.type,
+      opts.userId,
     )
     out = out.filter((r) => allowed.has(r.key))
   }

@@ -265,6 +265,7 @@ export interface InvitesBoard {
     delivery: string | null
     links: {
       tokenHash: string
+      intent: string
       face: Face | null
       email: string
       url: string
@@ -363,6 +364,7 @@ export function invitesBoard(now = Date.now()): InvitesBoard {
       delivery,
       links: pending.map((p) => ({
         tokenHash: p.tokenHash,
+        intent: p.intent,
         face: ownerFaces.get(emailOwners.get(p.email.toLowerCase()) ?? '') ?? null,
         email: p.email,
         url: p.url,

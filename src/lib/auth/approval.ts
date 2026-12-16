@@ -1,3 +1,4 @@
+import { notifyInviteChange } from '@/lib/admin/invite-events'
 import { and, eq, sql } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
 import { invites, userIdentities, users } from '@/lib/db/schema'
@@ -95,7 +96,15 @@ export function listJoinRequests(
 
 /** How many people are waiting right now (not snoozed): the badge on Your people. */
 export function waitingCount(now = Date.now()): number {
-  return listJoinRequests({}, now).length
+  const row = db.get<{ total: number }>(sql`
+    SELECT COUNT(*) AS total
+    FROM users u
+    JOIN user_identities ui ON ui.user_id = u.id AND ui.provider = 'invite'
+    WHERE u.approval = 'pending'
+      AND (u.approval_snoozed_until IS NULL OR u.approval_snoozed_until <= ${now})
+      AND NOT EXISTS (SELECT 1 FROM user_bans b WHERE b.user_id = u.id)
+  `)
+  return row?.total ?? 0
 }
 
 export type DecideResult =
@@ -113,7 +122,7 @@ export function decideJoinRequest(
   actorUserId: string,
   now = Date.now(),
 ): DecideResult {
-  return runInTransaction((): DecideResult => {
+  const result = runInTransaction((): DecideResult => {
     const target = db
       .select({ userId: users.id, username: users.username })
       .from(userIdentities)
@@ -144,6 +153,8 @@ export function decideJoinRequest(
     })
     return { ok: true, approval }
   })
+  if (result.ok) notifyInviteChange()
+  return result
 }
 
 /**

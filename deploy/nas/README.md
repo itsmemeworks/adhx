@@ -27,13 +27,14 @@ port to try it), and a few GB of disk to start.
    for a proxy on the host, or [this directory's](docker-compose.yml) for a
    proxy running in Docker (see [Choose how your proxy reaches the app](#choose-how-your-proxy-reaches-the-app)).
 2. Copy [`.env.example`](.env.example) to `.env` beside the Compose file and
-   set at least `ADHX_IMAGE`, `NEXT_PUBLIC_APP_URL`, `SESSION_SECRET`
-   (`openssl rand -base64 32`) and `ALLOWED_EMAILS`. The container-proxy
+   set `ADHX_IMAGE`, `NEXT_PUBLIC_APP_URL` and a stable `SESSION_SECRET`
+   (`openssl rand -base64 32`). Leave `ALLOWED_EMAILS` empty for invitation-only
+   registration on a fresh installation. The container-proxy
    layout also needs `ADHX_DATA_DIR` and `ADHX_PROXY_NETWORK`.
 3. `docker compose config --quiet && docker compose up -d`
-4. Open your HTTPS address and ask for a sign-in link with your email. Read
-   it from `docker compose logs adhx`, open it and press **Sign in**. You're
-   the first admin.
+4. Read the private setup code from `docker compose logs adhx | grep setup`
+   or your configured `SETUP_CODE`. Open `/setup` on your final HTTPS address,
+   enter that code and your email, then choose your name. You're the owner.
 5. Save a video, watch it play, and search for something in it. Then read
    [Resource and storage controls](#resource-and-storage-controls) before
    pointing a 10,000-bookmark X import at a small NAS.
@@ -94,6 +95,9 @@ For the container-proxy example, copy this directory's `.env.example` to
 - `ADHX_DATA_DIR`: an absolute, private data-folder path writable by UID 1001.
 - `ADHX_PROXY_NETWORK`: your existing proxy's Docker network name.
 - `NEXT_PUBLIC_APP_URL`: the final address, such as `https://adhx.example.com`.
+- `FRIENDS_URL` is optional. Set it only when a separate gateway already
+  protects web invitations, sessions and files. It changes the address on
+  invitation links only. See [Sharing without a VPN](../../docs/self-hosting.md#sharing-without-a-vpn).
 - `SESSION_SECRET`: generate a random value once with `openssl rand -base64 32`
   and keep it private and stable. Changing it signs out browsers.
 - `ALLOWED_EMAILS`: who can create accounts by email. Empty means nobody new
@@ -175,13 +179,17 @@ docker compose config --quiet
 docker compose up -d
 ```
 
-Migrations run on startup. With the default `EMAIL_LINKS_TO_ADMIN=1`, request
-a sign-in link using your email, read it privately from `docker compose logs
-adhx`, then open it and press **Sign in** to become the first admin. Later invited users' links wait
-on the admin page for you to hand over. These links last 60 minutes; recipients
-open them and press **Sign in** in their normal browser. The one-minute resend
-countdown does not expire a link. To deliver links by email, configure
-SMTP or Resend instead; see [Sign-in links](../../docs/self-hosting.md#sign-in-links).
+Migrations run on startup. Claim a fresh server with its setup code first.
+Keep the setup link and logs private. Check **Admin → System** for the
+effective email sign-up setting, especially after upgrading an older server.
+
+Choose **Admin → Invites → Make a group link** to approve each new member.
+Send the message privately. Check the chosen name with the person, then
+choose **Let them in**. With the default `EMAIL_LINKS_TO_ADMIN=1`, subsequent
+email sign-in links wait on the admin page for you to pass on. These links
+last 60 minutes. Recipients open them and press **Sign in** in their normal
+browser. The resend countdown does not expire a link. For SMTP or Resend see
+[Sign-in links](../../docs/self-hosting.md#sign-in-links).
 
 Check the final HTTPS URL and database health, owner sign-in and an invited
 account, a saved video and seek operation, a picture album and search by

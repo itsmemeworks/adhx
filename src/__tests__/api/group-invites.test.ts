@@ -26,7 +26,11 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/auth/session', async () => {
   const actual = await vi.importActual<typeof import('@/lib/auth/session')>('@/lib/auth/session')
-  return { ...actual, getCurrentUserId: vi.fn(() => Promise.resolve(mockUserId)) }
+  return {
+    ...actual,
+    getCurrentUserId: vi.fn(() => Promise.resolve(mockUserId)),
+    getWaitingAccount: async () => null,
+  }
 })
 
 vi.mock('@/lib/email/magic-link', () => ({
@@ -199,6 +203,8 @@ describe('group links', () => {
     expect(full.status).toBe(410)
     expect(await full.text()).toContain('Everyone this link was for has joined')
     expect(user('eve')).toBeUndefined()
+    const { renewInviteLink } = await import('@/lib/auth/invites')
+    expect(renewInviteLink(body.id, ADMIN, true)).toBeNull()
     expect((await openInvite(token)).status).toBe(410)
   })
 
@@ -211,6 +217,7 @@ describe('group links', () => {
       params: Promise.resolve({ id: first.body.id }),
     })
     expect(cancelled.status).toBe(200)
+    mockUserId = null
     expect((await join(first.token, 'dev')).status).toBe(410)
     expect(user('cleo')?.approval).toBe('pending')
 

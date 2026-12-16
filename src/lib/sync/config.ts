@@ -1,3 +1,15 @@
+import { setting } from '@/lib/settings/value'
+
+const DEFAULT_EVERY_MINUTES = 50
+
+/** Minutes between one person's automatic syncs; 0 turns the job off. */
+export function autoSyncEveryMinutes(): number {
+  const raw = setting('AUTO_SYNC_EVERY_MINUTES')
+  if (raw === null) return DEFAULT_EVERY_MINUTES
+  const n = Number.parseInt(raw, 10)
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_EVERY_MINUTES
+}
+
 /**
  * Sync Configuration
  *

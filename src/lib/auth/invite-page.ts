@@ -36,6 +36,15 @@ export function inviteProblemPage(problem: InviteProblem): NextResponse {
   })
 }
 
+export function alreadyJoinedPage(username?: string): NextResponse {
+  return scriptFreePage({
+    title: 'You’re already in.',
+    content: `<p>You’re signed in here${username ? ` as @${escapeHtml(username)}` : ''}. This invite is for someone new.</p>
+      <a class="button" href="/">Go to the feed</a>
+      <p class="note">Sharing a device? Open the invite in the other person’s usual browser.</p>`,
+  })
+}
+
 /** Any text error that isn't about the invite itself (a refused form post). */
 export function inviteErrorPage(message: string, status: number): NextResponse {
   return scriptFreePage({
@@ -57,7 +66,6 @@ export function inviteJoinPage(options: {
   inviterUsername?: string
   name: string
   error?: string
-  signedInAs?: string | null
   /** A group link: they wait for an admin after picking a name. */
   group?: boolean
   status?: number
@@ -65,9 +73,6 @@ export function inviteJoinPage(options: {
   const error = options.error
     ? `<p role="alert" id="name-error" class="hint">${escapeHtml(options.error)}</p>`
     : `<p class="hint" id="name-hint">3 to ${USERNAME_MAX_LENGTH} letters, numbers or _. It’s how your lot will see you.</p>`
-  const signedIn = options.signedInAs
-    ? `<p class="note">You’re signed in here as @${escapeHtml(options.signedInAs)}. Joining switches this browser to your new name.</p>`
-    : ''
   const inviter = escapeHtml(options.inviter)
   const initial = escapeHtml(Array.from(options.inviter.trim())[0]?.toUpperCase() ?? '?')
   return scriptFreePage({
@@ -85,7 +90,8 @@ export function inviteJoinPage(options: {
          options.group
            ? `No password, no email needed. Once you’ve picked a name, ${inviter} lets you in.`
            : 'No password, no email needed. This link works once and lasts 7 days.'
-       }</p>${signedIn}`,
+       }</p>
+       <p class="note">Use your usual browser. It keeps you signed in. Everyone here can see your saves and notes unless you choose Just for me.</p>`,
     status: options.status,
   })
 }

@@ -186,6 +186,17 @@ describe('API: /api/auth/me', () => {
     await testInstance.db.insert(schema.users).values([
       { id: 'admin-1', username: 'owner', role: 'admin' },
       { id: 'friend-1', username: 'sam' },
+      { id: 'waiting-1', username: 'lee', approval: 'pending' },
+      {
+        id: 'snoozed-1',
+        username: 'matt',
+        approval: 'pending',
+        approvalSnoozedUntil: Date.now() + 60_000,
+      },
+    ])
+    await testInstance.db.insert(schema.userIdentities).values([
+      { userId: 'waiting-1', provider: 'invite', providerId: 'inv_first' },
+      { userId: 'snoozed-1', provider: 'invite', providerId: 'inv_later' },
     ])
     const later = Date.now() + 10 * 60_000
     const hold = async (tokenHash: string, email: string, usedAt: string | null) => {
@@ -207,10 +218,12 @@ describe('API: /api/auth/me', () => {
     const { GET } = await import('@/app/api/auth/me/route')
 
     mockSession = { userId: 'admin-1', username: 'owner' }
-    expect((await (await GET()).json()).waitingSignIns).toBe(2)
+    expect(await (await GET()).json()).toMatchObject({ waitingSignIns: 2, waitingJoins: 1 })
 
     mockSession = { userId: 'friend-1', username: 'sam' }
-    expect((await (await GET()).json()).waitingSignIns).toBeUndefined()
+    const friend = await (await GET()).json()
+    expect(friend.waitingSignIns).toBeUndefined()
+    expect(friend.waitingJoins).toBeUndefined()
 
     vi.stubEnv('EMAIL_LINKS_TO_ADMIN', '')
     mockSession = { userId: 'admin-1', username: 'owner' }

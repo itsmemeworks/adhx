@@ -29,6 +29,9 @@ export interface AuthMe {
   /** The server has X app keys, so X can be linked for bookmarks. */
   xAvailable?: boolean
   isAdmin?: boolean
+  waitingJoins?: number
+  waitingSignIns?: number
+  friendGateway?: boolean
 }
 
 // Module-level cache + in-flight dedupe so every mounted consumer shares one

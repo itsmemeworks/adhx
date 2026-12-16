@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { describe, it, expect, vi } from 'vitest'
+import { invalidateAuthMe } from '@/components/auth/useAuthMe'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { AccountMenu, SIGN_IN_LINKS_HREF, SYNC_HREF } from '@/components/next/AccountMenu'
 
@@ -21,6 +22,36 @@ function mockMe(xConnected: boolean, xAvailable = true) {
 }
 
 describe('AccountMenu', () => {
+  beforeEach(() => invalidateAuthMe())
+
+  it('shares initial account discovery and points an admin to waiting friends', async () => {
+    global.fetch = vi.fn(async () =>
+      Response.json({
+        authenticated: true,
+        isAdmin: true,
+        user: { id: 'a' },
+        waitingJoins: 2,
+        waitingSignIns: 1,
+      }),
+    ) as typeof fetch
+    render(
+      <>
+        <AccountMenu />
+        <AccountMenu />
+      </>,
+    )
+    const buttons = await screen.findAllByRole('button', {
+      name: 'Your account, 2 friends waiting, 1 sign-in link waiting',
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(buttons[0]).toHaveTextContent('3')
+    fireEvent.click(buttons[0]!)
+    expect(screen.getByRole('menuitem', { name: '2 friends waiting' })).toHaveAttribute(
+      'href',
+      '/admin/invites#waiting',
+    )
+  })
+
   it('sends Sync X bookmarks to the X card in Settings', async () => {
     mockMe(true)
     render(<AccountMenu />)

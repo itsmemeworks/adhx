@@ -62,5 +62,5 @@ export const POST = withAuth(async (req: NextRequest, userId: string) => {
     )
   }
 
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, delivery: result.delivery ?? 'email' })
 })

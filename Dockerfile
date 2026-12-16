@@ -34,7 +34,14 @@ ARG NEXT_PUBLIC_ANDROID_APP_URL=""
 ENV NEXT_PUBLIC_IOS_APP_URL=${NEXT_PUBLIC_IOS_APP_URL}
 ENV NEXT_PUBLIC_ANDROID_APP_URL=${NEXT_PUBLIC_ANDROID_APP_URL}
 COPY . .
-RUN pnpm run build
+# Exercise output tracing on both architectures with empty stand-ins for
+# mounted files. No private installation data belongs in the runner image.
+RUN mkdir -p data/media && \
+    touch data/trace-check.db data/trace-check.db-wal data/session-secret data/yt-dlp-cookies.txt data/media/photo.jpg && \
+    pnpm run build && \
+    test ! -e .next/standalone/data && \
+    test ! -e .next/standalone/.env && \
+    test ! -e .next/standalone/.env.production
 
 # Retain only runtime dependencies. tsx is a production dependency because
 # migrations and deployed maintenance scripts execute TypeScript at runtime.

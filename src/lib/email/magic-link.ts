@@ -1,3 +1,4 @@
+import { notifyInviteChange } from '@/lib/admin/invite-events'
 import crypto from 'crypto'
 import { and, eq, gt, isNull, lt, sql } from 'drizzle-orm'
 import { render, toPlainText } from 'react-email'
@@ -168,10 +169,27 @@ function holdForAdmin(email: string, url: string, intent: 'signin' | 'change'): 
     })
     .onConflictDoNothing()
     .run()
+  notifyInviteChange()
   if (isOwnerBootstrap(email)) {
     console.warn(`[sign-in] Link for ${email} (also on the admin page): ${url}`)
   }
   return true
+}
+
+function pendingLinks(now: number) {
+  return and(gt(adminSignInLinks.expiresAt, now), isNull(loginTokens.usedAt))
+}
+
+/** Count for the admin badge. Do not load email addresses or bearer links. */
+export function pendingAdminSignInCount(now = Date.now()): number {
+  return (
+    db
+      .select({ total: sql<number>`count(*)` })
+      .from(adminSignInLinks)
+      .innerJoin(loginTokens, eq(loginTokens.tokenHash, adminSignInLinks.tokenHash))
+      .where(pendingLinks(now))
+      .get()?.total ?? 0
+  )
 }
 
 /** Sign-in links waiting on the admin page: not used, not expired. */
@@ -194,15 +212,16 @@ export function pendingAdminSignInLinks(): Array<{
     })
     .from(adminSignInLinks)
     .innerJoin(loginTokens, eq(loginTokens.tokenHash, adminSignInLinks.tokenHash))
-    .where(and(gt(adminSignInLinks.expiresAt, Date.now()), isNull(loginTokens.usedAt)))
+    .where(pendingLinks(Date.now()))
     .orderBy(sql`${adminSignInLinks.createdAt} DESC`)
     .all()
 }
 
 export function discardAdminSignInLink(tokenHash: string): boolean {
-  return (
+  const removed =
     db.delete(adminSignInLinks).where(eq(adminSignInLinks.tokenHash, tokenHash)).run().changes === 1
-  )
+  if (removed) notifyInviteChange()
+  return removed
 }
 
 /**

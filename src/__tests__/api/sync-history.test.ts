@@ -153,6 +153,7 @@ describe('API: /api/sync/history', () => {
       .values([
         createTestBookmark('user-123', 'sync-1', { source: 'sync', platform: 'twitter' }),
         createTestBookmark('user-123', 'sync-2', { source: 'sync', platform: 'twitter' }),
+        createTestBookmark('user-123', 'context', { source: 'quoted', platform: 'twitter' }),
         createTestBookmark('user-123', 'pasted', { source: 'manual', platform: 'twitter' }),
         createTestBookmark('user-123', 'reel-1', { source: 'url_prefix', platform: 'instagram' }),
       ])

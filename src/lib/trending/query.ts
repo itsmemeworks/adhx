@@ -161,7 +161,7 @@ export interface TrendingItem {
   linkPreview?: TheaterLinkPreview
   /**
    * Twitter video album (2–4 clips). Stage snaps between them like
-   * multi-photo tweets. Absent / 1 = a single video.
+   * multi-photo tweets. One means a known single clip. Absent means unknown.
    */
   videoCount?: number
   /** Per-clip posters for a Twitter video album, same order as `index`. */

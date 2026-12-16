@@ -28,7 +28,11 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/auth/session', async () => {
   const actual = await vi.importActual<typeof import('@/lib/auth/session')>('@/lib/auth/session')
-  return { ...actual, getCurrentUserId: vi.fn(() => Promise.resolve(mockUserId)) }
+  return {
+    ...actual,
+    getCurrentUserId: vi.fn(() => Promise.resolve(mockUserId)),
+    getWaitingAccount: async () => null,
+  }
 })
 
 type SendArgs = { email: string; url: string; intent: string }
@@ -110,6 +114,7 @@ describe('invites', () => {
     installAccountWriteGuards(testInstance.sqlite)
     mockUserId = null
     __resetRateLimitState()
+    vi.stubEnv('FRIENDS_URL', '')
     vi.stubEnv('INVITES', '')
     vi.stubEnv('ALLOWED_EMAILS', '')
     seedUser(ADMIN, 'ana', 'admin', 'Ana')
@@ -120,7 +125,87 @@ describe('invites', () => {
     testInstance.close()
   })
 
+  describe('admin invite notifications', () => {
+    const open = async (signal?: AbortSignal) => {
+      const { GET } = await import('@/app/api/admin/invites/stream/route')
+      return GET(new NextRequest(BASE + '/api/admin/invites/stream', { signal }))
+    }
+    it('is private to admins and sends no account details or links', async () => {
+      const denied = await open()
+      expect(denied.status).toBe(401)
+      expect(denied.headers.get('Cache-Control')).toContain('no-store')
+      mockUserId = MEMBER
+      expect((await open()).status).toBe(403)
+      mockUserId = ADMIN
+      const response = await open()
+      expect(response.headers.get('Content-Type')).toBe('text/event-stream')
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+      const reader = response.body!.getReader()
+      const next = async () => new TextDecoder().decode((await reader.read()).value)
+      const { createInvite, redeemInvite } = await import('@/lib/auth/invites')
+      const { listJoinRequests, decideJoinRequest } = await import('@/lib/auth/approval')
+      try {
+        expect(await next()).toContain('retry:')
+        const link = createInvite(ADMIN, { group: true })
+        if (!link.ok) throw Error('no invite')
+        expect(redeemInvite(link.token, 'casey').ok).toBe(true)
+        expect(await next()).toBe('event: refresh\ndata: {}\n\n')
+        expect(decideJoinRequest(listJoinRequests()[0].id, 'approve', ADMIN).ok).toBe(true)
+        expect(await next()).toBe('event: refresh\ndata: {}\n\n')
+        seedUser('other_admin', 'operator', 'admin')
+        testInstance.db
+          .update(schema.users)
+          .set({ role: 'user' })
+          .where(eq(schema.users.id, ADMIN))
+          .run()
+        const { notifyInviteChange } = await import('@/lib/admin/invite-events')
+        notifyInviteChange()
+        expect((await reader.read()).done).toBe(true)
+      } finally {
+        await reader.cancel()
+      }
+    })
+    it('drops a slow reader, honours cancellation and stops after an abort', async () => {
+      mockUserId = ADMIN
+      const { notifyInviteChange } = await import('@/lib/admin/invite-events')
+      const controller = new AbortController()
+      const reader = (await open(controller.signal)).body!.getReader()
+      await reader.read()
+      controller.abort()
+      expect((await reader.read()).done).toBe(true)
+      const cancelled = await open()
+      await cancelled.body!.cancel()
+      const slow = (await open()).body!.getReader()
+      for (let i = 0; i < 12; i++) notifyInviteChange()
+      for (let i = 0; i < 8; i++) expect((await slow.read()).done).toBe(false)
+      expect((await slow.read()).done).toBe(true)
+    })
+  })
+
   describe('POST /api/invites', () => {
+    it('can use a separate HTTPS origin just for invitations', async () => {
+      vi.stubEnv('FRIENDS_URL', 'https://join.example.org/')
+      const { body, token } = await makeInvite()
+      expect(body.url).toBe(`https://join.example.org/invite/${token}`)
+      mockUserId = null
+      expect((await join(token, 'cleo', { Origin: 'https://join.example.org' })).status).toBe(403)
+      expect((await join(token, 'cleo')).status).toBe(303)
+    })
+
+    it.each([
+      'http://other.example',
+      'https://u@other.example',
+      'https://example.org/a',
+      'https://example.org?url',
+      'https://example.org#token',
+      'https://bad:port',
+      'https://a\\other.example',
+    ])('keeps links private for an invalid entrance %s', async (target) => {
+      vi.stubEnv('FRIENDS_URL', target)
+      const { body, token } = await makeInvite()
+      expect(body.url).toBe(`${BASE}/invite/${token}`)
+    })
+
     it('lets an admin make an invite and stores only the token hash', async () => {
       const { res, body, token } = await makeInvite(ADMIN, 'Cleo')
       expect(res.status).toBe(201)
@@ -325,6 +410,13 @@ describe('invites', () => {
       mockUserId = MEMBER
       const html = await (await openInvite(token)).text()
       expect(html).toContain('You’re signed in here as @ben.')
+      expect(html).not.toContain('<form')
+      expect(html).toContain('Go to the feed')
+      const retry = await join(token, 'another')
+      expect(retry.headers.get('location')).toBe(`${BASE}/`)
+      expect(retry.headers.get('set-cookie')).toBeNull()
+      expect(inviteRows()[0].usedAt).toBeNull()
+      expect(userCount()).toBe(2)
     })
   })
 

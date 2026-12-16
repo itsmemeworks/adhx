@@ -26,7 +26,8 @@ const fx = startFxMock(E2E_FX_PORT)
 const env = e2eProcessEnv()
 console.log(`[e2e] next DATABASE_PATH=${env.DATABASE_PATH} distDir=${env.NEXT_DIST_DIR}`)
 
-const next = spawn('pnpm', ['exec', 'next', 'dev', '-p', String(E2E_PORT)], {
+// The fixture accepts test identities. Keep it on the development machine.
+const next = spawn('pnpm', ['exec', 'next', 'dev', '-H', '127.0.0.1', '-p', String(E2E_PORT)], {
   cwd: E2E_ROOT,
   env,
   stdio: 'inherit',

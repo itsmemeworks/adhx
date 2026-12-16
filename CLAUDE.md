@@ -355,9 +355,14 @@ Short notes on what is easy to get wrong. Each links to the full description.
 - **Who can invite** (`admin | approve | anyone`) lives in `server_settings`
   (`invites.who`); `INVITES=members` only sets the first default. Under
   `approve`, people a non-admin invited join as `pending` and wait at
-  `/invite/waiting` until an admin answers in Settings → Your people.
+  `/invite/waiting` until an admin answers in Admin → Invites or Settings → Your people.
+  An existing pending or approved session must survive a repeat tap. Invite
+  URLs can use `FRIENDS_URL` for an independently protected gateway. The
+  trusted origin for writes and all sign-in callbacks stay unchanged.
 - `GET /api/auth/me` is the client's source of truth for the account,
-  identities, X connection and admin role.
+  identities, X connection and admin role. Admins also receive waiting counts.
+  A restricted gateway can set `friendGateway` on the response to hide unsupported
+  private account controls. The gateway must still enforce those restrictions.
 - Sessions are an HS256 JWT in the `adhx_session` cookie: 30 days, `httpOnly`,
   `sameSite=lax`, `secure` in production unless this ADHX's address is plain
   `http:` (a home server by IP). Signing, phone codes, file links and token
@@ -382,7 +387,7 @@ Short notes on what is easy to get wrong. Each links to the full description.
 
 ### Phones
 
-- **Pairing:** Settings (or `/invite/done`) shows an 8-character code that
+- **Pairing:** On request, Settings or `/invite/done` shows an 8-character code that
   works once for 10 minutes; the app spends it at `POST /api/app/pair` and
   gets a phone key (`access_keys`, scope `phone`, stored as a hash).
 - **Sign in on the phone:** `POST /api/app/signin { email }` emails a 6-digit
@@ -544,6 +549,7 @@ PARITY_DEMO=1`) daily. Never add a demo write path to the app itself.
 | `SETUP_CODE`                                                 | The code that makes the first person the owner at `/setup`. Optional. |
 | `DATABASE_PATH`, `MEDIA_DIR`                                 | SQLite file and kept-media folder.                                    |
 | `RESEND_API_KEY`, `SMTP_URL`, `EMAIL_LINKS_TO_ADMIN`         | How sign-in links are delivered.                                      |
+| `FRIENDS_URL`                                                | Optional existing HTTPS gateway for invite links only.                |
 | `ALLOWED_EMAILS`, `INVITES`, `ADMIN_USER_IDS`                | Who may join, who may invite, who is admin.                           |
 | `KEEP_MEDIA`, `KEEP_BACKFILL`, `KEEP_H264`                   | Kept-media switches (`off` to disable).                               |
 | `SEMANTIC_SEARCH`, `SEMANTIC_SPEECH`, `SEMANTIC_SCREEN_TEXT` | Model switches (`off` to disable).                                    |

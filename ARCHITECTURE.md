@@ -153,7 +153,7 @@ Other signed-in pages:
 | `/channels/friend/{username}`                        | A friend's channel (members only).                                                                            |
 | `/admin/*`                                           | Admin-role area: overview, people, posts, channels, live, analytics, processing, system, moderation, invites. |
 | `/start`, `/welcome`                                 | Email sign-in, then a one-shot username choice for new email accounts.                                        |
-| `/invite/{token}`, `/invite/done`, `/invite/waiting` | Invite confirmation (a script-free route handler), the "You're in." pairing screen, and the approval wait.    |
+| `/invite/{token}`, `/invite/done`, `/invite/waiting` | Script-free confirmation, welcome with optional pairing, and approval status.                                 |
 
 Public pages (no account needed, never naming savers): the preview pages
 (`/{user}/status/{id}`, `/p/{id}`, `/reel(s)/{id}`, `/@{user}/video/{id}`,
@@ -642,8 +642,28 @@ Invites are the easy way in (`src/lib/auth/invites.ts`, table `invites`).
    write and, in the same transaction, creates an account with no email (its
    identity is `('invite', <invite id>)`) and sets the session cookie.
    `ALLOWED_EMAILS` doesn't apply: the invite is the permission.
-4. The browser lands on `/invite/done` ("You're in.") with a phone pairing code
-   already on screen, or on `/invite/waiting` when approval is needed.
+4. A pending browser lands at `/invite/waiting`. It checks approval every five
+   seconds while visible. Decline and sign-in loss stop the checks. An approved
+   browser lands at `/invite/done` with a link to the feed. Opening that link
+   includes all post types for one visit. Phone pairing is opt-in. Reopening
+   an invitation with a pending or approved session preserves that identity.
+
+```mermaid
+flowchart TD
+  Preview["Link preview or GET"] --> Form["Script-free join form"]
+  Form -->|Same-origin POST| Claim["Claim invite and create account atomically"]
+  Claim -->|Group or approval required| Wait["Waiting in the same browser"]
+  Wait -->|Admin confirms the name| Done["Open the feed"]
+  Wait -->|Declined| Closed["No member access"]
+  Claim -->|Direct invite| Done
+  Done --> Feed["Home, all post types on this visit"]
+  Done -.->|Optional| Phone["Request a phone code"]
+```
+
+`FRIENDS_URL` optionally supplies only the origin for new or replaced invitation
+URLs, including the phone API. This assumes an independently protected gateway.
+The application still checks writes against its own origin. Admin, session,
+email and OAuth URLs keep their normal address. See [gateway checks](docs/self-hosting.md#sharing-without-a-vpn).
 
 **Group links.** An admin can instead make one link for a group chat
 (`POST /api/invites { group: true }`; admins only, whatever **Who can invite**
@@ -660,8 +680,8 @@ from one address are limited to 20 an hour.
 only sets the first default. Under **Anyone, I approve**, someone a non-admin
 invited joins with `users.approval = 'pending'`. `getCurrentUserId()`, phone
 keys and access keys treat any account that isn't `approved` as signed out;
-only `/invite/waiting` and `GET /api/auth/approval` see it. Admins answer under
-Settings → Your people → Waiting for you (`POST /api/people/requests/{id}`
+the waiting page and approval endpoint recognise it and the invitation route
+resumes it. Admins answer under Admin → Invites or Settings → Your people → Waiting for you (`POST /api/people/requests/{id}`
 with `approve | not_now | decline`; phone `/api/app/people/requests/{id}`),
 and every answer is audited. Requests are anchored to the invite identity, so
 deleting the inviter doesn't strand them.
@@ -1250,6 +1270,12 @@ to avoid DOM ownership crashes after a translator inserts wrappers.
 The Docker image uses the repository-pinned package manager and frozen
 lockfile, produces Next's standalone output, and runs as a non-root user.
 Container startup migrates SQLite before starting the application.
+Build from a clean checkout. Next can copy `.env` and `.env.production` into
+its standalone output, so supply private values at runtime. Docker excludes
+them from the context. Both native builds use empty files to check that output
+tracing leaves the database, session key, cookies and media under `data/`
+out of the image. Use `src/lib/utils/runtime-path.ts` for dynamic paths to
+installation files, and keep normal tracing for code and packaged assets.
 
 CI checks source quality, unit and browser behavior, the production build, both
 extension targets, and the runnable container (including migrations and the

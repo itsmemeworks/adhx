@@ -1,3 +1,4 @@
+import { notifyInviteChange } from '@/lib/admin/invite-events'
 import crypto from 'crypto'
 import { and, asc, desc, eq, gt, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
@@ -35,10 +36,22 @@ const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/
 
 const hash = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
 
-/** The join link people open (`/invite/<token>`), on this ADHX's address. */
+/**
+ * Optional dedicated HTTPS entrance for invite links only. A malformed setting
+ * must never send a token to a parsed prefix, path or user-supplied Host.
+ * Email, X callbacks and same-origin checks always use the main app URL.
+ */
 export function inviteUrl(token: string): string {
-  const base = appUrl()
-  return `${base}/invite/${token}`
+  const target = process.env['FRIENDS_URL']?.trim()
+  if (target && /^https:\/\/[^\s\/@?#\\]+\/?$/i.test(target)) {
+    try {
+      const url = new URL(target)
+      if (url.origin === target.replace(/\/$/, '')) return `${url.origin}/invite/${token}`
+    } catch {
+      // Fall back to the normal private address.
+    }
+  }
+  return `${appUrl()}/invite/${token}`
 }
 
 /**
@@ -298,6 +311,7 @@ export function renewInviteLink(
         gt(invites.expiresAt, now),
         isAdmin ? undefined : eq(invites.createdBy, userId),
         makerCanInvite(),
+        groupLinkUsable(),
       ),
     )
     .returning({ id: invites.id, expiresAt: invites.expiresAt })
@@ -404,7 +418,6 @@ export function redeemInvite(
 
   const tokenHash = hash(token)
   const userId = `u_${crypto.randomBytes(8).toString('hex')}`
-  let approval: 'approved' | 'pending' = 'approved'
   try {
     const claimed = runInTransaction(() => {
       const invite = db
@@ -429,14 +442,18 @@ export function redeemInvite(
         .from(users)
         .where(eq(users.id, invite.createdBy))
         .get()
-      approval = maker?.role !== 'admin' && inviteMode() === 'approve' ? 'pending' : 'approved'
+      const approval =
+        maker?.role !== 'admin' && inviteMode() === 'approve' ? 'pending' : 'approved'
       db.insert(users).values({ id: userId, username, usernameChosen: true, approval }).run()
       db.insert(userIdentities).values({ provider: 'invite', providerId: invite.id, userId }).run()
       db.update(invites).set({ usedBy: userId }).where(eq(invites.id, invite.id)).run()
-      return true
+      return approval
     })
-    if (claimed === 'group') return { ok: true, userId, username, approval: 'pending' }
-    if (claimed) return { ok: true, userId, username, approval }
+    if (claimed) {
+      const approval = claimed === 'group' ? 'pending' : claimed
+      if (approval === 'pending') notifyInviteChange()
+      return { ok: true, userId, username, approval }
+    }
   } catch (error) {
     if (error instanceof NameTaken || isUniqueViolation(error)) {
       // Rolled back: the invite is still unused unless someone else just won it.

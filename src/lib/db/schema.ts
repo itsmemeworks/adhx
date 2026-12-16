@@ -77,6 +77,12 @@ export const bookmarks = sqliteTable(
       sql`${table.processedAt} DESC`,
       sql`${table.id} DESC`,
     ),
+    memberVisibilityIdx: index('bookmarks_member_visibility_idx').on(
+      table.userId,
+      table.isPrivate,
+      table.processedAt,
+      table.source,
+    ),
     sharedRecentIdx: index('bookmarks_shared_recent_idx')
       .on(table.processedAt, table.userId, table.platform, table.id)
       .where(sql`${table.isPrivate} = 0 AND COALESCE(${table.source}, '') != 'quoted'`),

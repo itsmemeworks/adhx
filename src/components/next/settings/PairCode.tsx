@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import QRCode from 'qrcode'
 import { QrCode, RefreshCw, Smartphone } from 'lucide-react'
 import { IN_CARD, PRIMARY } from './parts'
 
@@ -90,6 +89,7 @@ export function usePairCode(): PairCodeState {
     setBusy(true)
     setError(null)
     try {
+      const { default: QRCode } = await import('qrcode')
       const res = await fetch('/api/app/pairing', { method: 'POST' })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || typeof data.code !== 'string') throw new Error()
@@ -97,7 +97,6 @@ export function usePairCode(): PairCodeState {
       const qr = await QRCode.toDataURL(link, {
         margin: 0,
         width: 336,
-        // High: the "You're in" page puts Gob over the middle.
         errorCorrectionLevel: 'H',
         color: { dark: '#000000', light: '#ffffff' },
       })

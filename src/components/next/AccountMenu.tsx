@@ -2,27 +2,28 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { KeyRound, LogOut, RefreshCw, Settings } from 'lucide-react'
+import { KeyRound, LogOut, RefreshCw, Settings, UserPlus } from 'lucide-react'
 import { SIGN_IN_LINKS_HREF } from '@/lib/next-ui/routes'
+import { useAuthMe, type AuthMe } from '@/components/auth/useAuthMe'
 import { cn } from '@/lib/utils'
 import { NxAvatar } from './primitives'
 
-interface Me {
-  username: string | null
-  displayName: string | null
-  avatarUrl: string | null
-  xConnected: boolean
-  /** This ADHX can connect X. */
-  xAvailable: boolean
-  isAdmin: boolean
-  /** Admins, with no email: sign-in links waiting to be passed on. */
-  waitingSignIns: number
+export const INVITE_COUNTS_EVENT = 'adhx:invite-counts'
+export const CHECK_INVITES_EVENT = 'adhx:check-invites'
+export type InviteCounts = { joins: number; signIns: number; changed?: boolean }
+
+function counts(data: AuthMe): InviteCounts {
+  return { joins: data.waitingJoins ?? 0, signIns: data.waitingSignIns ?? 0 }
+}
+
+function joinLabel(n: number) {
+  return n === 1 ? '1 friend waiting' : `${n} friends waiting`
 }
 
 /** Where an admin passes sign-in links on. */
 export { SIGN_IN_LINKS_HREF }
 
-/** How often an admin's menu looks for new sign-in links waiting. */
+/** Recovery for buffered streams, other web processes and expiring links. */
 const WAITING_POLL_MS = 30_000
 
 function waitingLabel(n: number): string {
@@ -45,54 +46,75 @@ export function AccountMenu({
   /** False where phones have no room for the avatar (the theater); Sign in still shows. */
   avatarOnPhones?: boolean
 }) {
-  const [me, setMe] = useState<Me | null>(null)
-  const [signedOut, setSignedOut] = useState(false)
+  const { me, loading, refresh } = useAuthMe()
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const [updated, setUpdated] = useState<{ account: AuthMe; counts: InviteCounts } | null>(null)
 
-  const isAdmin = !!me?.isAdmin
-  const [tick, setTick] = useState(0)
-  // An admin's menu looks again now and then, so a friend waiting for a link
-  // shows up without a reload.
+  // Share initial discovery with AppShell. Only an active admin needs
+  // invalidations. The stream never contains invitations or credentials.
   useEffect(() => {
-    if (!isAdmin) return
-    const t = window.setInterval(() => setTick((n) => n + 1), WAITING_POLL_MS)
-    return () => window.clearInterval(t)
-  }, [isAdmin])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch('/api/auth/me', { signal: controller.signal, credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            authenticated?: boolean
-            xConnected?: boolean
-            xAvailable?: boolean
-            isAdmin?: boolean
-            waitingSignIns?: number
-            user?: { username?: string; displayName?: string; avatarUrl?: string }
-          } | null,
-        ) => {
-          if (!data?.authenticated) {
-            setSignedOut(!!data)
-            return
-          }
-          setMe({
-            username: data.user?.username ?? null,
-            displayName: data.user?.displayName ?? null,
-            avatarUrl: data.user?.avatarUrl ?? null,
-            xConnected: !!data.xConnected,
-            xAvailable: data.xAvailable !== false,
-            isAdmin: !!data.isAdmin,
-            waitingSignIns: data.waitingSignIns ?? 0,
-          })
-        },
-      )
-      .catch(() => {})
-    return () => controller.abort()
-  }, [tick])
+    if (!me?.authenticated || !me.isAdmin) return
+    let controller: AbortController | null = null
+    let timer: number | undefined
+    let disposed = false
+    let changed = false
+    let again = false
+    async function check() {
+      if (document.hidden || disposed) return
+      if (controller) {
+        again = true
+        return
+      }
+      window.clearTimeout(timer)
+      const request = new AbortController()
+      controller = request
+      const timeout = window.setTimeout(() => request.abort(), 10_000)
+      try {
+        const res = await fetch('/api/auth/me', { signal: request.signal, cache: 'no-store' })
+        if (!res.ok) return
+        const data: AuthMe = await res.json()
+        if (disposed || request.signal.aborted || !me) return
+        if (!data.authenticated || !data.isAdmin || data.user?.id !== me.user?.id) {
+          void refresh()
+          return
+        }
+        const detail = { ...counts(data), changed }
+        changed = false
+        setUpdated({ account: me, counts: detail })
+        window.dispatchEvent(new CustomEvent(INVITE_COUNTS_EVENT, { detail }))
+      } catch {
+        // A later check or returning to the tab will try again.
+      } finally {
+        window.clearTimeout(timeout)
+        controller = null
+        if (!disposed && !document.hidden) {
+          timer = window.setTimeout(check, again ? 0 : WAITING_POLL_MS)
+        }
+        again = false
+      }
+    }
+    const onVisibility = () => {
+      window.clearTimeout(timer)
+      if (document.hidden) controller?.abort()
+      else void check()
+    }
+    const onCheck = (event: Event) => {
+      // An approval and a new join can leave the count unchanged.
+      changed ||= (event as CustomEvent<boolean>).detail === true
+      void check()
+    }
+    if (!document.hidden) timer = window.setTimeout(check, WAITING_POLL_MS)
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener(CHECK_INVITES_EVENT, onCheck)
+    return () => {
+      disposed = true
+      controller?.abort()
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener(CHECK_INVITES_EVENT, onCheck)
+    }
+  }, [me, refresh])
 
   useEffect(() => {
     if (!open) return
@@ -108,8 +130,8 @@ export function AccountMenu({
     }
   }, [open])
 
-  if (!me) {
-    if (!signedOut) return null
+  if (!me?.authenticated) {
+    if (loading || !me) return null
     // Signed out: a way in that brings you back to where you are.
     return (
       <a
@@ -123,7 +145,12 @@ export function AccountMenu({
       </a>
     )
   }
-  const handle = me.username ?? 'you'
+  const handle = me.user?.username ?? 'you'
+  const { joins, signIns } = updated?.account === me ? updated.counts : counts(me)
+  const total = me.isAdmin ? joins + signIns : 0
+  const alert = [joins && joinLabel(joins), signIns && waitingLabel(signIns)]
+    .filter(Boolean)
+    .join(', ')
 
   return (
     <div
@@ -132,27 +159,27 @@ export function AccountMenu({
     >
       <button
         type="button"
-        aria-label={
-          me.waitingSignIns > 0
-            ? `Your account, ${waitingLabel(me.waitingSignIns)}`
-            : 'Your account'
-        }
+        aria-label={total > 0 ? `Your account, ${alert}` : 'Your account'}
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen((v) => !v)}
         className="group relative flex h-11 w-11 items-center justify-center rounded-[38%]"
       >
         <NxAvatar
-          author={{ avatarUrl: me.avatarUrl, handle, name: me.displayName ?? handle }}
+          author={{
+            avatarUrl: me.user?.avatarUrl ?? null,
+            handle,
+            name: me.user?.displayName ?? handle,
+          }}
           size={44}
           className="group-hover:ring-2 group-hover:ring-white/40"
         />
-        {me.waitingSignIns > 0 && (
+        {total > 0 && (
           <span
             aria-hidden
             className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-nx-accent px-1 text-[11px] font-extrabold leading-none text-black ring-2 ring-black"
           >
-            {me.waitingSignIns > 9 ? '9+' : String(me.waitingSignIns)}
+            {total > 9 ? '9+' : String(total)}
           </span>
         )}
       </button>
@@ -163,7 +190,19 @@ export function AccountMenu({
           className="absolute right-0 top-12 z-50 flex w-[240px] flex-col gap-0.5 rounded-2xl bg-nx-sheet p-1.5 font-nx-sans text-sm text-nx-ink shadow-nx-toast"
         >
           <span className="truncate px-3 pb-1.5 pt-2 text-xs text-nx-ink/55">{`@${handle}`}</span>
-          {me.waitingSignIns > 0 && (
+          {me.isAdmin && (
+            <Link
+              role="menuitem"
+              href={joins ? '/admin/invites#waiting' : '/admin/invites'}
+              prefetch={false}
+              className={cn(ROW, joins > 0 && 'font-bold text-nx-accent')}
+              onClick={() => setOpen(false)}
+            >
+              <UserPlus aria-hidden className="h-4 w-4" />
+              <span>{joins ? joinLabel(joins) : 'Invite friends'}</span>
+            </Link>
+          )}
+          {me.isAdmin && signIns > 0 && (
             <Link
               role="menuitem"
               href={SIGN_IN_LINKS_HREF}
@@ -171,10 +210,10 @@ export function AccountMenu({
               onClick={() => setOpen(false)}
             >
               <KeyRound aria-hidden className="h-4 w-4" />
-              <span>{waitingLabel(me.waitingSignIns)}</span>
+              <span>{waitingLabel(signIns)}</span>
             </Link>
           )}
-          {(me.xConnected || me.xAvailable) && (
+          {(me.xConnected || me.xAvailable !== false) && (
             <Link role="menuitem" href={SYNC_HREF} className={ROW} onClick={() => setOpen(false)}>
               <RefreshCw aria-hidden className="h-4 w-4" />
               <span>{me.xConnected ? 'Sync X bookmarks' : 'Connect X'}</span>

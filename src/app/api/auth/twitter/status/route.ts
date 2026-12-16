@@ -33,8 +33,8 @@ export async function GET() {
     const tokens = await getStoredTokens(userId)
 
     if (!tokens) {
-      // No X connection at all (email-only account, or a previously
-      // disconnected one) — the account itself is still authenticated.
+      // Disconnect removes the identity too. A lost refresh token leaves
+      // the identity linked, including on subsequent page loads.
       return NextResponse.json({
         authenticated: true,
         user: {
@@ -43,7 +43,7 @@ export async function GET() {
           profileImageUrl: account.user.avatarUrl,
         },
         xConnected: false,
-        needsReconnect: false,
+        needsReconnect: !!account.identities.x,
       })
     }
 

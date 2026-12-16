@@ -42,7 +42,7 @@ export const FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: 'Who can join?',
-    a: 'People you send an invite link to. Your friends don’t need an email address and you don’t need email set up: make a link, send it, they pick a name and they’re in. Send one link per person, or one group link to the whole chat: everyone who joins with it waits until you let them in. Links run out after a week, and you can make anyone your friends invite wait for your approval too. Signing up by email is off unless you list who may in Admin → System → Settings.',
+    a: 'To invite your group, make one link in Admin → Invites and copy the message into your chat. Each friend picks a name in their browser. Check the name with them, then let them in. The link lasts a week and takes up to 25 requests. For one trusted person you can send a single-use link that lets the first person straight in. No email or phone app needed. They’ll need a way to reach your server.',
   },
   {
     q: 'Who can see what we save?',

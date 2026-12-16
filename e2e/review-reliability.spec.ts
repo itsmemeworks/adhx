@@ -96,3 +96,46 @@ for (const viewport of [
     ).toBe(true)
   })
 }
+
+test('My saves keeps a long YouTube description off the video until the original post opens', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  const description =
+    'A long description belongs in the original post. '.repeat(35) + 'Last line of the description.'
+  const source = item(7).post
+  const post = {
+    ...source,
+    id: 'ytfixture01',
+    platform: 'youtube',
+    author: 'testchannel',
+    authorName: 'Test channel',
+    tweetUrl: 'https://www.youtube.com/watch?v=ytfixture01',
+    text: 'A whole video\n\n' + description,
+    media: [{ ...source.media[0], url: '/api/files/youtube/ytfixture01/video-1' }],
+  }
+  await page.route('**/api/feed?*', (r) => r.fulfill({ json: { items: [post], nextCursor: null } }))
+  await page.route('**/api/files/youtube/ytfixture01/video-1*', (r) =>
+    r.fulfill({ contentType: 'video/webm', body: clip }),
+  )
+  await page.route('**/api/activity/processing/posts?*', (r) => r.fulfill({ json: { posts: [] } }))
+  await page.goto('/play?recent=1')
+  const video = page.locator('video').first()
+  await expect(video).toBeVisible()
+  await video.evaluate((element) => {
+    ;(element as HTMLVideoElement).loop = true
+  })
+  // The accessible caption must remain available to screen readers.
+  const text = page.getByText(/Last line of the description/)
+  await expect(text).toHaveCSS('width', '1px')
+  await expect(text).toHaveCSS('height', '1px')
+  await expect(text).toHaveClass(/sr-only/)
+  const open = page.getByRole('button', { name: 'The original post on YouTube', exact: true })
+  await expect(open).toBeInViewport()
+  await open.click()
+  const sheet = page.getByRole('dialog', { name: 'The original post on YouTube' })
+  await expect(sheet).toContainText('Last line of the description.')
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(text).toHaveClass(/sr-only/)
+  await expect(video).toBeVisible()
+})

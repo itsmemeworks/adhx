@@ -261,7 +261,7 @@ describe('feedItemToTheaterItem video album', () => {
     expect(t.photoCount).toBeUndefined()
   })
 
-  it('omits videoCount for a single Twitter video', () => {
+  it('records a single Twitter video to skip a redundant preview fetch', () => {
     const t = feedItemToTheaterItem(
       item({
         media: [
@@ -275,7 +275,7 @@ describe('feedItemToTheaterItem video album', () => {
         ],
       }),
     )
-    expect(t.videoCount).toBeUndefined()
+    expect(t.videoCount).toBe(1)
   })
 })
 

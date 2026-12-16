@@ -25,7 +25,11 @@ export function postKeyBatches(keys: readonly (PostKey | string)[]): PostKey[][]
  * Independent `platform IN` and `id IN` predicates would include crossed keys. */
 export function postKeyWhere(platform: SQLWrapper, id: SQLWrapper, keys: readonly PostKey[]): SQL {
   const grouped = new Map<string, string[]>()
-  for (const key of keys) grouped.set(key.platform, [...(grouped.get(key.platform) ?? []), key.id])
+  for (const key of keys) {
+    const ids = grouped.get(key.platform)
+    if (ids) ids.push(key.id)
+    else grouped.set(key.platform, [key.id])
+  }
   return (
     or(...[...grouped].map(([network, ids]) => and(eq(platform, network), inArray(id, ids)))) ??
     sql`0`
@@ -50,7 +54,11 @@ export function ownedPostKeyWhere(
   keys: readonly OwnedPostKey[],
 ): SQL {
   const owners = new Map<string, OwnedPostKey[]>()
-  for (const key of keys) owners.set(key.userId, [...(owners.get(key.userId) ?? []), key])
+  for (const key of keys) {
+    const refs = owners.get(key.userId)
+    if (refs) refs.push(key)
+    else owners.set(key.userId, [key])
+  }
   return (
     or(
       ...[...owners].map(([userId, refs]) =>

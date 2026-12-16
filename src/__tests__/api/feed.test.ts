@@ -639,6 +639,57 @@ describe('API: /api/feed', () => {
     })
   })
 
+  it('nests context under its save and keeps counts stable past the last page', async () => {
+    await testInstance.db.insert(schema.bookmarks).values([
+      createTestBookmark(USER_A, 'root', {
+        isQuote: true,
+        quotedTweetId: 'quote',
+        isPrivate: true,
+      }),
+      createTestBookmark(USER_A, 'quote', { source: 'quoted', text: 'the original' }),
+      createTestBookmark(USER_B, 'quote', { text: 'other library' }),
+    ])
+    await testInstance.db.insert(schema.archivedPosts).values({
+      userId: USER_A,
+      bookmarkId: 'quote',
+      archivedAt: new Date().toISOString(),
+    })
+    const { GET } = await import('@/app/api/feed/route')
+    const data = await (await GET(createRequest({ hideArchived: 'false' }))).json()
+    expect(data.items).toHaveLength(1)
+    expect(data.items[0]).toMatchObject({
+      id: 'root',
+      quotedTweet: { id: 'quote', text: 'the original' },
+    })
+    expect(data.stats).toEqual({ total: 1, active: 1 })
+    const empty = await (await GET(createRequest({ page: '2', limit: '1' }))).json()
+    expect(empty).toMatchObject({
+      items: [],
+      stats: data.stats,
+      pagination: { total: 1, totalPages: 1 },
+    })
+    const byId = await (await GET(createRequest({ id: 'quote' }))).json()
+    expect(byId.items).toEqual([])
+  })
+
+  it('keeps nested context even when the original was also saved on this page', async () => {
+    await testInstance.db
+      .insert(schema.bookmarks)
+      .values([
+        createTestBookmark(USER_A, 'root', { isQuote: true, quotedTweetId: 'original' }),
+        createTestBookmark(USER_A, 'original', { source: 'manual' }),
+      ])
+    const { GET } = await import('@/app/api/feed/route')
+    const data = await (await GET(createRequest())).json()
+    expect(data.stats.total).toBe(2)
+    expect(data.items).toContainEqual(
+      expect.objectContaining({
+        id: 'root',
+        quotedTweet: expect.objectContaining({ id: 'original', parentTweets: null }),
+      }),
+    )
+  })
+
   describe('Stats', () => {
     beforeEach(async () => {
       await testInstance.db

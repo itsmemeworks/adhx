@@ -1,4 +1,5 @@
 import path from 'path'
+import { joinRuntimePath, resolveRuntimePath } from '../utils/runtime-path'
 import { settingOff } from '../settings/value'
 
 /**
@@ -150,10 +151,10 @@ export function semanticEnabled(): boolean {
 /** Model weights cache: on the persistent volume in production, `./data/models` locally. */
 export function modelCacheDir(): string {
   const fromEnv = process.env['SEMANTIC_CACHE_DIR']
-  if (fromEnv) return path.resolve(fromEnv)
+  if (fromEnv) return resolveRuntimePath(fromEnv)
   const dbPath = process.env['DATABASE_PATH']
-  if (dbPath) return path.join(path.dirname(path.resolve(dbPath)), 'models')
-  return path.resolve('./data/models')
+  if (dbPath) return joinRuntimePath(path.dirname(resolveRuntimePath(dbPath)), 'models')
+  return resolveRuntimePath('./data/models')
 }
 
 /** Where the worker reaches this app's own media proxies (loopback). */

@@ -22,11 +22,13 @@ People who joined by invite have no email until they add one in **Settings → Y
 
 ## Who can sign up
 
-**Invite links are the easy path.** On the admin page, in **Settings → Your people**, or in the phone app's **Settings → Invite someone**, make a link and send it however you like. Your friend opens it, sees "Ana wants you in.", picks a name and presses **Join**. That's the whole sign-up: no email, no password, and their phone pairing code is on the next screen. Each link works once, for 7 days. Pending ones are listed by a short code with **Copy link** and **Revoke**. A banned person's invites stop working. Links are shown once, when they're made: ADHX keeps only a fingerprint of each, so **Copy link** on an older invite asks first, then makes it a fresh link (the one you sent before stops working). Message previews can open an invite without using it; only pressing **Join** does.
+**For a group chat**, open **Admin → Invites → Make a group link** and select **Copy message** or **Share**. A link works for seven days and takes up to 25 requests. Friends open it in their usual Safari or Chrome browser, pick a name and tap **Join**. They can come back to that tab. Confirm each name privately before you choose **Let them in** under **Waiting for you**. Anyone who receives a forwarded link can ask. Use **Not now** to snooze a request for three days or **Decline** to turn it down.
 
-**Or one link for the whole group chat.** On the admin page, under **Invites**, **Make a group link** gives you a single link to drop into a group chat. Up to 25 people can join with it within 7 days. Each picks a name and lands on "Waiting for Ana to let you in." (your name); you answer each one under **Waiting for you** (**Let them in**, **Not now** or **Decline**). The link's row shows how many joined and how many are waiting. **Cancel** stops it at once (people already waiting stay waiting until you answer); a link that's full, expired, or whose maker is no longer an admin stops too. Only admins can make group links, and joins with one from a single address are limited to 20 an hour.
+**For one trusted person**, an admin can choose **Invite one person**. Whoever claims it first gets in immediately. Send it privately. Each single-use link lasts seven days. Message previews never use up an invitation. On approval, **Open the feed** includes text and articles alongside videos and photos for that visit. On the main server, phone pairing and adding an email are optional.
 
-**Who can invite** is in **Settings → Your people** (admins): **Only me**, **Anyone, I approve** or **Anyone**. With **Anyone, I approve**, someone a member invites picks a name and lands on "Waiting for Ana to let you in"; their account can't see anything else until an admin presses **Approve** under **Waiting for you** (or **Not now**, or **Decline**). Invites an admin makes always let people straight in. `INVITES=members` only sets the first choice (**Anyone**); after that, Settings wins. The example Compose files don't pass `INVITES` through, so add it to their `environment:` if you want it.
+**Keep the message you send.** The admin page can copy the same link again during the visit. ADHX stores only a fingerprint, so **Replace link** generates a new address and invalidates the old one. The remaining places and original expiry stay the same. **Cancel** stops new requests. Review any pending names and existing accounts separately. A full or expired group link stops working, as does one whose maker loses admin access. Twenty group join attempts per client address are allowed per hour. A proxy that presents a single address may share that limit across friends.
+
+**Who can invite** in **Settings → Your people** controls single invites. **Only me** restricts them to admins. **Anyone, I approve** lets members invite people who must wait for an admin. With **Anyone**, a member's single invite admits its first recipient immediately. Admin-issued single invites grant immediate access in all three modes. Only admins can make group links, and group links always require approval. Prefer the Settings control. To start with **Anyone** instead, explicitly add `INVITES: members` to the app service’s environment. A saved choice in Settings takes precedence.
 
 **Nobody needs email to join.** You don't need email set up either: make an invite link, send it, and that's it. By default nobody can make an account by typing their email on the sign-in page; they get "This ADHX is for invited people. Ask whoever runs it for an invite link." To let people sign up by email, set **Who may sign up by email** in **Admin → System → Settings** (or `ALLOWED_EMAILS`) to a comma-separated list of emails and/or `@domain` entries, or `*` for anyone who can reach your server. Accounts that already exist can always sign in by email. Invite links work whatever this says: the invite is the permission.
 
@@ -34,7 +36,26 @@ Upgrading from a version where an empty `ALLOWED_EMAILS` meant anyone: a server 
 
 The admin page has invites, sign-in links, numbers, hiding posts and banning accounts. Whoever finishes setup gets it. To make someone else an admin later, have them sign up, open `/api/auth/me` while signed in, put their `user.id` in `ADMIN_USER_IDS` and restart once. (`ADMIN_USERNAMES` is only a bridge for older installs.)
 
-Kept media and shared post previews do not require sign-in for anyone who can reach the server. Media URLs contain source post IDs, not secret tokens. Use private LAN/VPN access if that is your intended privacy boundary; invites and the email allowlist protect account creation, not playback.
+Shared previews and the kept files of shared posts can be opened without signing in by anyone who can reach the server. Their URLs contain source post IDs. Keep a private LAN or VPN boundary if you want only people on that network to see them.
+
+## Sharing without a VPN
+
+A browser can reach ADHX without an app or VPN when you provide an HTTPS route it can use. Decide what a stranger should be able to open before sharing. A plain tunnel to the full app also publishes its signed-out pages and shared files.
+
+To keep an existing server private, use a separate gateway that checks access **before** forwarding requests to ADHX. An identity-aware proxy that grants access only to selected people is one option. A gateway built around ADHX invites needs to allow the invitation form, verify the browser session and approval on later requests, and keep all other traffic closed by default. This includes static assets, previews, media, APIs and streams. Block alternate routes to the origin. Avoid logging invitation URLs, cookies and sign-in links.
+
+For an existing gateway that supports the ADHX invitation flow, set these values on the application server.
+
+```dotenv
+NEXT_PUBLIC_APP_URL=https://app.example.org
+FRIENDS_URL=https://join.example.org
+```
+
+Use the exact lower-case HTTPS origin, without a path, credentials, query, fragment or redundant default port. Leave `FRIENDS_URL` empty to use the normal app address. Invalid values fall back to that address. Check a newly created invitation before sharing. Both web and phone invite creation and replacement use the configured origin. Previously issued links keep their tokens. Sign-in links, pairing, X callbacks and same-origin checks still use the main server's settings.
+
+**This setting only formats links.** It does not create DNS, TLS, a tunnel, a login policy or a new trusted origin. A separate gateway must validate the browser's origin on writes and relay trusted same-origin requests to the private app. An ordinary proxy that forwards a second host unchanged can make **Join** fail.
+
+Test in a clean browser away from your network. Without an invitation, the homepage, a known shared file, a post preview and administration must all be closed. Previewing an invitation must leave its count unchanged. A pending group member must still be unable to read the feed. After approval, check seeking in a video and confirm a private-only save stays private. Check revocation with a disposable test account. Keep using your private address for administration.
 
 ## Search engines
 
@@ -55,7 +76,8 @@ Many of these can also be changed later in **Admin → System → Settings**, wi
 | `SETUP_CODE`                                 | The code that makes the first person the owner (`/setup`). Optional: without it, read the code from the server log.                                                                        |
 | `RESEND_API_KEY`, `EMAIL_FROM`               | Sign-in emails. `EMAIL_FROM` must be on a domain you verified with Resend.                                                                                                                 |
 | `ALLOWED_EMAILS`                             | Who may sign up by email: a list, `*` for anyone, or unset for invite links only (see above).                                                                                              |
-| `INVITES=members`                            | Start with **Who can invite: Anyone** (Settings → Your people changes it later).                                                                                                           |
+| `INVITES=members`                            | Start with **Anyone** under **Who can invite**. Settings takes precedence.                                                                                                                 |
+| `FRIENDS_URL`                                | Optional HTTPS origin for invitation links through a separately secured gateway. See [Sharing without a VPN](#sharing-without-a-vpn).                                                      |
 | `PUBLIC_PAGES=on`                            | Let search engines list Right now, public channels and shared posts (see [Search engines](#search-engines)). Default off.                                                                  |
 | `MOMENT_MIN_SAVERS`                          | How many people must save the same kind of thing before it shows in Right now. `1` if it's just you, `2`–`3` for friends.                                                                  |
 | `MEDIA_DIR`                                  | Where kept files live. Default: `media/` next to the database (`/data/media` in Docker).                                                                                                   |

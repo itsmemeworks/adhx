@@ -175,6 +175,7 @@ export function keywordSearch(input: string, limit: number, userId?: string): Ke
           AND EXISTS (
             SELECT 1 FROM bookmarks b
             WHERE b.user_id = ${userId} AND b.platform = f.platform AND b.id = f.post_id
+              AND COALESCE(b.source,'') != 'quoted'
           )
         ORDER BY rank
         LIMIT ${limit}

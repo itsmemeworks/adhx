@@ -34,6 +34,7 @@ export function e2eProcessEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv 
     TWITTER_CLIENT_ID: 'e2e-twitter-client',
     TWITTER_CLIENT_SECRET: 'e2e-twitter-secret',
     NEXT_PUBLIC_APP_URL: E2E_ORIGIN,
+    FRIENDS_URL: '', // Never route a test invitation to an operator's real gateway.
     PORT: String(E2E_PORT),
     FXTWITTER_API_BASE: E2E_FX_ORIGIN,
     INSTAGRAM_OG_BASE: E2E_FX_ORIGIN,

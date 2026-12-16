@@ -29,13 +29,14 @@ export interface AuthMe {
     privateDefault?: boolean
   } | null
   identities: {
-    x: { username: string; avatarUrl?: string | null } | null
+    x: { username?: string; avatarUrl?: string | null } | null
     email: { email: string } | null
   }
   xConnected: boolean
   /** This ADHX can connect X (it has an X app). */
   xAvailable?: boolean
   isAdmin?: boolean
+  friendGateway?: boolean
 }
 
 function Row({ children, divided = false }: { children: React.ReactNode; divided?: boolean }) {
@@ -244,11 +245,15 @@ function EmailRow({ me }: { me: AuthMe }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: value }),
       })
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        setSent(`Check ${value}. We sent a link to confirm it.`)
+        setSent(
+          data.delivery === 'admin'
+            ? 'Ask the person who runs this ADHX for your confirmation link. Open it in this browser within an hour and choose Confirm email.'
+            : `Check ${value}. We sent a link to confirm it.`,
+        )
         setEditing(false)
       } else {
-        const data = await res.json().catch(() => ({}))
         setError(data.error || 'Couldn’t send the link. Try again.')
       }
     } catch {
@@ -432,7 +437,14 @@ export function AccountCard({ me, refresh }: { me: AuthMe; refresh: () => void }
       <PictureRow me={me} refresh={refresh} />
       <DisplayNameRow me={me} refresh={refresh} />
       <UsernameRow me={me} refresh={refresh} />
-      <EmailRow me={me} />
+      {me.friendGateway ? (
+        <p className="m-0 text-sm text-nx-ink-soft">
+          This browser keeps you signed in. Bookmark the feed. If you sign out or clear your browser
+          data, ask the person who invited you for help.
+        </p>
+      ) : (
+        <EmailRow me={me} />
+      )}
       <PrivateDefaultRow me={me} />
     </SettingsCard>
   )

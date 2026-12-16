@@ -76,6 +76,16 @@ describe('API: /api/auth/twitter/status', () => {
       expect(data.user).toBeNull()
     })
 
+    it('still asks to reconnect on the next visit after losing X tokens', async () => {
+      const { GET } = await import('@/app/api/auth/twitter/status/route')
+      expect(await (await GET()).json()).toMatchObject({
+        authenticated: true,
+        xConnected: false,
+        needsReconnect: true,
+      })
+      expect(mockFetch).not.toHaveBeenCalled()
+    })
+
     it('returns authenticated: true with xConnected: false when no tokens stored (account outlives X)', async () => {
       mockSession = { userId: 'user-no-tokens' }
       await testInstance.db.insert(schema.users).values({

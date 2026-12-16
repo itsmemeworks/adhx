@@ -26,6 +26,7 @@ export const CONNECT_X_URL = `/api/auth/twitter?returnUrl=${encodeURIComponent('
 
 export interface SyncCounts {
   lastSyncAt: string | null
+  autoEveryMinutes?: number
   /** X bookmarks brought in by syncing. */
   xSynced: number
   /** X posts saved any way (sync, paste, share). */
@@ -156,7 +157,7 @@ function Count({ n, label }: { n: number; label: string }) {
 
 /**
  * The X bookmarks card: connect X, sync with live progress (`useXSync`, the
- * same stream /start uses), the once-an-hour wait, and what's been brought in.
+ * same stream /start uses), the manual cooldown, and what's been brought in.
  */
 export function SyncCard({
   xConnected,
@@ -169,7 +170,7 @@ export function SyncCard({
   counts,
 }: {
   xConnected: boolean
-  xIdentity: { username: string; avatarUrl?: string | null } | null
+  xIdentity: { username?: string; avatarUrl?: string | null } | null
   refreshMe: () => void
   sync: XSyncState & { start: () => void }
   learning: LearningStatus | null
@@ -202,6 +203,8 @@ export function SyncCard({
   }
 
   const running = sync.status === 'running'
+  const reconnect = (!xConnected && !!xIdentity) || sync.errorCode === 'reauth'
+  const connected = xConnected && !reconnect
   const auto = preferences.autoSync
 
   async function toggleAuto() {
@@ -219,9 +222,11 @@ export function SyncCard({
       id="sync"
       title="Your X bookmarks"
       sub={
-        xConnected
-          ? 'Bookmark something on X and it shows up here.'
-          : 'Connect X and we’ll bring in your bookmarks, so you can watch and search them here.'
+        reconnect
+          ? 'Bookmark imports are paused. Reconnect the same X account to pick up where you left off. Your saves are still here.'
+          : connected
+            ? 'Bookmark something on X and it shows up here.'
+            : 'Connect X and we’ll bring in your bookmarks, so you can watch and search them here.'
       }
       tone="accent"
     >
@@ -241,9 +246,13 @@ export function SyncCard({
               )}
             </GobShape>
             <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
-              <span className="max-w-full truncate text-[15px] font-bold">{`@${xIdentity.username}`}</span>
-              <span className="rounded-full bg-nx-good/15 px-2 py-0.5 text-[11px] font-bold text-nx-good">
-                Connected
+              <span className="max-w-full truncate text-[15px] font-bold">
+                {xIdentity.username ? `@${xIdentity.username}` : 'X account'}
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${connected ? 'bg-nx-good/15 text-nx-good' : 'bg-nx-accent/15 text-nx-accent'}`}
+              >
+                {connected ? 'Connected' : 'Needs reconnecting'}
               </span>
             </div>
             <button
@@ -268,13 +277,20 @@ export function SyncCard({
         </div>
       )}
 
-      {!xConnected ? (
+      {sync.status === 'error' && (
+        <div className={`flex flex-col gap-2 bg-black p-4 ${IN_CARD}`} role="alert">
+          <span className="font-nx-serif text-[24px] leading-none">That sync didn’t finish</span>
+          {sync.error && <span className="text-sm text-nx-ink/70">{sync.error}</span>}
+        </div>
+      )}
+
+      {!connected ? (
         <div className="flex flex-col gap-3">
           <p className="m-0 text-sm leading-relaxed text-nx-ink/70">
-            We only read your bookmarks. We never post for you.
+            We read your X bookmarks and post details. We never post for you.
           </p>
           <a href={CONNECT_X_URL} className={PRIMARY}>
-            <span>Connect X</span>
+            <span>{reconnect ? 'Reconnect X' : 'Connect X'}</span>
             <XLogo className="h-4 w-4" />
           </a>
         </div>
@@ -282,13 +298,19 @@ export function SyncCard({
         <>
           <SettingRow
             label="Bring in new bookmarks automatically"
-            hint="We check X about every hour, so anything you bookmark there is here within the hour."
+            hint={
+              counts.autoEveryMinutes === 0
+                ? 'Automatic imports are off on this server. You can still sync by hand.'
+                : counts.autoEveryMinutes
+                  ? `We check X about every ${Math.max(5, counts.autoEveryMinutes)} minutes.`
+                  : 'We check for new bookmarks on this ADHX’s sync schedule.'
+            }
           >
             <Switch
               label="Bring in new bookmarks automatically"
-              checked={auto}
+              checked={auto && counts.autoEveryMinutes !== 0}
               onChange={() => void toggleAuto()}
-              disabled={prefsLoading || autoSaving}
+              disabled={prefsLoading || autoSaving || counts.autoEveryMinutes === 0}
               busy={autoSaving}
             />
           </SettingRow>
@@ -315,23 +337,7 @@ export function SyncCard({
             </div>
           )}
 
-          {sync.status === 'error' && (
-            <div className={`flex flex-col gap-2 bg-black p-4 ${IN_CARD}`} role="alert">
-              <span className="font-nx-serif text-[24px] leading-none">
-                That sync didn’t finish
-              </span>
-              {sync.error && <span className="text-sm text-nx-ink/70">{sync.error}</span>}
-              {sync.errorCode === 'reauth' && (
-                <a href={CONNECT_X_URL} className={`${PRIMARY} mt-1`}>
-                  <span>Reconnect X</span>
-                  <XLogo className="h-4 w-4" />
-                </a>
-              )}
-            </div>
-          )}
-
           {!running &&
-            sync.errorCode !== 'reauth' &&
             (canSync ? (
               <button type="button" onClick={sync.start} className={`${PRIMARY} w-full`}>
                 <RefreshCw aria-hidden className="h-[18px] w-[18px]" />
@@ -344,11 +350,12 @@ export function SyncCard({
                 {`You can sync again in ${formatWait(waitMs)}.`}
               </p>
             ))}
-
-          <p className="m-0 text-[13px] text-nx-ink/55">
-            {`${counts.lastSyncAt ? `Last synced ${timeSince(counts.lastSyncAt)}.` : 'Not synced yet.'} You can sync everything by hand again a minute after the last sync.`}
-          </p>
         </>
+      )}
+      {(connected || reconnect) && (
+        <p className="m-0 text-[13px] text-nx-ink/55">
+          {counts.lastSyncAt ? `Last synced ${timeSince(counts.lastSyncAt)}.` : 'Not synced yet.'}
+        </p>
       )}
 
       <div className="grid grid-cols-3 gap-2">
