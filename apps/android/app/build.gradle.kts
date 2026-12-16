@@ -54,7 +54,15 @@ android {
     defaultConfig {
         applicationId = "com.adhx.share"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
+        // Only a public DNS name goes into a build. Never an invitation, key or URL.
+        val host = providers.environmentVariable("ADHX_JOIN_HOST").orNull.orEmpty()
+        val label = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+        require(host.isEmpty() || (host.length <= 253 && '.' in host &&
+            host.split('.').all { it.matches(label) } && host.substringAfterLast('.').any { it.isLetter() })) {
+            "ADHX_JOIN_HOST must be a DNS name without a scheme, port, path or invitation"
+        }
+        buildConfigField("String", "JOIN_HOST", "\"" + host + "\"")
         versionCode = (System.getenv("ADHX_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("ADHX_VERSION_NAME") ?: gitBuildName() ?: "1.0.0"
     }
@@ -72,6 +80,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // A disposable test copy can sit alongside the owner's real app.
+            val isolated = providers.environmentVariable("ADHX_TEST_INSTALL").orNull == "1"
+            if (isolated) applicationIdSuffix = ".lab"
+            // A copy left on a physical phone never accepts a debug account injection.
+            manifestPlaceholders["enableDebugConnection"] = !isolated
+        }
         release {
             isMinifyEnabled = false
             if (hasReleaseSigning) {
@@ -86,6 +101,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 }
@@ -100,6 +116,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.browser)
+    implementation(libs.androidx.media3.okhttp)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

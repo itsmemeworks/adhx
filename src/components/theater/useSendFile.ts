@@ -56,7 +56,7 @@ export interface SendFile {
    * only affects a label/icon, never `supported`.
    */
   mode: 'share' | 'download'
-  /** Open the native share sheet (or fall back to the link). Call from a tap. */
+  /** Send the file. Sharing a link is a separate action. Call from a tap. */
   send: () => Promise<boolean>
   /** Force a browser download, even on touch devices that can share files. */
   download: () => boolean | Promise<boolean>
@@ -239,7 +239,7 @@ export function buildSharePayload(file: File, canonicalUrl: string): ShareData {
 
 export function useSendFile(
   item: TheaterItem | null,
-  { eager = false }: { eager?: boolean } = {},
+  { eager = false, account = null }: { eager?: boolean; account?: string | null } = {},
 ): SendFile {
   const [ready, setReady] = useState(false)
   const [sending, setSending] = useState(false)
@@ -269,6 +269,7 @@ export function useSendFile(
     try {
       canShareFiles =
         typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
         typeof navigator.canShare === 'function' &&
         navigator.canShare({ files: [new File([''], 'probe.mp4', { type: 'video/mp4' })] })
     } catch {
@@ -279,7 +280,23 @@ export function useSendFile(
 
   const source = resolveSendSource(item)
   const supported = source !== null
-  const key = item && source ? sendSourceKey(item, source) : null
+  // The same file path may be visible to one account and private to another.
+  const key = item && source ? JSON.stringify([account, sendSourceKey(item, source)]) : null
+  const sendingRef = useRef(false)
+  const activeAccount = useRef<string | null | undefined>(account)
+  const activeKey = useRef(key)
+  useEffect(() => {
+    activeAccount.current = account
+    return () => {
+      activeAccount.current = undefined
+    }
+  }, [account])
+  useEffect(() => {
+    activeKey.current = key
+    return () => {
+      activeKey.current = null
+    }
+  }, [key])
 
   useEffect(() => {
     // Each responsive control retains the current source; its last release
@@ -315,8 +332,7 @@ export function useSendFile(
             setReady(true)
           })
           .catch(() => {
-            // Swallow — send() falls back to a link-only share/copy when no
-            // blob ever arrives. There's nothing actionable to surface here.
+            // An explicit tap will retry and can report the failure.
           })
       },
       eager ? 0 : PREFETCH_DELAY_MS,
@@ -330,13 +346,17 @@ export function useSendFile(
   }, [key, source?.src, eager])
 
   const download = useCallback(async () => {
-    if (!item || !source || !key) return false
+    if (!item || !source || !key || sendingRef.current || activeKey.current !== key) return false
+    sendingRef.current = true
     setSending(true)
+    setNotice(null)
     setError(null)
     try {
       // Verify the file before reporting success. An attachment URL can return
       // an error page after an anchor click, which the page cannot observe.
       const blob = blobRef.current ?? (await prefetchBlob(key, source.src, true))
+      // A deliberate download may finish as the viewer swipes, never after sign-out.
+      if (activeAccount.current !== account) return false
       const blobUrl = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = blobUrl
@@ -353,6 +373,7 @@ export function useSendFile(
       })
       return true
     } catch (error) {
+      if (activeAccount.current !== account) return false
       if (error instanceof SendFileTooLarge) {
         const link = document.createElement('a')
         link.href = source.downloadSrc
@@ -360,139 +381,68 @@ export function useSendFile(
         document.body.appendChild(link)
         link.click()
         link.remove()
-        setNotice('Downloading the full file through your browser.')
+        if (activeKey.current === key) setNotice('Downloading the full file through your browser.')
         return true
       }
-      setError("Couldn't get the file. Try again or use Share link.")
+      if (activeKey.current === key) setError("Couldn't get the file. Try again or use Share link.")
       return false
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
-  }, [item, source, key])
+  }, [item, source, key, account])
 
   const send = useCallback(async () => {
-    if (!item || !source) return false
+    if (!item || !source || !key || sendingRef.current || activeKey.current !== key) return false
     if (mode === 'download') return download()
+    sendingRef.current = true
     setError(null)
+    setNotice(null)
     setSending(true)
     try {
-      const canonicalUrl = canonicalUrlFor(item)
-      const hasShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
-      // The settled mode gates the share paths — desktop (mode 'download')
-      // never opens a share sheet even though its browser may have one.
-      const wantsShare = mode === 'share' && hasShare
-
-      /**
-       * Tapped before the prefetch finished. This used to fall straight
-       * through to a link-only share, so a tap 1s into a 3MB video put a URL
-       * on the WhatsApp message instead of the file — the whole point of the
-       * button (owner report). Now the tap WAITS for the file, spinner up
-       * (`sending` is still true), joining the in-flight prefetch rather than
-       * starting a second download. Only a genuine fetch failure falls
-       * through to the link paths below.
-       */
-      let blob = blobRef.current
-      // Native file sharing requires the bytes before opening the sheet.
-      // Download mode is handled by the verified-file action above.
-      if (!blob && key && wantsShare) {
-        try {
-          blob = await prefetchBlob(key, source.src, true)
-          blobRef.current = blob
-          setReady(true)
-        } catch (error) {
-          if (error instanceof SendFileTooLarge) return await download()
-          // No file to be had — the fallbacks below still make the tap useful.
-        }
+      // Keep the cached path synchronous so iOS still sees the tap.
+      const blob = blobRef.current ?? (await prefetchBlob(key, source.src, true))
+      if (activeKey.current !== key) return false
+      blobRef.current = blob
+      setReady(true)
+      const fallback = source.kind === 'photo' ? 'image/jpeg' : 'video/mp4'
+      const file = new File([blob], source.filename, { type: blob.type || fallback })
+      const payload = buildSharePayload(file, canonicalUrlFor(item))
+      // Some pickers accept the file alone but reject a caption. Never substitute a link.
+      const data = navigator.canShare(payload) ? payload : { files: [file] }
+      if (!navigator.canShare(data)) {
+        setError('This browser can’t send this file. Use Download or Share link.')
+        return false
       }
-
-      if (blob && wantsShare) {
-        const fallbackType = source.kind === 'photo' ? 'image/jpeg' : 'video/mp4'
-        const file = new File([blob], source.filename, { type: blob.type || fallbackType })
-        const payload = buildSharePayload(file, canonicalUrl)
-        if (!navigator.canShare || navigator.canShare(payload)) {
-          try {
-            await navigator.share(payload)
-            setPrimed(false)
-            pingSharePulse(item.platform, item.bookmarkId || '')
-            pingAnalytic('post.send', {
-              platform: item.platform,
-              id: item.bookmarkId || undefined,
-              source: 'share',
-            })
-            return true
-          } catch (err) {
-            // User dismissed the sheet — a cancel, not a failure. Don't fall
-            // through to a second share/download prompt.
-            if (err instanceof DOMException && err.name === 'AbortError') return false
-            // Activation expired while we fetched the file (both iOS and
-            // Chrome consume transient activation across an `await`). The file
-            // IS cached now, so a second tap shares it inside its own gesture
-            // — say so instead of quietly downgrading this tap to a link,
-            // which is the failure the owner reported.
-            if (err instanceof DOMException && err.name === 'NotAllowedError') {
-              setPrimed(true)
-              return false
-            }
-            // Any other error (e.g. unsupported payload at share-time):
-            // fall through to the link/download paths below.
-          }
-        }
+      await navigator.share(data)
+      if (activeAccount.current !== account) return true
+      if (activeKey.current === key) setPrimed(false)
+      pingSharePulse(item.platform, item.bookmarkId || '')
+      pingAnalytic('post.send', {
+        platform: item.platform,
+        id: item.bookmarkId || undefined,
+        source: 'share',
+      })
+      return true
+    } catch (error) {
+      if (activeKey.current !== key) return false
+      if (error instanceof DOMException && error.name === 'AbortError') return false
+      if (error instanceof DOMException && error.name === 'NotAllowedError' && blobRef.current) {
+        setPrimed(true)
+        setNotice('File ready. Tap Send again.')
+        return false
       }
-
-      // The file could not be fetched at all (dead proxy/mirror), or the
-      // payload was rejected — never leave the tap dead. Link-only share is
-      // valid without `files`. NOT the early-tap path any more: that now waits
-      // for the file above.
-      if (wantsShare) {
-        try {
-          await navigator.share({ url: canonicalUrl })
-          pingSharePulse(item.platform, item.bookmarkId || '')
-          return true
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') return false
-        }
-      }
-
-      // A failed native share can still hand the verified file to the browser.
-      if (blob) {
-        const blobUrl = URL.createObjectURL(blob)
-        const link = document.createElement('a')
-        link.href = blobUrl
-        link.download = source.filename
-        document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 100)
-        pingSharePulse(item.platform, item.bookmarkId || '')
-        pingAnalytic('post.send', {
-          platform: item.platform,
-          id: item.bookmarkId || undefined,
-          source: 'download',
-        })
-        return true
-      }
-
-      // If the sharing API disappeared after mode detection, use the same
-      // verified download path; an anchor URL alone cannot prove success.
-      if (!wantsShare) {
-        return await download()
-      }
-
-      // Last resort (share mode, share failed, no blob): copy the link so
-      // the tap still does something.
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        try {
-          await navigator.clipboard.writeText(canonicalUrl)
-          return true
-        } catch {
-          return false
-        }
-      }
+      setError(
+        error instanceof SendFileTooLarge
+          ? 'This file is over 64 MB. Use Download to keep the full file.'
+          : "Couldn't get the file. Try again or use Share link.",
+      )
       return false
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
-  }, [item, source, mode, key, download])
+  }, [item, source, mode, key, download, account])
 
   return { supported, ready, sending, primed, mode, send, download, error, notice }
 }

@@ -6,6 +6,13 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-16 · Connect a phone from the feed
+
+- Add a same-phone browser handoff with explicit account confirmation, S256 proof and single-use codes. Keep email and QR pairing available for direct installs.
+- Offer configured store links, Chrome installation and an optional Shortcut. Confirm web shares before queueing. New group members start with private saves.
+- Remember the initial sound choice, check media access on restricted entrances and bound web file sharing. Exercise the mobile layout with a real local video.
+- In review. Stores, gateway enablement and distribution are separate operator steps. See [phone setup](install-phone-apps.md) and [private testing](releasing.md#private-phone-testing).
+
 ## 2026-12-16 — Invite friends and speed up the first visit
 
 - Put approval links first, distinguish immediate single invites, preserve the current account, and copy a message without invalidating an earlier share.

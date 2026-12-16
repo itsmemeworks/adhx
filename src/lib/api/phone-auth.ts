@@ -11,19 +11,31 @@ export interface PhoneCaller {
   userId: string
   keyId: string
   name: string
+  authenticatedMedia?: boolean
 }
 
 /** The phone key's account, or null (unknown key, wrong scope, banned or not-yet-approved account). */
 export async function phoneCaller(request: Request): Promise<PhoneCaller | null> {
   const row = accessKeyFromHeader(request.headers.get('authorization'), 'phone')
   if (!row) return null
-  const { readUserBan } = await import('@/lib/admin/moderation')
-  const ban = readUserBan(row.userId)
-  if (!ban.ok || ban.value) return null
-  // An account still waiting to be let in is signed out here too.
-  const { accountApproval } = await import('@/lib/auth/account-state')
-  if ((await accountApproval(row.userId)) !== 'approved') return null
-  const caller = { userId: row.userId, keyId: row.id, name: row.name }
+  const entrance = request.headers.get('x-adhx-entrance')
+  if (entrance !== null) {
+    const { member } = await import('@/lib/auth/browser-connect')
+    if (!member(row.userId, entrance)) return null
+  } else {
+    const { readUserBan } = await import('@/lib/admin/moderation')
+    const ban = readUserBan(row.userId)
+    if (!ban.ok || ban.value) return null
+    // An account still waiting to be let in is signed out here too.
+    const { accountApproval } = await import('@/lib/auth/account-state')
+    if ((await accountApproval(row.userId)) !== 'approved') return null
+  }
+  const caller = {
+    userId: row.userId,
+    keyId: row.id,
+    name: row.name,
+    authenticatedMedia: entrance !== null,
+  }
   // Last seen, the kind of phone and opens, for admins (throttled, counts only).
   const { notePhoneRequest } = await import('@/lib/people/last-seen')
   notePhoneRequest(caller, request.headers.get('user-agent'))

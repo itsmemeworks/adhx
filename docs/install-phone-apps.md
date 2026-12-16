@@ -1,89 +1,46 @@
 # Install the phone apps
 
-ADHX Share isn't in the App Store or Google Play. That's fine: you can still
-put it on your phone. This guide shows how, step by step, for Android and
-iPhone. Then you [connect it to your ADHX](#connect-it-to-your-adhx).
-
-Checked on 28 October 2026. Phone makers and Apple change these screens now
-and then, so the words on yours may differ a little.
+**Start with your invitation.** Open it in your usual Safari or Chrome browser, choose a name and tap **Join**. If your host needs to approve you, keep that tab. Once your feed opens, you're in. You can watch, react, search and paste a link here.
 
 ## Which way is yours?
 
-| Your phone | Where you are                            | How                                  | Costs you | Ready today?                         |
-| ---------- | ---------------------------------------- | ------------------------------------ | --------- | ------------------------------------ |
-| Android    | Anywhere                                 | [The APK from GitHub](#android)      | Nothing   | Yes                                  |
-| iPhone     | Anywhere, if your ADHX's owner offers it | [TestFlight](#testflight)            | Nothing   | Not yet ([owner steps](#testflight)) |
-| iPhone     | The EU                                   | [AltStore PAL](#iphone-in-the-eu)    | Nothing   | Not yet ([owner steps](#owner-eu))   |
-| iPhone     | Everywhere else                          | [SideStore](#iphone-everywhere-else) | Nothing   | From the next release                |
+To send a post straight from another app, tap **Add ADHX to Share** in the feed or **Settings → Phone app**. You only see options your host and browser support.
 
-"Your ADHX's owner" is whoever runs the server you use. If that's you, the
-owner steps are yours too.
+| Device              | Easiest option                                          | If you prefer the web                                  |
+| ------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
+| [iPhone](#iphone)   | [TestFlight](#testflight) or the App Store when offered | Add an offered Shortcut or paste a post link           |
+| [Android](#android) | Google Play when offered                                | Install from Chrome if available, or paste a post link |
+
+**Already installed?** In the browser where you joined, tap **Connect this phone**. Check the name before tapping **Continue**. The native app can now use your account. You never need to send anyone a password or a pairing code.
 
 ## Android
 
-Every ADHX release comes with a signed app file, `adhx-<version>.apk`. You need
-Android 8.0 or newer. About five minutes.
+- **Google Play**. Open the link with the Google account your host added as a tester. If asked, accept the test, open the store page and tap **Install**. Return to your feed and [connect](#connect-it-to-your-adhx).
+- **Chrome**. Tap **Install from Chrome** or open Chrome's menu and look for **Install app**. Share a post from another app and look for **ADHX**. Check the audience and confirm the save. This uses your browser account. A shortcut icon alone may not register a share target. If it doesn't appear, paste a link in the feed.
 
-1. On your phone, open
-   [github.com/itsmemeworks/adhx/releases/latest](https://github.com/itsmemeworks/adhx/releases/latest).
-2. Scroll to **Assets** (tap it if it's folded) and tap `adhx-<version>.apk`.
-   The `.sha256` file beside it is only for checking; you don't need it.
-3. When the download finishes, tap **Open**.
-4. The first time, Android stops you: your browser isn't allowed to install
-   apps. Tap **Settings**, turn on **Allow from this source**, then go back.
-5. Tap **Install**. If Play Protect asks to scan the app, let it. If it warns
-   it doesn't know the app, tap **More details**, then **Install anyway**.
-6. Tap **Open**, and [connect it](#connect-it-to-your-adhx).
+### Optional APK download
 
-You can turn **Allow from this source** off again afterwards (Settings → Apps →
-Special app access → Install unknown apps → your browser).
+For manual Android installs, use Android 8.0 or later and a release from a source you trust.
 
-**Updates:** do the same with the newer APK. It installs over the old one and
-stays connected. Every release is signed with the same key, which is how your
-phone knows it's the same app. Or let [Obtainium](https://github.com/ImranR98/Obtainium)
-watch for you: tap **Add App**, paste `https://github.com/itsmemeworks/adhx`
-and it offers each new APK as an update.
-
-**Check a download (optional):** on a computer, `sha256sum adhx-<version>.apk`
-should print the same as the `.sha256` file on the release.
+1. Open [the latest ADHX release](https://github.com/itsmemeworks/adhx/releases/latest) and look under **Assets** for a signed `adhx-<version>.apk`. The `.sha256` file is a checksum. Compare it with `sha256sum adhx-<version>.apk` on a computer.
+2. If you trust this download, open it. If needed, allow installation from that browser for this install and turn that permission off again afterwards. Leave Play Protect on. Stop if it warns you about the app.
+3. Tap **Install**, then [connect](#connect-it-to-your-adhx). Use the same distribution channel for updates. Copies signed by different developers cannot update each other.
 
 ## iPhone
 
-Apple only lets apps outside the App Store in through a few doors. Which one
-you can use depends on where you live:
-
-- **Anywhere:** [TestFlight](#testflight), Apple's beta app. Easiest of all,
-  but your ADHX's owner has to set it up with a paid Apple developer account.
-- **In the EU:** [AltStore PAL](#iphone-in-the-eu), an app marketplace Apple
-  allows there. It installs like a normal app, with no weekly refresh.
-- **Everywhere else:** [SideStore](#iphone-everywhere-else), which installs the
-  app with your own free Apple Account and keeps it alive every week.
-
-Every way keeps the share card (**ADHX** in the share menu) working.
+- **App Store**. If your host offers a listing, tap **Get**, then [connect](#connect-it-to-your-adhx).
+- **TestFlight**. Follow the steps below.
+- **Shortcut**. If you see **Add the iPhone shortcut**, review the destination, tap **Add Shortcut** and choose **Share → Save to ADHX** from a post. Check the audience and confirm the save in your browser. Adding a website to your Home Screen alone doesn't put ADHX in the iPhone share menu.
 
 ### TestFlight
 
-If your ADHX's owner has set it up, Settings → Phone app on the web shows
-**iPhone (TestFlight)**.
+1. Tap **Get it on TestFlight**. If Apple asks, install [TestFlight](https://apps.apple.com/app/testflight/id899247664) first, then return to the ADHX link.
+2. Accept the beta and tap **Install**.
+3. Return to your original feed in Safari, tap **Connect this phone** and confirm your name. If ADHX opens with a button to connect, that works too when Safari is your usual browser.
 
-1. Install [TestFlight](https://apps.apple.com/app/testflight/id899247664) from
-   the App Store.
-2. Open the invite link from Settings → Phone app on your phone.
-3. Tap **Accept**, then **Install**.
-4. Open ADHX Share and [connect it](#connect-it-to-your-adhx).
+Updates arrive in TestFlight. [Apple limits a test build to 90 days](https://developer.apple.com/testflight/). If it expires, open the feed in your browser and ask your host for a newer build.
 
-Updates show up in TestFlight. Each build works for 90 days, and new releases
-upload themselves, so you only notice if the owner stops uploading.
-
-**Owner, once:** releases already build and upload to TestFlight on their own
-(`.github/workflows/ios-testflight.yml`). It waits for a paid
-[Apple Developer Program](https://developer.apple.com/programs/) membership
-(US$99 a year) and seven repository secrets. Follow
-[iPhone app on TestFlight](releasing.md#iphone-app-on-testflight), make an
-external testing group with a public link, and put that link in
-`NEXT_PUBLIC_IOS_APP_URL` so Settings shows it. The first build of each version
-goes through Apple's quick beta review. Up to 10,000 people can join
-([TestFlight](https://developer.apple.com/testflight/)).
+Hosts can follow [releasing](releasing.md#iphone-app-on-testflight) and [phone installation](self-hosting.md#phone-installation). The manual alternatives below are for people who want to manage their own installation.
 
 ### iPhone in the EU
 
@@ -239,13 +196,15 @@ SideStore, and if it stays, [tell us](https://github.com/itsmemeworks/adhx/issue
 
 ## Connect it to your ADHX
 
-The app opens on **Connect to your ADHX**. Pick one way in. Both work on
-iPhone and Android.
+**From your feed**. In the same browser where you joined, open **Settings → Phone app → Connect this phone**. Open the app if prompted. If it asks to continue in your browser, check the site and your name. Only tap **Continue** if you started this yourself. If the page asks you to join again, check that your default browser and profile are the ones where you can see the feed. Avoid private tabs and chat previews.
+
+Choose **Watch with sound** or **Start muted**. Try **Share → ADHX** from one post. Check whether it says **Just for me** before saving. Your host may need time to fetch the media. You can leave after the save is queued.
+
+**Other ways in**. If you use a direct server, you may also see email and pairing options. A restricted guest link may offer browser approval only.
 
 **With your email** (needs your ADHX to send email):
 
-1. On iPhone, tap **Sign in with email**. On Android it's the first thing you
-   see.
+1. Choose **Sign in with email** if available.
 2. Type your ADHX's address, like `adhx.example.com`, and the email you sign in
    with. Tap **Send me a code** (Android: **Email me a code**).
 3. Type the 6-digit code from the email (your phone may fill it in), then tap
@@ -254,29 +213,26 @@ iPhone and Android.
 **With a pairing code** (works even if your ADHX doesn't send email):
 
 1. On a computer, open your ADHX → **Settings → Phone app → Show the code**. It
-   shows a QR code and a code like `ABCD-EFGH`, good once for 10 minutes. Just
-   joined from an invite? It's on the "You're in." screen.
-2. On iPhone the app opens with the camera ready: point it at the QR code. The
-   phone's own Camera app works too. On Android, tap **Use a pairing code
-   instead**, then **Scan the code**.
+   shows a QR code and a code like `ABCD-EFGH`, good once for 10 minutes. An invite may also offer this under **Connect the phone app**.
+2. Choose the pairing code option and scan the QR code. Only scan one you requested yourself.
 3. No camera? Tap **Type the code instead** (Android: **Type the code**), type
    the address and the code, and tap **Connect**.
 
-Then share any post, pick **ADHX**, and it's saved. If ADHX isn't in the share
+If ADHX isn't in the share
 menu yet, scroll the row of apps to the end, tap **More** (or **Edit**) and add
 it.
 
 ## Something wrong?
 
-| What you see                                    | What to do                                                                                                               |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Android says "App not installed"                | An older copy signed with a different key is on the phone (a build you made yourself). Uninstall it, then install again. |
-| "This ADHX doesn't send email"                  | Use the pairing code from Settings → Phone app on the web.                                                               |
-| Can't connect to an `http://` address           | Plain `http://` only works on your home network. Put your ADHX behind `https://`.                                        |
-| iPhone app won't open after a week              | SideStore didn't refresh it. Connect LocalDevVPN, then SideStore → My Apps → Refresh All.                                |
-| SideStore says you've reached the app limit     | A free account allows 3 sideloaded apps, SideStore included. Remove one you don't use.                                   |
-| AltStore PAL won't install                      | Check your Apple Account's country is in the EU, you're in the EU, and iOS is up to date.                                |
-| Channels and Live say the server needs updating | Your ADHX is older than the app. Update the server.                                                                      |
+| What you see                                    | What to do                                                                                                |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Android says "App not installed"                | Check which store or signing key the old copy used. Keep that copy until you have a way to sign in again. |
+| "This ADHX doesn't send email"                  | Use the pairing code from Settings → Phone app on the web.                                                |
+| Can't connect to an `http://` address           | Plain `http://` only works on your home network. Put your ADHX behind `https://`.                         |
+| iPhone app won't open after a week              | SideStore didn't refresh it. Connect LocalDevVPN, then SideStore → My Apps → Refresh All.                 |
+| SideStore says you've reached the app limit     | A free account allows 3 sideloaded apps, SideStore included. Remove one you don't use.                    |
+| AltStore PAL won't install                      | Check your Apple Account's country is in the EU, you're in the EU, and iOS is up to date.                 |
+| Channels and Live say the server needs updating | Your ADHX is older than the app. Update the server.                                                       |
 
 More detail for builders: [iPhone app](../apps/ios/README.md) and
 [Android app](../apps/android/README.md).

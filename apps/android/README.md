@@ -7,8 +7,8 @@ people saved full screen (swipe up for the next one), has their channels and
 what's live, and searches everyone's saves by meaning.
 
 Your ADHX does the work: it reads each post, keeps a copy of its media and
-streams it back. The phone sends links and plays what comes back, and nothing
-in the app opens the ADHX website.
+streams it back. The phone sends links and plays what comes back. A browser
+can confirm an approved account when you first connect.
 
 Kotlin, Jetpack Compose and Material 3, with Media3 ExoPlayer for video and
 Coil for pictures. Runs on Android 8.0 (API 26) and up, and doesn't need
@@ -19,12 +19,10 @@ Google services (the QR scanner is ZXing, not ML Kit).
   <img src="../../docs/images/phone-landscape.jpg" width="400" alt="A video playing sideways, filling a phone turned to landscape">
 </p>
 
-> **Just want the app?** Every release has a signed `adhx-<version>.apk`
-> attached. Open [the latest release](https://github.com/itsmemeworks/adhx/releases/latest)
-> on your phone, tap the `.apk`, and allow installs from your browser once.
-> Then sign in with your email. No Android Studio required, no store, no
-> account with anyone but your friend's server. Every tap is in
-> [Install the phone apps](../../docs/install-phone-apps.md#android).
+> **Just want the app?** Start with the browser where you joined. Go to
+> **Settings → Phone app** for Google Play or a Chrome install when available.
+> The [Android guide](../../docs/install-phone-apps.md#android) also covers
+> manual APK installation.
 
 ## Quick start (building it yourself)
 
@@ -165,7 +163,14 @@ To check a download, compare `sha256sum adhx-<version>.apk` with the
 
 ## Connect the phone
 
-Both ways in end with a **phone key**: a long random secret that lets this
+For a pilot, set `ADHX_JOIN_HOST` to the public DNS name when building the
+app, or leave it empty to start in the signed-in browser. With an invitation
+gateway, verify phone routes before offering a link. Android uses an Auth Tab
+with a Custom Tabs fallback and an app-initiated S256 challenge. If the browser
+has no approved session, open the invite in your default browser first.
+Choose **Watch with sound** or **Start muted** on the welcome screen.
+
+Each route issues a **phone key**, a long random secret that lets this
 phone act for your account, and nothing else.
 
 ```mermaid
@@ -173,7 +178,13 @@ sequenceDiagram
   participant P as ADHX Share
   participant A as Your ADHX
   participant E as Your inbox
-  alt Sign in with email
+  participant B as Your browser
+  alt Continue from an approved browser
+    P->>B: Ask to connect with state and S256 challenge
+    B->>A: Confirm your name
+    A-->>P: Return one-use code and state through browser
+    P->>A: POST /api/app/connect/exchange with code and verifier
+  else Sign in with email
     P->>A: POST /api/app/signin {email, name}
     A->>E: 6-digit code, good once for 15 minutes
     E-->>P: You type it (or the keyboard fills it in)

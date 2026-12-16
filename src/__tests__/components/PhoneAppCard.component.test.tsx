@@ -116,6 +116,9 @@ describe('PhoneAppCard', () => {
     render(<PhoneAppCard />)
     fireEvent.click(await screen.findByRole('button', { name: 'Remove iPhone' }))
     await waitFor(() => expect(screen.getByText('None yet.')).toBeInTheDocument())
-    expect(fetchMock).toHaveBeenCalledWith('/api/app/phones/p1', { method: 'DELETE' })
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/app/phones/p1',
+      expect.objectContaining({ method: 'DELETE', signal: expect.anything() }),
+    )
   })
 })

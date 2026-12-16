@@ -11,11 +11,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
+import com.adhx.share.data.ConnectionStore
+import com.adhx.share.net.ServerAuthInterceptor
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
  * Save writes a post's file to the phone's gallery (Movies/ADHX, Pictures/ADHX
@@ -27,10 +27,7 @@ object SaveToPhone {
     val supported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
     // A kept 4K video is hundreds of megabytes: no limit on the whole call.
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private fun client(context: Context) = ServerAuthInterceptor.mediaClient { ConnectionStore.get(context).current() }
 
     /** Fetch [url] with `download=1` and put it in the gallery as [name]. True when it's there. */
     suspend fun save(context: Context, url: String, name: String): Boolean = withContext(Dispatchers.IO) {
@@ -38,7 +35,7 @@ object SaveToPhone {
         val address = url.toHttpUrlOrNull()?.newBuilder()?.addQueryParameter("download", "1")?.build()
             ?: return@withContext false
         try {
-            client.newCall(Request.Builder().url(address).build()).execute().use { response ->
+            client(context).newCall(Request.Builder().url(address).build()).execute().use { response ->
                 val body = response.body
                 if (!response.isSuccessful || body == null) return@withContext false
                 val type = body.contentType()?.let { "${it.type}/${it.subtype}" } ?: return@withContext false
@@ -72,6 +69,7 @@ object SaveToPhone {
     ): List<Pair<File, String>>? = withContext(Dispatchers.IO) {
         val folder = try { ShareCache.create(File(context.cacheDir, "shared")) }
             catch (_: IOException) { return@withContext null }
+        val client = client(context)
         var complete = false
         try {
             val got = mutableListOf<Pair<File, String>>()

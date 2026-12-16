@@ -32,6 +32,8 @@ import { DangerZone } from './DangerZone'
 import { PreferencesCard } from './PreferencesCard'
 import { SECONDARY, SettingsCard } from './parts'
 import { AccessKeysCard } from './AccessKeysCard'
+import { PhoneOffer } from '../PhoneOffer'
+import { phoneOptionsFor } from '@/lib/app/phone-install'
 import { PhoneAppCard } from './PhoneAppCard'
 import { NewInviteCard, PeopleCard, usePeople } from './PeopleCard'
 import { useInvites } from './InviteCard'
@@ -156,6 +158,17 @@ export function SettingsScreen() {
   }, [fetchMe])
 
   const restricted = !!me?.friendGateway
+  const phoneOptions = phoneOptionsFor(me)
+  const phoneReady = !!phoneOptions?.connect
+  const accountId = me?.user?.id
+  // The first render has no account yet, so the browser can miss this anchor.
+  useEffect(() => {
+    if (!accountId || window.location.hash !== '#phone-app') return
+    const card = document.getElementById('phone-app')
+    if (!card) return
+    card.scrollIntoView?.({ block: 'start' })
+    setActive('#phone-app')
+  }, [accountId])
   const showSync = !!me?.authenticated && !restricted && (me.xConnected || me.xAvailable !== false)
   useEffect(() => {
     if (showSync) void fetchHistory()
@@ -225,7 +238,9 @@ export function SettingsScreen() {
   }[] = [
     { href: '#you', label: 'You', icon: User },
     { href: '#people', label: 'Your people', icon: Users, badge: waiting },
-    ...(!restricted ? [{ href: '#phone-app', label: 'Phone app', icon: Smartphone }] : []),
+    ...(!restricted || phoneReady
+      ? [{ href: '#phone-app', label: 'Phone app', icon: Smartphone }]
+      : []),
     { href: '#preferences', label: 'Watching and reading', icon: BookOpen },
     ...(showSync ? [{ href: '#sync', label: 'Your X bookmarks', icon: Bookmark }] : []),
     ...(!restricted
@@ -344,10 +359,18 @@ export function SettingsScreen() {
                   invites={invites}
                 />
               </div>
-              {!restricted && (
+              {me?.user && (
                 <div className="flex max-w-[760px] flex-col gap-5">
-                  <PhoneAppCard />
-                  <AccessKeysCard />
+                  {!restricted || phoneReady ? (
+                    <PhoneAppCard gateway={restricted}>
+                      <PhoneOffer account={me.user.id} config={phoneOptions} />
+                    </PhoneAppCard>
+                  ) : (
+                    <div id="phone-app" className="scroll-mt-24">
+                      <PhoneOffer account={me.user.id} config={phoneOptions} />
+                    </div>
+                  )}
+                  {!restricted && <AccessKeysCard />}
                 </div>
               )}
             </>
@@ -368,8 +391,8 @@ export function SettingsScreen() {
 
             {!restricted && me?.authenticated && (
               <>
-                <IosShortcutSettingsCard />
-                <AndroidSettingsCard />
+                {!phoneOptions?.shortcut && <IosShortcutSettingsCard />}
+                {!phoneReady && <AndroidSettingsCard />}
               </>
             )}
 

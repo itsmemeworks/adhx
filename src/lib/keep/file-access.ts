@@ -73,6 +73,8 @@ export function ownsSave(userId: string, platform: string, id: string): boolean 
 export interface FileGrant {
   userId: string
   keyId: string
+  /** A restricted entrance authenticates the player on every request. */
+  authenticatedMedia?: boolean
 }
 
 // On globalThis: Next bundles a route and the modules it imports as separate copies.
@@ -155,7 +157,7 @@ export function withFileToken(
 ): string | null {
   if (!url) return url ?? null
   const grant = grants.getStore()
-  if (!grant) return url
+  if (!grant || grant.authenticatedMedia) return url
   const prefix = `/api/files/${encodeURIComponent(platform)}/${encodeURIComponent(id)}/`
   if (!url.startsWith(prefix)) return url
   const [path, query = ''] = url.split('?', 2)

@@ -333,6 +333,7 @@ enum Prefs {
 
     /// Sound for every video: Settings' "Sound on by default", and the
     /// player's sound button, which changes it until you change it back.
+    static var hasSoundChoice: Bool { d.object(forKey: "soundOn") != nil }
     static var soundOn: Bool {
         get { d.bool(forKey: "soundOn") }
         set { d.set(newValue, forKey: "soundOn") }

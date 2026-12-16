@@ -8,7 +8,7 @@ caught up and can go touch grass.
 
 Your ADHX does the heavy lifting: it reads each post, keeps a copy of the
 media and streams it back. The phone sends links and plays what comes back.
-It only ever talks to your own ADHX, and it never opens the ADHX website.
+Your ADHX streams the media. Your regular browser can confirm your account when you connect.
 
 <p>
   <img src="../../docs/images/phone-home.jpg" width="240" alt="Home playing a friend's video full screen: Ben's note floating up, round buttons down the right, and along the bottom Ana's face with +1, the line and 6 of 6">
@@ -172,7 +172,15 @@ in [`Tests/README.md`](Tests/README.md).
 
 ## How connecting works
 
-There are two ways in. Both end with the same thing: a **phone key**, a
+For a pilot, you can set `ADHX_JOIN_HOST = join.example.org` in the
+gitignored `Config/Local.xcconfig`. Omit it for a generic build. An approved
+member can start from **Settings → Phone app → Connect this phone**. The app
+opens the regular browser so it can reuse the session from the invite. It
+checks the return URL and state against an active request, then proves
+possession of the verifier. Close an unexpected prompt. On the welcome screen
+choose **Watch with sound** or **Start muted**.
+
+Each route issues a **phone key**, a
 long random secret that lets this phone act for your account and nothing else.
 
 ```mermaid
@@ -180,7 +188,13 @@ sequenceDiagram
   participant P as ADHX Share
   participant A as Your ADHX
   participant E as Your inbox
-  alt Sign in with email
+  participant B as Your browser
+  alt Continue from an approved browser
+    P->>B: Ask to connect with state and S256 challenge
+    B->>A: Confirm your name
+    A-->>P: Return one-use code and state through browser
+    P->>A: POST /api/app/connect/exchange with code and verifier
+  else Sign in with email
     P->>A: POST /api/app/signin {email, name}
     A->>E: 6-digit code, good once for 15 minutes
     E-->>P: You type it (or iOS fills it in from Mail)
@@ -434,9 +448,9 @@ By hand, from Xcode:
 3. In App Store Connect, create an app with the id `<prefix>`.
 4. In Xcode: pick "Any iOS Device", then Product → Archive, then Distribute
    App → App Store Connect → Upload.
-5. In App Store Connect → TestFlight, add yourself and your friends as
-   testers. Each new upload needs a higher build number
-   (`CURRENT_PROJECT_VERSION`).
+5. Wait for processing and test privately first. External testing is a
+   separate approval and distribution step. For later uploads, increase
+   `CURRENT_PROJECT_VERSION` on both targets.
 
 The app says it uses no non-exempt encryption (it only uses https), so
 TestFlight won't ask about export rules.

@@ -20,7 +20,7 @@ object Copy {
     const val OFFLINE_TITLE = "Saved for later"
     const val OFFLINE_BODY = "Your ADHX can’t be reached right now. This goes as soon as it can."
     const val NOT_CONNECTED_TITLE = "Connect the app first"
-    const val NOT_CONNECTED_BODY = "Open ADHX Share and sign in with your email, or scan the code in Settings → Phone app on your ADHX."
+    const val NOT_CONNECTED_BODY = "Open the ADHX app and tap Connect this phone. Once you see your feed, share the post again."
     const val FAILED_TITLE = "Couldn’t save this"
     const val FAILED_BODY = "Something went wrong on your ADHX. Try again in a moment."
     const val GONE = "The post is gone, private or can’t be read."
@@ -165,8 +165,10 @@ object Copy {
     const val PHONE_CONNECTED = "This phone is connected"
     const val CONNECTED_TO = "Connected to"
     const val SAVED_THIS_WEEK = "Here’s what your people saved this week"
+    const val WATCH_WITH_SOUND = "Watch with sound"
+    const val START_MUTED = "Start muted"
     const val START_WATCHING = "Start watching"
-    const val CONNECTED_NOTE = "Share from any app to save. Your saves are shared with your people unless you make them just for you."
+    const val CONNECTED_NOTE = "In X, tap Share, then ADHX. Choose Just for me or share with your friends."
 
     /** "Ana’s ADHX", "your ADHX". */
     fun whoseAdhx(owner: String?, yours: Boolean): String = when {

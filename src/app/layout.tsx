@@ -91,6 +91,11 @@ const hankenGrotesk = localFont({
   preload: false,
 })
 
+const CAPTURE_INSTALL = `if(/android/i.test(navigator.userAgent)){
+  addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.adhxInstall=e;dispatchEvent(new Event('adhx:install'))});
+  addEventListener('appinstalled',function(){delete window.adhxInstall;dispatchEvent(new Event('adhx:install'))});
+}`
+
 const siteDescription =
   'Every app wants your attention. ADHX just wants your friends’ opinions. Keep the best posts from X, Instagram, TikTok, YouTube, Reddit and more on a server you run, and find any of them by describing what you remember.'
 
@@ -145,7 +150,6 @@ const siteMetadata: Omit<Metadata, 'metadataBase'> = {
     ],
     apple: '/icon-192.png',
   },
-  manifest: '/manifest.json',
   category: 'productivity',
 }
 
@@ -223,6 +227,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className="dark">
       <head>
+        <link rel="manifest" href="/manifest.json" crossOrigin="use-credentials" />
+        {/* Chrome can offer installation before React or the Settings route loads. */}
+        <script dangerouslySetInnerHTML={{ __html: CAPTURE_INSTALL }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: jsonLdScriptContent(appJsonLd(siteUrl)) }}

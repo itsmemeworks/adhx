@@ -1,4 +1,5 @@
 [versions]
+browser = "1.10.0"
 agp = "9.5.0"
 kotlin = "2.4.21"
 coreKtx = "1.19.1"
@@ -17,6 +18,8 @@ media3 = "1.11.1"
 guava = "33.7.2-android"
 
 [libraries]
+androidx-browser = { module = "androidx.browser:browser", version.ref = "browser" }
+androidx-media3-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycle" }

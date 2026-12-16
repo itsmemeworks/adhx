@@ -268,6 +268,7 @@ describe('your picture, from the phone', () => {
       name: 'Phone',
       avatarUrl: 'https://pbs.twimg.com/a.jpg',
       avatarSource: 'x',
+      privateDefault: false,
     })
     expect(await me(keyFor(BEN))).toMatchObject({ avatarUrl: null, avatarSource: 'generated' })
     expect(await me(keyFor(PETE))).toMatchObject({ avatarUrl: null, avatarSource: 'generated' })

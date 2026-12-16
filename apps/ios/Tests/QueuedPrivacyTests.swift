@@ -26,6 +26,19 @@ struct QueuedPrivacyTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         setenv("ADHX_STORAGE_TEST_SUITE", "adhx-storage-\(directory.lastPathComponent)", 1)
         Store.beginConnection()
+        precondition(!Prefs.hasSoundChoice && !Prefs.soundOn)
+        Prefs.soundOn = true
+        precondition(Prefs.hasSoundChoice && Prefs.soundOn)
+        Prefs.soundOn = false
+        Store.beginConnection()
+        precondition(Prefs.hasSoundChoice && !Prefs.soundOn) // reconnect respects an explicit mute
+        Prefs.startPrivacy(guest: true)
+        precondition(Prefs.justForMeByDefault)
+        Prefs.seedPrivacy(false)
+        precondition(!Prefs.justForMeByDefault)
+        Prefs.justForMeByDefault = true
+        Prefs.seedPrivacy(false)
+        precondition(Prefs.justForMeByDefault)
         #endif
         // Save notes decode loosely: present, missing, blank or too long.
         let noted = try JSONDecoder().decode([Saver].self, from: Data(#"""

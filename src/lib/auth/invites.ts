@@ -1,8 +1,9 @@
+import { PRIVATE_DEFAULT_KEY } from '@/lib/bookmarks/privacy'
 import { notifyInviteChange } from '@/lib/admin/invite-events'
 import crypto from 'crypto'
 import { and, asc, desc, eq, gt, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
-import { invites, userIdentities, usernameAliases, users } from '@/lib/db/schema'
+import { invites, userIdentities, usernameAliases, users, userPreferences } from '@/lib/db/schema'
 import { readServerSetting, writeServerSetting } from '@/lib/settings/server'
 import { sanitizeUsername } from './username-rules'
 import { appUrl } from '@/lib/routes/app-url'
@@ -499,6 +500,10 @@ function joinGroupLink(
   const joinId = `inv_${crypto.randomBytes(9).toString('base64url')}`
   const at = new Date(now).toISOString()
   db.insert(users).values({ id: userId, username, usernameChosen: true, approval: 'pending' }).run()
+  // Only brand-new group joins. Never change an existing member’s choice.
+  db.insert(userPreferences)
+    .values({ userId, key: PRIVATE_DEFAULT_KEY, value: 'true', updatedAt: at })
+    .run()
   db.insert(invites)
     .values({
       id: joinId,

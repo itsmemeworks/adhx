@@ -16,8 +16,8 @@ class ImageAuthenticationTest {
                 paired.enqueue(MockResponse().setBody("image"))
                 other.enqueue(MockResponse().setBody("preview"))
                 val connection = Connection(paired.url("/").toString(), "image-key")
-                val client = OkHttpClient.Builder().addInterceptor(ServerAuthInterceptor { connection }).build()
-                client.newCall(Request.Builder().url(paired.url("/avatar")).build()).execute().close()
+                val client = OkHttpClient.Builder().addNetworkInterceptor(ServerAuthInterceptor { connection }).build()
+                client.newCall(Request.Builder().url(paired.url("/api/files/avatar/me")).build()).execute().close()
                 client.newCall(Request.Builder().url(other.url("/preview")).build()).execute().close()
                 assertEquals("Bearer image-key", paired.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Authorization"))
                 assertNull(other.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Authorization"))
@@ -30,13 +30,41 @@ class ImageAuthenticationTest {
             MockWebServer().use { external ->
                 external.enqueue(MockResponse().setBody("image"))
                 paired.enqueue(MockResponse().setResponseCode(302).addHeader("Location", external.url("/image")))
-                val client = OkHttpClient.Builder().addInterceptor(ServerAuthInterceptor {
+                val client = OkHttpClient.Builder().addNetworkInterceptor(ServerAuthInterceptor {
                     Connection(paired.url("/").toString(), "private-phone-key")
                 }).build()
-                client.newCall(Request.Builder().url(paired.url("/redirect")).build()).execute().close()
+                client.newCall(Request.Builder().url(paired.url("/api/media/image")).build()).execute().close()
                 assertEquals("Bearer private-phone-key", paired.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Authorization"))
                 assertNull(external.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Authorization"))
             }
+        }
+    }
+
+    @Test fun mediaCredentialsAreConfinedAndBoundToThePairing() {
+        MockWebServer().use { server ->
+            val origin = server.url("/").toString()
+            var owner: Connection? = Connection(origin, "paired")
+            val client = ServerAuthInterceptor.mediaClient { owner }
+            fun get(path: String, bearer: String?) {
+                server.enqueue(MockResponse().setBody("video"))
+                client.newCall(Request.Builder().url(server.url(path)).header("Range", "bytes=32-65").build())
+                    .execute().close()
+                val request = server.takeRequest(2, TimeUnit.SECONDS)!!
+                assertEquals("bytes=32-65", request.getHeader("Range"))
+                assertEquals(bearer, request.getHeader("Authorization"))
+                assertNull(request.getHeader("Cookie"))
+            }
+            get("/api/files/twitter/123/video-1", "Bearer paired")
+            get("/api/media/instagram/video?download=1", "Bearer paired")
+            get("/api/files/avatar/abc", "Bearer paired")
+            get("/api/auth/me", null)
+            get("/api/files/../auth/me", null)
+            get("/redirect", null)
+            get("/api/files.example/123", null)
+            owner = Connection(origin, "next")
+            get("/api/files/twitter/123/video-1", null)
+            owner = null
+            get("/api/files/twitter/123/video-1", null)
         }
     }
 

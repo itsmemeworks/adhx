@@ -9,6 +9,9 @@ import kotlinx.serialization.Serializable
 data class PairRequest(val code: String, val name: String? = null)
 
 @Serializable
+internal class ExchangeRequest(val code: String, val state: String, val verifier: String, val client: String)
+
+@Serializable
 data class PairResponse(
     val key: String,
     val name: String? = null,
@@ -21,6 +24,7 @@ data class MeResponse(
     val name: String? = null,
     /** Your picture; older servers don't send it. */
     val avatarUrl: String? = null,
+    val privateDefault: Boolean? = null,
     /** Where your picture came from ([AvatarSource]); older servers don't send it. */
     val avatarSource: String? = null,
 )

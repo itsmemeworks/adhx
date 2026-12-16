@@ -1,6 +1,6 @@
 # ADHX Share — the phone app
 
-**Status: living spec.** The apps shipped in 2.0.0; this describes them as of 2.4.0 (email sign-in by code, change picture, invites, reactions on every post and the Reactions feed, the original-post sheet, landscape while watching, Remove this phone revoking its key). Build and release steps are in [`apps/ios`](../../apps/ios/README.md), [`apps/android`](../../apps/android/README.md) and [releasing](../releasing.md).
+This spec covers the phone apps and their web handoff. See [iOS](../../apps/ios/README.md), [Android](../../apps/android/README.md) and [releasing](../releasing.md) for builds and distribution.
 
 The companion app for sharing posts to your own ADHX from any app's share menu.
 Native on both platforms: `apps/ios` (SwiftUI app + Share Extension) and
@@ -12,6 +12,48 @@ the files back. The phone only ever talks to your own ADHX.
 Design: https://claude.ai/artifact/MWLsYCwfbzraTTbAz6aftC (boards: Settings →
 Phone app, Connect, Share sheet, Saving, Saved, Already saved / Not a post /
 Offline, Shared lately, Android sheet).
+
+## Connect from the same phone
+
+On HTTPS, **Settings → Phone app → Connect this phone** opens
+`com.adhx.share://connect?server=<encoded-origin>`. Only an origin goes into
+that link. A build with `ADHX_JOIN_HOST` already knows where to start. The
+browser still needs to be signed in and approved. Only continue when you
+recognise the site and the name shown.
+
+1. The native app chooses the server and generates a verifier and state in
+   memory. The default browser opens `GET /api/app/connect` with `client`
+   (`ios` or `android`), state and an S256 challenge. Random values are 32
+   bytes encoded as unpadded base64url. A page view issues no credential.
+2. The user confirms the displayed account. A same-origin form POST binds
+   this confirmation to the account, name and original attempt. A 303
+   redirects to `com.adhx.share://connected` with a one-use code and state.
+   The database stores only the contextual hash, with a 120-second lifetime.
+   This uses the existing pairing table with a distinct hash namespace.
+3. The app validates state and posts JSON `{client, state, code, verifier}`
+   to `/api/app/connect/exchange` on the original server, without browser
+   credentials or redirects. The server checks the binding, consumes the code
+   and rechecks approval and moderation in a transaction. A 201 returns the
+   new phone key, username and device name. Only the app receives this key.
+4. Direct app calls use a scoped bearer key. An optional guest entrance
+   binds both legs to the same gateway, restricts phone methods and checks
+   phone authorisation on every media request using `/api/app/connect/check`,
+   including byte ranges. Keep owner accounts and administration on the
+   private origin. Removing the phone leaves the browser signed in.
+
+## Share from the web
+
+The manifest's GET share target accepts Android text and URL fields at
+`/share/receive`. An iPhone Shortcut can supply an encoded link in the
+`#url=` fragment. The page parses one supported post, clears the address,
+checks the signed-in account and asks who may see the save. A same-origin
+`POST /api/share/queue` takes form fields `account`, `requestId`, `url` and
+`audience` (`private` or `friends`). The receipt belongs to that account.
+A retry with the same request ID cannot edit privacy. The foreground page
+checks `GET /api/share/queue?id=…` for completion for a limited time.
+New group members start with private saves. Existing preferences survive.
+For outgoing files the web client bounds in-memory transfers to 64 MiB
+and offers a download for larger files.
 
 ## Pairing
 
@@ -590,7 +632,7 @@ reactions?: [{ id, saver, emoji?, text?, at }] }`, reconciled after SSE changes
   you, and home on a server without the feed): full screen, one post at a time. Swipe up for the
   next, down for the previous; tap to pause (a play mark shows) or, with the
   buttons hidden, to bring them back. Pages of 20 load as you near the end.
-  Videos start muted. Photo albums swipe sideways. Text and articles fill the
+  On first connection choose **Watch with sound** or **Start muted**. The app remembers your choice. Photo albums swipe sideways. Text and articles fill the
   page like a video: short ones centred, long ones fading above the caption.
 - **Over the post**: bottom left who saved it (a friend's note in a speech
   bubble), the network's mark and who posted it, and the first lines of text

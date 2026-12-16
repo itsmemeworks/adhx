@@ -18,7 +18,7 @@ describe('IosShortcutSettingsCard', () => {
   it('shows how to make a shortcut that points at this server', () => {
     render(<IosShortcutSettingsCard />)
     expect(screen.getByText('Add to the iOS share menu')).toBeInTheDocument()
-    expect(screen.getByText(`${window.location.origin}/share?url=`)).toBeInTheDocument()
+    expect(screen.getByText(`${window.location.origin}/share/receive#url=`)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Copy the address' })).toBeInTheDocument()
   })
 

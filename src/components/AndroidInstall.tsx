@@ -8,8 +8,9 @@ import { cn } from '@/lib/utils'
 export const ANDROID_A2HS_DISMISS_KEY = 'adhx-a2hs-dismissed'
 
 export const ANDROID_INSTALL_TITLE = 'Share a post directly to ADHX'
-export const ANDROID_INSTALL_BODY = 'From any app: Share → ADHX.'
-export const ANDROID_INSTALL_STANDALONE = 'Installed. From any app: Share → ADHX.'
+export const ANDROID_INSTALL_BODY = 'Install in Chrome, then try Share → ADHX.'
+export const ANDROID_INSTALL_STANDALONE =
+  'Try Share → ADHX from a post. You can still paste a link here.'
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -94,23 +95,47 @@ export function AndroidHow({
   )
 }
 
-function useAndroidInstallPrompt() {
+declare global {
+  interface Window {
+    adhxInstall?: BeforeInstallPromptEvent
+  }
+}
+export function useAndroidInstallPrompt() {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null)
 
   useEffect(() => {
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault()
-      setDeferred(e as BeforeInstallPromptEvent)
+    const sync = () => setDeferred(window.adhxInstall ?? null)
+    // Also work on pages without the early listener (e.g. a strict CSP).
+    const capture = (event: Event) => {
+      event.preventDefault()
+      window.adhxInstall = event as BeforeInstallPromptEvent
+      sync()
     }
-    window.addEventListener('beforeinstallprompt', onBeforeInstall)
-    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+    const clear = () => {
+      delete window.adhxInstall
+      sync()
+    }
+    sync()
+    window.addEventListener('adhx:install', sync)
+    window.addEventListener('beforeinstallprompt', capture)
+    window.addEventListener('appinstalled', clear)
+    return () => {
+      window.removeEventListener('adhx:install', sync)
+      window.removeEventListener('beforeinstallprompt', capture)
+      window.removeEventListener('appinstalled', clear)
+    }
   }, [])
 
   const install = async () => {
-    if (!deferred) return
-    await deferred.prompt()
-    await deferred.userChoice
-    setDeferred(null)
+    if (!deferred || window.adhxInstall !== deferred) return false
+    delete window.adhxInstall
+    window.dispatchEvent(new Event('adhx:install'))
+    try {
+      await deferred.prompt()
+      return (await deferred.userChoice).outcome === 'accepted'
+    } catch {
+      return false
+    }
   }
 
   return { deferred, install }

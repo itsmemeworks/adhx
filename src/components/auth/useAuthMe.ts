@@ -16,6 +16,7 @@ export interface AuthMeUser {
   avatarUrl: string | null
   usernameChosen: boolean
   usernameChangeCount: number
+  privateDefault?: boolean
 }
 
 export interface AuthMe {
@@ -32,6 +33,7 @@ export interface AuthMe {
   waitingJoins?: number
   waitingSignIns?: number
   friendGateway?: boolean
+  phoneInstall?: import('@/lib/app/phone-install').PhoneInstall
 }
 
 // Module-level cache + in-flight dedupe so every mounted consumer shares one

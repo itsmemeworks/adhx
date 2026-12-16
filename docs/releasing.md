@@ -143,7 +143,25 @@ When updating the action, check its committed dependency lock, update the action
 pin and test-library pin together, and repeat the round trip before shipping.
 The test tools stay outside the application's production dependency tree.
 
+## Private phone testing
+
+Decide who owns the app record and signing identities before creating anything. Use a dedicated bundle ID, App Group and Share Extension for iPhone. Confirm the Play developer account, Android application ID and intended signing key before uploading. Keep test data, personal settings and invite URLs out of the builds. Signing keys belong in protected storage.
+
+Start with a browser-only invite. Test a clean install, confirmation of the correct name in the usual browser, launch after a restart, Share into ADHX, an outbound video, the sound choice and phone removal. Check that a pending user is still blocked. Only offer a [download link](self-hosting.md#phone-installation) after a tester can actually install that build. The store invite and ADHX membership are separate.
+
+### Google Play internal testing
+
+From `apps/android`, set the [release signing configuration](../apps/android/README.md#sign-a-release-apk) for this app and use a higher version code for every upload. For a dedicated pilot, optionally set `ADHX_JOIN_HOST` to the public hostname only. Leave it unset for a generic build. For example, with a new listing and signing already configured, run
+
+```sh
+ADHX_VERSION_NAME=1.0.0 ADHX_VERSION_CODE=1 ./gradlew testDebugUnitTest lintRelease bundleRelease
+```
+
+The output is `app/build/outputs/bundle/release/app-release.aab`. A build without signing settings is unsigned. Verify the signer and package first. Keep the Play upload key separate from other apps and plan how existing APK users can update if Play signs with a different key. In the intended account, use [internal testing](https://support.google.com/googleplay/android-developer/answer/9845334) and the intended tester accounts. Confirm the opt-in link on one device before configuring `PHONE_ANDROID_INSTALL_URL`. Publishing to production is a separate decision.
+
 ## iPhone app on TestFlight
+
+For an initial private upload, use the [Xcode checklist](../apps/ios/README.md#testflight). Choose the correct personal or organisation team, check the archive contains the new app and Share Extension with the same group and versions, and verify processing in App Store Connect. An upload does not make a TestFlight group link available. For friends, finish the TestFlight beta details and external review, then use the group link for `PHONE_IOS_INSTALL_URL`. Leave it unset for a private build.
 
 `.github/workflows/ios-testflight.yml` turns each release into a TestFlight
 build, so friends with iPhones install ADHX Share from Apple's TestFlight app

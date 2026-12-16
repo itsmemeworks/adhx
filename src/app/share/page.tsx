@@ -3,7 +3,8 @@
 import { Suspense, useEffect, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { parseShareUrl, extractSharedUrl } from '@/lib/utils/parse-share-url'
-import { markPreviewOpenIntent } from '@/lib/theater/autosave-shared'
+import { useAuthMe } from '@/components/auth/useAuthMe'
+import { ReceiveShare } from '@/components/next/ReceiveShare'
 import Link from 'next/link'
 import { AdhxLoader } from '@/components/next/loader'
 import { NxLogo } from '@/components/next/PrimaryNav'
@@ -37,12 +38,7 @@ function ShareRedirect() {
       return
     }
 
-    // TikTok short links resolve via an /api route that 307s to the preview;
-    // the client router can't follow a cross-route redirect, so do a real
-    // navigation. App routes use the client router (no full reload). Stamp
-    // share-intent so a signed-in viewer autosaves the lead; in-app
-    // clicks never set this flag.
-    markPreviewOpenIntent('share')
+    // Only public visitors preview. Members explicitly confirm a save.
     if (parsed.path.startsWith('/api/')) {
       window.location.replace(parsed.path)
     } else {
@@ -90,6 +86,9 @@ function NotSupported() {
 }
 
 export default function SharePage() {
+  const { me, loading } = useAuthMe()
+  if (loading) return <Grabbing />
+  if (me?.authenticated) return <ReceiveShare />
   return (
     <Suspense fallback={<Grabbing />}>
       <ShareRedirect />

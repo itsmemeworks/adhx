@@ -9,63 +9,86 @@ struct ConnectedView: View {
     @State private var posts: [PhonePost] = []
     @State private var page: String?
 
+    @State private var hasChoice = Prefs.hasSoundChoice
+
+    private func start(sound: Bool?) {
+        if let sound {
+            Prefs.soundOn = sound
+            NotificationCenter.default.post(name: Playback.choicesChanged, object: nil)
+        }
+        dismiss()
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Confetti().frame(width: 240, height: 92)
-                Gob(size: 92, mood: .happy)
-                    .shadow(color: Theme.accent.opacity(0.25), radius: 11, y: 10)
-            }
-            .padding(.top, 20)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ZStack {
+                        Confetti().frame(width: 240, height: 92)
+                        Gob(size: 92, mood: .happy)
+                            .shadow(color: Theme.accent.opacity(0.25), radius: 11, y: 10)
+                    }
+                    .padding(.top, 20)
 
-            Label("This phone is connected", systemImage: "checkmark")
-                .labelStyle(TightLabel())
-                .font(Theme.sans(13, .semibold))
-                .foregroundStyle(Theme.good)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(Capsule(style: .continuous).fill(Theme.good.opacity(0.14)))
-                .padding(.top, 12)
+                    Label("This phone is connected", systemImage: "checkmark")
+                        .labelStyle(TightLabel())
+                        .font(Theme.sans(13, .semibold))
+                        .foregroundStyle(Theme.good)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(Capsule(style: .continuous).fill(Theme.good.opacity(0.14)))
+                        .padding(.top, 12)
 
-            // The boards' line-height 0.95: the two lines nearly touch.
-            VStack(spacing: -16) {
-                Text("Connected to").foregroundStyle(Theme.ink)
-                Text(whose).foregroundStyle(Theme.accent)
-            }
-            .font(Theme.serif(48))
-            .multilineTextAlignment(.center)
-            .minimumScaleFactor(0.7)
-            .padding(.horizontal, 24)
-            .padding(.top, 12)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+                    // The boards' line-height 0.95: the two lines nearly touch.
+                    VStack(spacing: -16) {
+                        Text("Connected to").foregroundStyle(Theme.ink)
+                        Text(whose).foregroundStyle(Theme.accent)
+                    }
+                    .font(Theme.serif(48))
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 12)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
 
-            if !settings.members.isEmpty {
-                HStack(spacing: 10) {
-                    FaceStack(savers: settings.members.map(\.asSaver), server: model.server, size: 30,
-                              ring: Theme.bg, limit: 5)
-                    Text(SaverWords.names(SaverWords.ordered(settings.members.map(\.asSaver)).map(\.displayName),
-                                          upTo: 4))
-                        .font(Theme.sans(14))
-                        .foregroundStyle(Theme.inkSoft)
-                        .lineLimit(1)
+                    if !settings.members.isEmpty {
+                        HStack(spacing: 10) {
+                            FaceStack(savers: settings.members.map(\.asSaver), server: model.server, size: 30,
+                                      ring: Theme.bg, limit: 5)
+                            Text(SaverWords.names(SaverWords.ordered(settings.members.map(\.asSaver)).map(\.displayName),
+                                                  upTo: 4))
+                                .font(Theme.sans(14))
+                                .foregroundStyle(Theme.inkSoft)
+                                .lineLimit(1)
+                        }
+                        .padding(.top, 12)
+                        .padding(.horizontal, 24)
+                        .accessibilityElement(children: .combine)
+                    }
+
+                    if !posts.isEmpty { thisWeek.padding(.top, 22) }
                 }
-                .padding(.top, 12)
-                .accessibilityElement(children: .combine)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity)
             }
-
-            if !posts.isEmpty { thisWeek.padding(.top, 22) }
-
-            Spacer(minLength: 12)
-
-            VStack(spacing: 12) {
-                Button { dismiss() } label: {
+            .scrollBounceBehavior(.basedOnSize)
+            VStack(spacing: 6) {
+                Button { start(sound: hasChoice ? nil : true) } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "play.fill").font(.system(size: 16))
-                        Text("Start watching")
+                        Image(systemName: hasChoice ? "play.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 16))
+                        Text(hasChoice ? "Start watching" : "Watch with sound")
                     }
                 }
-                .buttonStyle(PillButtonStyle(kind: .primary, height: 56, fontSize: 18))
+                .buttonStyle(PillButtonStyle(kind: .primary, height: 54, fontSize: 18))
+                if !hasChoice {
+                    Button { start(sound: false) } label: {
+                        Text("Start muted").font(Theme.sans(16, .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
                 Text("In X, tap Share, then ADHX. If it’s missing, tap More. Choose Just for me or share with your friends.")
                     .font(Theme.sans(12))
                     .lineSpacing(3)

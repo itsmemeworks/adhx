@@ -127,7 +127,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.adhx.share.net.ServerAuthInterceptor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -811,6 +812,11 @@ fun PlayerScreen(
                     // Every post goes through the send sheet: files or words, and straight to your people.
                     sendingPost = post
                 },
+                muted = muted,
+                onSound = {
+                    prefs.soundOn = muted
+                    notice = Notice(if (muted) "Sound on for every video" else "Sound off")
+                },
                 onSeek = { ms -> player?.seekTo(ms) },
             )
         }
@@ -1022,9 +1028,8 @@ fun PlayerScreen(
 @OptIn(UnstableApi::class)
 private fun buildPlayer(context: Context): ExoPlayer {
     // The server can hold a request while it fetches the file from the network.
-    val http = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(30_000)
-        .setReadTimeoutMs(30_000)
+    val store = ConnectionStore.get(context)
+    val http = OkHttpDataSource.Factory(ServerAuthInterceptor.mediaClient { store.current() })
     val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(source)
@@ -1127,6 +1132,8 @@ private fun PostPage(
     onKeep: (() -> Unit)?,
     keeping: Boolean,
     onShare: () -> Unit,
+    muted: Boolean,
+    onSound: () -> Unit,
     onSeek: (Long) -> Unit,
 ) {
     val photos = remember(post.key, server) {
@@ -1256,6 +1263,8 @@ private fun PostPage(
                 onKeep = onKeep,
                 keeping = keeping,
                 onShare = onShare,
+                muted = muted.takeIf { plays && onScreen },
+                onSound = onSound,
                 onMore = onMore,
                 onOriginal = onOriginal,
                 onReact = onReact,
@@ -1593,6 +1602,8 @@ private fun ActionColumn(
     onKeep: (() -> Unit)?,
     keeping: Boolean,
     onShare: () -> Unit,
+    muted: Boolean?,
+    onSound: () -> Unit,
     onMore: () -> Unit,
     onOriginal: () -> Unit,
     onReact: (() -> Unit)?,
@@ -1601,9 +1612,17 @@ private fun ActionColumn(
 ) {
     Column(
         modifier.width(52.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (muted != null) 6.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (muted != null) {
+            ActionButton(
+                description = if (muted) "Turn sound on for every video" else "Turn sound off",
+                onClick = onSound,
+            ) {
+                ActionIcon(painterResource(if (muted) R.drawable.ic_sound_off else R.drawable.ic_sound_on))
+            }
+        }
         if (onReact != null) {
             ActionButton(
                 description = if (reacting) Copy.CLOSE_REACT else Copy.REACT,

@@ -219,6 +219,7 @@ describe('connected phones', () => {
       name: 'iPhone',
       avatarUrl: null,
       avatarSource: 'generated',
+      privateDefault: false,
     })
 
     // Your picture, so your own reactions wear it; none when you chose the generated icon.

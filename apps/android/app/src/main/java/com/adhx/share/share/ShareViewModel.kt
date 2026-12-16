@@ -79,6 +79,7 @@ class ShareViewModel(app: Application) : AndroidViewModel(app) {
         val platform = link?.let(Links::guessPlatform)
         // This phone's "Just for me by default", when it has one; else the server's default stands.
         val phoneDefault = SettingsPrefs.get(context).privateDefault
+            ?: true.takeIf { ConnectionStore.get(context).current()?.key?.startsWith("g1_") == true }
         _ui.value = ShareUi(link = link, platform = platform, justForMe = phoneDefault == true)
 
         val store = ConnectionStore.get(context)

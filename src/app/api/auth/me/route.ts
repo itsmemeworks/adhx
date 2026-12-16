@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getCurrentUserId, renewSessionCookie } from '@/lib/auth/session'
+import { phoneInstall } from '@/lib/app/phone-install'
 import { getAccount } from '@/lib/auth/account'
 import { isAdminUserId } from '@/lib/admin/guard'
 import { waitingCount } from '@/lib/auth/approval'
@@ -40,6 +41,12 @@ export async function GET() {
   const prefs = readPreferences(userId, ['avatarSource', PRIVATE_DEFAULT_KEY])
   const response = NextResponse.json({
     authenticated: true,
+    phoneInstall: phoneInstall({
+      connect: true,
+      ios: process.env['PHONE_IOS_INSTALL_URL'],
+      android: process.env['PHONE_ANDROID_INSTALL_URL'],
+      shortcut: process.env['PHONE_SHORTCUT_URL'],
+    }),
     user: {
       id: account.user.id,
       username: account.user.username,

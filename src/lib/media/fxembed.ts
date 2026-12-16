@@ -420,6 +420,18 @@ export async function fetchTweetResult(
     }
 
     const data = (await response.json()) as FxTwitterResponse
+    // Combined media can omit the type even when the exact same clip is
+    // listed in videos. Keep the order and file slots consistent for the
+    // importer, player and downloader. Never infer a type from a URL suffix.
+    const media = data.tweet?.media
+    if (media && Array.isArray(media.all) && Array.isArray(media.videos) && media.videos.length) {
+      const clips = new Map(media.videos.map((video) => [video.url, video]))
+      media.all = media.all.map((item) => {
+        if (item.type) return item
+        const clip = clips.get(item.url)
+        return clip ? { ...clip, ...item, type: 'video' as const } : item
+      })
+    }
     answered()
     if (!data.tweet && isGoneCode(data.code)) return { ok: false, gone: true }
     return { ok: true, data }

@@ -264,7 +264,7 @@ The page refreshes itself every 15 seconds, and the **System** menu entry shows 
 - **Phone:** share from any app to **ADHX** with the [phone apps](#phone-apps).
 - **Web:** paste a link anywhere in ADHX, or press **Paste**.
 - **Desktop:** the [browser extension](extension/README.md) adds a toolbar button, a right-click item and `⌘⇧A` / `Ctrl+Shift+A`.
-- **iPhone without the app:** **Settings → Add to the iOS share menu** walks you through a three-step Shortcut.
+- **iPhone without the app.** Paste a link, or use the [optional Shortcut](docs/install-phone-apps.md#iphone).
 - **Anywhere:** put your address in front of a link, as in `https://adhx.example.com/https://www.youtube.com/watch?v=…`.
 - **X bookmarks:** connect X once in Settings and new bookmarks arrive about every hour ([setup](docs/self-hosting.md#x-bookmark-sync-optional)).
 
@@ -272,21 +272,17 @@ Short share links (`pin.it`, Reddit's `/s/` links, `on.soundcloud.com`, `youtu.b
 
 ## Phone apps
 
-ADHX Share for iPhone and Android puts ADHX in your phone's share menu and plays Home, Channels and Live full screen. It reacts, searches, sends the real file, explains why each post is there, invites people, changes your picture (photo or selfie, cropped on the phone) and turns sideways for watching. The phone only ever talks to your own ADHX; it never opens the website.
+Open your invitation in Safari or Chrome. Once you can see the feed you can watch, search, react and paste a link. Your friends can try ADHX before installing anything.
 
-**Connect it** in one of two ways:
+To get **Share → ADHX** in other apps, tap **Add ADHX to Share** in the feed or open **Settings → Phone app**.
 
-- **Sign in with email:** type your ADHX's address and your email, then the 6-digit code it sends you. This needs [sign-in emails](docs/self-hosting.md#sign-in-links) to be set up.
-- **Pairing code**. On your computer, open **Settings → Phone app → Show the code** and scan it, or type the address and the 8-character code. After joining through an invite, you can also expand **Connect the phone app** and request a code on a server that supports pairing.
+1. Install the option your host offers. On iPhone look for TestFlight or the App Store. On Android look for Google Play or **Install from Chrome**. Store links appear only when configured.
+2. For the native app, return to the same browser, tap **Connect this phone** and confirm your name. If the app already knows your server, you can start there too. Use the browser you joined in.
+3. Pick **Watch with sound** or **Start muted**. In another app, share a post to **ADHX**, check who can see it and save. In ADHX you can send the video file to another app.
 
-**Install it.** The apps aren't in the stores, so [Install the phone apps](docs/install-phone-apps.md) walks you through it, step by step:
+[Install the phone apps](docs/install-phone-apps.md) covers the web share target on Android, an optional iPhone Shortcut, manual downloads, email and pairing codes. [Server setup](docs/self-hosting.md#phone-installation) explains which links to offer. A separate invitation gateway must support phone access explicitly.
 
-- **Android:** download `adhx-<version>.apk` from the [latest release](https://github.com/itsmemeworks/adhx/releases/latest), allow your browser to install it, done. [Obtainium](https://github.com/ImranR98/Obtainium) can watch for updates.
-- **iPhone, anywhere:** TestFlight, once whoever runs your ADHX sets it up (Settings → Phone app shows the link).
-- **iPhone in the EU:** [AltStore PAL](docs/install-phone-apps.md#iphone-in-the-eu), Apple's own install prompts, no weekly refresh. Needs a one-time listing by the owner.
-- **iPhone everywhere else:** [SideStore](docs/install-phone-apps.md#iphone-everywhere-else) with your free Apple Account. It refreshes the app every week for you.
-
-Code: [`apps/ios`](apps/ios/README.md) and [`apps/android`](apps/android/README.md). The API they use: [phone app spec](docs/specs/phone-app.md).
+Code and API details are in the [iPhone guide](apps/ios/README.md), [Android guide](apps/android/README.md) and [phone app spec](docs/specs/phone-app.md).
 
 ## Search from Claude and other agents
 

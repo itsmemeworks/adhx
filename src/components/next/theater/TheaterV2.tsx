@@ -61,6 +61,8 @@ import type { FeedItem } from '@/components/feed/types'
 import { sanitizeTag } from '@/lib/utils/tag'
 import { Stage } from '@/components/theater/Stage'
 import { feedItemToTheaterItem } from '@/components/theater/collection-item'
+import { PhoneOffer } from '../PhoneOffer'
+import { phoneOptionsFor } from '@/lib/app/phone-install'
 import { useSendFile } from '@/components/theater/useSendFile'
 import { useTheaterSoundPreference } from '@/components/theater/useTheaterSoundPreference'
 import { usePreferencesOptional } from '@/lib/preferences-context'
@@ -692,15 +694,17 @@ export function TheaterV2({
     [current],
   )
   const video = useVideoState(currentKey)
-  const send = useSendFile(theaterItem)
+  const { me, loading: authLoading } = useAuthMe()
+  const send = useSendFile(authLoading ? null : theaterItem, {
+    account: me?.user?.id ?? null,
+    eager: !!source.shared,
+  })
   const saved = !!current && (current.saved || savedNow.has(currentKey))
   // "Just for me": the server's flag, then whatever was switched here.
   const [privateNow, setPrivateNow] = useState<Map<string, boolean>>(new Map())
   const isPrivate = !!current && (privateNow.get(currentKey) ?? !!current.post.isPrivate)
   // Your note on each post, as set here in the Save sheet (else the server's).
   const [noteNow, setNoteNow] = useState<Map<string, string | null>>(new Map())
-  // Savers are only sent to signed-in members; a save made here adds you.
-  const { me, loading: authLoading } = useAuthMe()
   // Seen (the feed's watched list): 2s on stage, or skipped. Members only.
   const markSeen = useSeenPosts(!authLoading && !!me?.user && !source.shared, me?.user?.id)
   // Watch counts (plays, finishes, seconds): members only, never a shared preview.
@@ -1590,9 +1594,9 @@ export function TheaterV2({
     if (send.supported) {
       const wasPlaying = isVideo && playingRef.current
       if (wasPlaying) stage.pause()
-      const ok = await send.send()
-      if (wasPlaying) stage.resume()
-      if (!ok && send.primed) flash('Ready. Tap Download again to save it.')
+      const at = currentKeyRef.current
+      await send.send()
+      if (wasPlaying && currentKeyRef.current === at) stage.resume()
       return
     }
     let text = postBody(current.post)
@@ -1874,11 +1878,28 @@ export function TheaterV2({
     return () => observer.disconnect()
   }, [wide, source.moment, load.status])
 
+  const phoneOffer =
+    load.status === 'ready' &&
+    me?.user &&
+    !wide &&
+    source.feed &&
+    !panel &&
+    !source.moment &&
+    !toast ? (
+      <PhoneOffer
+        key={me.user.id}
+        compact
+        inline={!current}
+        account={me.user.id}
+        config={phoneOptionsFor(me)}
+      />
+    ) : null
   if (load.status === 'ready' && !current && source.feed === 'new' && caughtUp) {
     // Opened New with nothing left you haven't seen.
     return (
       <div className="flex min-h-dvh flex-col bg-nx-stage font-nx-sans text-nx-cream">
         <NxHeader current={navHere} />
+        {phoneOffer}
         <main className="flex flex-1 flex-col pb-20 md:pb-0">
           <CaughtUpStage
             className="flex-1"
@@ -1901,6 +1922,7 @@ export function TheaterV2({
     return (
       <div className="flex min-h-dvh flex-col bg-nx-stage font-nx-sans text-nx-cream">
         <NxHeader current={navHere} />
+        {phoneOffer}
         <main className="flex flex-1 flex-col items-center justify-center gap-5 px-6 pb-24 text-center">
           {load.status === 'loading' ? (
             <AdhxLoader label="Lining them up…" />
@@ -1961,6 +1983,8 @@ export function TheaterV2({
   const words = postWords(current.post)
   const overlay = kind === 'post' || kind === 'article'
   const textOnly = !send.supported
+  const fileLabel =
+    send.mode === 'share' ? (kind === 'photo' ? 'Send photo' : 'Send video') : 'Download'
 
   // Where the post came from: the byline's network line opens the original.
   const originalUrl = sourceUrl(
@@ -3022,9 +3046,10 @@ export function TheaterV2({
                           : kind === 'article'
                             ? 'Copy the article'
                             : 'Copy the text'
-                        : 'Download'
+                        : fileLabel
                     }
-                    title={textOnly ? 'Copy the text' : 'Download'}
+                    title={textOnly ? 'Copy the text' : fileLabel}
+                    disabled={send.sending}
                     onClick={() => void downloadIt()}
                     className={railStyle()}
                   >
@@ -3045,7 +3070,7 @@ export function TheaterV2({
                       />
                     )}
                   </button>,
-                  textOnly ? 'Copy' : 'Download',
+                  textOnly ? 'Copy' : send.sending ? 'Preparing…' : fileLabel,
                 )}
                 {railItem(
                   // The network's own mark: who posted it and everything they wrote.
@@ -3400,6 +3425,9 @@ export function TheaterV2({
           <ShareSheet
             anchor={wide ? moreAnchor : null}
             url={publicUrl()}
+            file={send.supported ? { ...send, label: fileLabel } : undefined}
+            membersOnly={!!me?.friendGateway}
+            original={originalUrl}
             post={
               member ? { platform: current.post.platform ?? 'twitter', id: current.post.id } : null
             }
@@ -3508,6 +3536,7 @@ export function TheaterV2({
         </div>
         <AccountMenu className="pointer-events-auto" avatarOnPhones={false} />
       </header>
+      {phoneOffer}
       <BottomNav current={navHere} />
     </>
   )

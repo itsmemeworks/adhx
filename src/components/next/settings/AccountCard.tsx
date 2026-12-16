@@ -37,6 +37,7 @@ export interface AuthMe {
   xAvailable?: boolean
   isAdmin?: boolean
   friendGateway?: boolean
+  phoneInstall?: import('@/lib/app/phone-install').PhoneInstall
 }
 
 function Row({ children, divided = false }: { children: React.ReactNode; divided?: boolean }) {

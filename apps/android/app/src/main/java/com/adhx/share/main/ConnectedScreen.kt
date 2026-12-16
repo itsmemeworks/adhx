@@ -34,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.adhx.share.data.Connection
+import com.adhx.share.data.SettingsPrefs
 import com.adhx.share.feed.HomeTab
 import com.adhx.share.links.Networks
 import com.adhx.share.net.AdhxApi
@@ -85,6 +88,8 @@ fun ConnectedScreen(
     people: PeopleViewModel,
     onStart: () -> Unit,
 ) {
+    val prefs = SettingsPrefs.get(LocalContext.current)
+    val hasChoice = remember { prefs.hasSoundChoice }
     LaunchedEffect(Unit) { people.load() }
     val peopleUi by people.ui.collectAsStateWithLifecycle()
     val members = peopleUi.people?.members.orEmpty().filterNot { it.banned }
@@ -211,13 +216,27 @@ fun ConnectedScreen(
                         .height(56.dp)
                         .clip(RoundedCornerShape(50))
                         .background(AdhxColors.Accent)
-                        .clickable(onClick = onStart),
+                        .clickable(role = Role.Button) {
+                            if (!hasChoice) prefs.soundOn = true
+                            onStart()
+                        },
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Glyphs.Play, null, tint = Color.Black, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(Copy.START_WATCHING, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black)
+                    Text(if (hasChoice) Copy.START_WATCHING else Copy.WATCH_WITH_SOUND, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black)
+                }
+                if (!hasChoice) {
+                    Box(
+                        Modifier.fillMaxWidth().height(48.dp).clickable(role = Role.Button) {
+                            prefs.soundOn = false
+                            onStart()
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(Copy.START_MUTED, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = AdhxColors.Ink)
+                    }
                 }
                 Text(Copy.CONNECTED_NOTE, fontSize = 12.sp, lineHeight = 17.sp, color = AdhxColors.InkFaint, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }

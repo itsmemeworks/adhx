@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { privateByDefault } from '@/lib/bookmarks/privacy'
 import { and, eq } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { userPreferences, users } from '@/lib/db/schema'
@@ -35,6 +36,7 @@ export const GET = withPhoneKey(async (_request, caller) => {
       username: user.username,
       name: caller.name,
       avatarUrl,
+      privateDefault: privateByDefault(caller.userId),
       // No usable picture is the generated icon, whatever was stored.
       avatarSource: avatarUrl ? avatarSourceOf(user.avatarUrl, user.avatarSource) : 'generated',
     },
