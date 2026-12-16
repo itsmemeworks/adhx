@@ -23,9 +23,15 @@ require(env.get("CI_START_CONDITION") in ("manual", "manual_rebuild")
 require(env.get("CI_XCODEBUILD_ACTION") == "archive"
         and env.get("CI_XCODE_SCHEME") == "ADHX Share", "Archive the ADHX Share scheme.")
 
-team = env.get("CI_TEAM_ID", "")
-require(re.fullmatch(r"[A-Z0-9]{10}", team) and team == env.get("ADHX_EXPECTED_TEAM"),
-        "Check the Apple team.")
+# Xcode Cloud can identify the App Store Connect provider by UUID in CI_TEAM_ID.
+# DEVELOPMENT_TEAM must always be the ten-character signing team ID.
+team = env.get("ADHX_EXPECTED_TEAM", "")
+require(re.fullmatch(r"[A-Z0-9]{10}", team), "Check the signing team ID.")
+cloud_team = env.get("CI_TEAM_ID", "")
+if cloud_team != team:
+    require(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", cloud_team.lower())
+            and cloud_team.lower() == env.get("ADHX_EXPECTED_PROVIDER", "").lower(),
+            "Check the Xcode Cloud team and App Store Connect provider.")
 bundle = env.get("CI_BUNDLE_ID", "")
 require(re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", bundle)
         and bundle == env.get("ADHX_EXPECTED_BUNDLE_ID"), "Check the app record.")

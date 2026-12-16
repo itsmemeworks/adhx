@@ -63,11 +63,34 @@ class CloudArchiveTest(unittest.TestCase):
         self.assertEqual(self.invoke(CI_START_CONDITION="manual_rebuild", CI_BUILD_NUMBER="24").returncode, 0)
         self.assertIn("CURRENT_PROJECT_VERSION = 24\n", self.settings.read_text())
 
+    def test_provider_uuid_is_verified_but_never_used_to_sign(self):
+        provider = "ef39bd76-5149-43b9-9f3d-215ed8431337"
+        self.env["CI_TEAM_ID"] = provider
+        for expected in ("", "EXAMPLE123", "af39bd76-5149-43b9-9f3d-215ed8431337"):
+            with self.subTest(expected=expected):
+                result = self.invoke(ADHX_EXPECTED_PROVIDER=expected)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(provider, result.stdout)
+                self.assertFalse(self.settings.exists())
+        self.env["ADHX_EXPECTED_PROVIDER"] = provider.upper()
+        for team in ("", provider, "EXAMPLE123\nFLAG = YES"):
+            with self.subTest(team=team):
+                self.assertNotEqual(self.invoke(ADHX_EXPECTED_TEAM=team).returncode, 0)
+                self.assertFalse(self.settings.exists())
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        content = self.settings.read_text()
+        self.assertIn("DEVELOPMENT_TEAM = EXAMPLE123\n", content)
+        self.assertNotIn(provider, content.lower())
+
     def test_unsafe_inputs_fail_before_writing(self):
         cases = [
             {"CI_XCODE_CLOUD": "FALSE"}, {"CI_START_CONDITION": "push"}, {"CI_TAG": "v3.1.4"},
             {"CI_PULL_REQUEST_NUMBER": "1"}, {"CI_XCODEBUILD_ACTION": "build"},
             {"CI_XCODE_SCHEME": "ADHX Device Driver"}, {"CI_TEAM_ID": "OTHER12345"},
+            {"CI_TEAM_ID": "", "ADHX_EXPECTED_PROVIDER": ""},
+            {"CI_TEAM_ID": "fake-provider", "ADHX_EXPECTED_PROVIDER": "fake-provider"},
+            {"CI_TEAM_ID": "OTHER12345", "ADHX_EXPECTED_PROVIDER": "OTHER12345"},
             {"CI_BUNDLE_ID": "org.example.other"}, {"ADHX_REVIEWED_COMMIT": "b" * 40},
             {"CI_COMMIT": "", "ADHX_REVIEWED_COMMIT": ""}, {"CI_BUILD_NUMBER": "-1"},
             {"ADHX_JOIN_HOST": "https://friends.example.org/invite/secret"},

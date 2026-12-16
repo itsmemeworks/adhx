@@ -6,6 +6,11 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-16 · Verify the App Store Connect provider separately
+
+- The first hosted archive stopped before signing because Xcode Cloud returned a provider UUID in `CI_TEAM_ID`. Keep the ten-character signing team ID separate and require an exact provider match when Apple supplies a UUID.
+- Test both formats and reject missing, malformed and mismatched providers. In review. Recheck the archive and TestFlight processing on the new commit.
+
 ## 2026-12-16 · Manual TestFlight archive
 
 - Add an opt-in Xcode Cloud hook for one reviewed branch and app. Use shared version settings so the app and Share Extension agree without modifying the project at build time.

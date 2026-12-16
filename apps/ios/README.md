@@ -479,14 +479,18 @@ Use a different workflow for a generic app.
 | Name                      | Value                                                          |
 | ------------------------- | -------------------------------------------------------------- |
 | `ADHX_PRIVATE_PILOT`      | `yes` to enable this archive configuration                     |
-| `ADHX_EXPECTED_TEAM`      | The ten-character developer team ID                            |
+| `ADHX_EXPECTED_TEAM`      | The ten-character developer team ID used for signing           |
+| `ADHX_EXPECTED_PROVIDER`  | The App Store Connect team UUID if `CI_TEAM_ID` is a UUID      |
 | `ADHX_EXPECTED_BUNDLE_ID` | The app record's bundle ID, without the extension suffix       |
 | `ADHX_REVIEWED_COMMIT`    | The reviewed branch's full, lowercase Git commit hash          |
 | `ADHX_JOIN_HOST`          | The public HTTPS hostname only, without a scheme, port or path |
 
 4. Start a manual build. The [pre-build script](ci_scripts/ci_pre_xcodebuild.sh)
    checks the requested action, team, app and revision before creating
-   `Config/Local.xcconfig` in the temporary checkout. Both targets use the
+   `Config/Local.xcconfig` in the temporary checkout. Some builds report the
+   App Store Connect provider UUID in `CI_TEAM_ID`. Match it against the team
+   in the app's App Store Connect URL (`/teams/<uuid>/`). Keep the separate
+   signing team ID in `ADHX_EXPECTED_TEAM`. Both targets use the
    version from the root `package.json` and Apple's build number. Check the
    [next number](https://developer.apple.com/documentation/xcode/setting-the-next-build-number-for-xcode-cloud-builds)
    before switching from another uploader. Review and update the pinned hash
