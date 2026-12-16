@@ -161,7 +161,7 @@ The output is `app/build/outputs/bundle/release/app-release.aab`. A build withou
 
 ## iPhone app on TestFlight
 
-For an initial private upload, use the [Xcode checklist](../apps/ios/README.md#testflight). Choose the correct personal or organisation team, check the archive contains the new app and Share Extension with the same group and versions, and verify processing in App Store Connect. An upload does not make a TestFlight group link available. For friends, finish the TestFlight beta details and external review, then use the group link for `PHONE_IOS_INSTALL_URL`. Leave it unset for a private build.
+For an initial private upload, use the [Xcode checklist](../apps/ios/README.md#testflight) or the [manual Xcode Cloud workflow](../apps/ios/README.md#manual-xcode-cloud-build). Choose the correct personal or organisation team, check the archive contains the new app and Share Extension with the same group and versions, and verify processing in App Store Connect. An upload does not make a TestFlight group link available. For friends, finish the TestFlight beta details and external review, then use the group link for `PHONE_IOS_INSTALL_URL`. Leave it unset for a private build.
 
 `.github/workflows/ios-testflight.yml` turns each release into a TestFlight
 build, so friends with iPhones install ADHX Share from Apple's TestFlight app

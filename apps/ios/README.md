@@ -432,7 +432,8 @@ An unsigned simulator build is not evidence that these passed.
 
 ## TestFlight
 
-Releases upload themselves: `.github/workflows/ios-testflight.yml` archives the
+For a manual build without a local distribution key, see [Xcode Cloud](#manual-xcode-cloud-build).
+For tagged releases, `.github/workflows/ios-testflight.yml` archives the
 release tag and sends it to TestFlight once the repository has the App Store
 Connect key and signing secrets. It skips with a notice until then. Setup,
 secrets and the one-time App Store Connect steps are in
@@ -454,6 +455,49 @@ By hand, from Xcode:
 
 The app says it uses no non-exempt encryption (it only uses https), so
 TestFlight won't ask about export rules.
+
+### Manual Xcode Cloud build
+
+Use this path for a private pilot that opens a particular ADHX server. Keep the
+trigger manual so routine pushes and pull requests do not consume cloud hours.
+Use a different workflow for a generic app.
+
+1. Confirm the Apple team owns the app, its Share Extension and their shared
+   App Group. Open `ADHXShare.xcodeproj` with your local signing settings. Link
+   only the intended repository via [Xcode Cloud](https://developer.apple.com/documentation/xcode/connecting-xcode-cloud-to-github).
+   The shared project manifest is product metadata. If you maintain a fork,
+   set up your own product and inspect Xcode's manifest changes.
+2. Select **Manual Start → Branch**, limited to the reviewed branch. Remove
+   automatic start conditions. Choose one **Archive → iOS** action using
+   **ADHX Share**. The device driver is only for tests. Choose **App Store
+   Connect** for a build eligible for later external testing. Leave tester
+   post-actions empty for a private upload.
+3. Set the following [workflow environment variables](https://developer.apple.com/documentation/xcode/environment-variable-reference)
+   on this workflow alone. Never place signing keys, user credentials or an
+   invitation in them.
+
+| Name                      | Value                                                          |
+| ------------------------- | -------------------------------------------------------------- |
+| `ADHX_PRIVATE_PILOT`      | `yes` to enable this archive configuration                     |
+| `ADHX_EXPECTED_TEAM`      | The ten-character developer team ID                            |
+| `ADHX_EXPECTED_BUNDLE_ID` | The app record's bundle ID, without the extension suffix       |
+| `ADHX_REVIEWED_COMMIT`    | The reviewed branch's full, lowercase Git commit hash          |
+| `ADHX_JOIN_HOST`          | The public HTTPS hostname only, without a scheme, port or path |
+
+4. Start a manual build. The [pre-build script](ci_scripts/ci_pre_xcodebuild.sh)
+   checks the requested action, team, app and revision before creating
+   `Config/Local.xcconfig` in the temporary checkout. Both targets use the
+   version from the root `package.json` and Apple's build number. Check the
+   [next number](https://developer.apple.com/documentation/xcode/setting-the-next-build-number-for-xcode-cloud-builds)
+   before switching from another uploader. Review and update the pinned hash
+   before building a new revision.
+5. In TestFlight, check that processing succeeded and verify the app version,
+   build number and Share Extension. A successful upload does not invite
+   anyone. Use a separate approval step for external review and testers.
+
+Run `python3 apps/ios/Tests/CloudArchiveTests.py` from the repository root to
+check the configuration without an Apple account. For release automation use
+one uploader per build to avoid competing build numbers.
 
 ## Troubleshooting
 

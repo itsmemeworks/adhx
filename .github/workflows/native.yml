@@ -49,6 +49,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Test the optional Xcode Cloud archive configuration
+        run: python3 apps/ios/Tests/CloudArchiveTests.py
       - name: Test private browser sign-in and media access
         run: |
           swiftc apps/ios/App/BrowserConnection.swift apps/ios/Shared/MediaAccess.swift apps/ios/Tests/BrowserConnectionTests.swift -o "$RUNNER_TEMP/adhx-sign-in"

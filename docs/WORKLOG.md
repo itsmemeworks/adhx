@@ -6,6 +6,12 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-16 · Manual TestFlight archive
+
+- Add an opt-in Xcode Cloud hook for one reviewed branch and app. Use shared version settings so the app and Share Extension agree without modifying the project at build time.
+- Keep signing in Xcode Cloud. Reject mismatched Apple teams, bundle IDs, schemes, commits and unsafe hosts. Exercise the hook in native CI.
+- In review. See [manual setup](../apps/ios/README.md#manual-xcode-cloud-build). Check the processed build in TestFlight before testing. External distribution is separate.
+
 ## 2026-12-16 · Phone welcome on small screens
 
 - Wrap member names below the faces on both phones. The list was clipped on small displays, including before the count of other members.

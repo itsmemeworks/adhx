@@ -11,4 +11,8 @@ DEVELOPMENT_TEAM =
 // Optional. A public HTTPS host only. Never put an invite or sign-in link here.
 ADHX_JOIN_HOST =
 
+// Shared defaults for the app and extension. An archive can override both.
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1
+
 #include? "Local.xcconfig"
