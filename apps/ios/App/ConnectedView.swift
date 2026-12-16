@@ -53,14 +53,15 @@ struct ConnectedView: View {
                     .accessibilityAddTraits(.isHeader)
 
                     if !settings.members.isEmpty {
-                        HStack(spacing: 10) {
+                        VStack(spacing: 8) {
                             FaceStack(savers: settings.members.map(\.asSaver), server: model.server, size: 30,
                                       ring: Theme.bg, limit: 5)
                             Text(SaverWords.names(SaverWords.ordered(settings.members.map(\.asSaver)).map(\.displayName),
                                                   upTo: 4))
                                 .font(Theme.sans(14))
                                 .foregroundStyle(Theme.inkSoft)
-                                .lineLimit(1)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.top, 12)
                         .padding(.horizontal, 24)

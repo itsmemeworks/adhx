@@ -164,14 +164,18 @@ fun ConnectedScreen(
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp).semantics { heading() },
                 )
                 if (people.isNotEmpty()) {
-                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Faces(people, connection.server, size = 30.dp, max = 5, ring = AdhxColors.Bg)
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             Copy.youAnd(people.filterNot { it.isYou }.map { it.label }),
                             fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            textAlign = TextAlign.Center,
                             color = AdhxColors.InkSoft,
-                            maxLines = 1,
                         )
                     }
                 }

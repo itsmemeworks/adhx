@@ -6,6 +6,11 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-16 · Phone welcome on small screens
+
+- Wrap member names below the faces on both phones. The list was clipped on small displays, including before the count of other members.
+- In review. Verified the approved-browser handoff, private save and cold restart on the Android emulator.
+
 ## 2026-12-16 · Connect a phone from the feed
 
 - Add a same-phone browser handoff with explicit account confirmation, S256 proof and single-use codes. Keep email and QR pairing available for direct installs.
