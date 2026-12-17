@@ -89,7 +89,7 @@ class PlayerFourTest {
         val stale = LiveReaction(key = "4", text = "old", who = pete, at = Instant.ofEpochMilli(now - 8 * 86_400_000L).toString())
         assertEquals(words, Replies.answer(listOf(words, mine), now))
         assertNull(Replies.answer(listOf(stale, mine), now))
-        assertEquals("Pete replied · 2m", Replies.line(words, now))
+        assertEquals("Pete reacted · 2m", Replies.line(words, now))
         assertEquals("Pete reacted 😂 · 2m", Replies.line(laugh, now))
     }
 

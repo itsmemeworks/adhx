@@ -26,6 +26,7 @@ enum LineupSection: CaseIterable {
 }
 struct FeedPage {
   var items: [PhonePost]
+  var inbox: Set<String>? = []
   var nextCursor: String? = nil
   var caughtUp = true
   var hidden: [FeedType: Int] = [:]
@@ -48,6 +49,8 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
 @MainActor final class FixtureClient {
   var page = FeedPage(items: [PhonePost(key: "a"), PhonePost(key: "b"), PhonePost(key: "c")])
   var seenCalls: [[PostRef]] = []
+  var arrivals: Set<String> = []
+  func inboxDeliveries() async throws -> Set<String> { arrivals }
   func feed(mode: FeedMode, cursor: String?, types: Set<FeedType>, lineup: Bool = false)
     async throws -> FeedPage
   { page }
@@ -59,6 +62,7 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
 }
 @MainActor enum Store {
   static let transport = FixtureClient()
+  static var connectionId = "test"
   static func client() -> FixtureClient? { transport }
 }
 @main struct FeedSeenSessionTests {
@@ -90,6 +94,35 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
     precondition(client.seenCalls.count == 2, "a fresh send gets a new acknowledgement")
     precondition(feed.watched.contains("a"))
     precondition(feed.unseenLeft == 2)
+    let session = feed.presentation
+    client.arrivals = ["delivery"]
+    client.page = FeedPage(items: [PhonePost(key: "new", sentToYou: true)], inbox: client.arrivals)
+    await feed.checkInbox()
+    precondition(feed.hasDelivery && feed.currentKey == "a" && feed.presentation == session)
+    await feed.openDelivery()
+    precondition(!feed.hasDelivery && feed.currentKey == "new" && feed.presentation != session)
+    // A read disappearing from the inbox should not make another banner.
+    client.arrivals = []
+    await feed.checkInbox()
+    precondition(!feed.hasDelivery)
+    feed.shown(1)
+    let nextMode = await feed.replay()
+    precondition(nextMode == nil && feed.mode == .everyone)
+    for _ in 0..<3 {
+      feed.shown(1)
+      let target = await feed.replay()
+      precondition(target == "new", "a second or later replay rewinds the same queue")
+      feed.shown(0)
+    }
+    feed.shown(1)
+    client.arrivals = ["another"]
+    client.page = FeedPage(items: [PhonePost(key: "arrived", sentToYou: true)], inbox: client.arrivals)
+    await feed.checkInbox()
+    precondition(feed.mode == .new && feed.currentKey == "arrived" && !feed.hasDelivery)
+    client.page = FeedPage(items: [PhonePost(key: "older-server")], inbox: nil)
+    await feed.checkAgain()
+    precondition(feed.currentKey == "older-server" && feed.inbox == nil)
+    feed.pause()
     print(
       "FeedSeenSessionTests passed: seen calls=\(client.seenCalls.count), watched=\(feed.watched), badge=\(feed.unseenLeft)"
     )

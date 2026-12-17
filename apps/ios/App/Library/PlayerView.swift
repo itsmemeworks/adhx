@@ -56,9 +56,9 @@ struct PlayerView: View {
     /// React on any post (Live brings its own room).
     @StateObject private var reactions = PostReactionsModel()
     @State private var picking = false
-    @State private var words = ""
+    // A retry belongs to the post it was written about, even after a swipe.
+    @State private var drafts = ReactionDrafts()
     @State private var reacting = false
-    @State private var reactNote: String?
     @FocusState private var typing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A friend's channel, opened from the faces on a post.
@@ -66,6 +66,8 @@ struct PlayerView: View {
     /// The post whose file is being sent.
     @State private var sending: PhonePost?
     @State private var current: String?
+    @State private var positioned = false
+    @State private var initialKey: String?
     @State private var toast: String?
     @State private var toastTask: Task<Void, Never>?
     /// Turned sideways: just the media, whole, nothing over it.
@@ -91,7 +93,9 @@ struct PlayerView: View {
         _scrubbing = scrubbing
         _jumpTo = jumpTo
         self.onShow = onShow
-        _current = State(initialValue: start ?? posts.first?.key)
+        let key = PlayerSelection.start(in: posts, requested: start, end: extras.endPage == nil ? nil : Self.endKey)
+        _initialKey = State(initialValue: key)
+        _current = State(initialValue: key)
     }
 
     /// Live passes its own React button; everywhere else the player has one.
@@ -115,12 +119,14 @@ struct PlayerView: View {
                     .padding(.trailing, 80)
                     .frame(height: 500, alignment: .top)
                     .allowsHitTesting(false)
-                if picking && !clean {
+                if picking && !clean, let key = current {
                     VStack {
                         Spacer()
-                        ReactPicker(words: $words, typing: $typing, sending: reacting, note: reactNote,
+                        ReactPicker(words: draft(for: key), typing: $typing, sending: reacting,
+                                    retrying: drafts.retrying(key), note: drafts.failure(key),
                                     hint: "Up to \(LiveSay.maxText) characters. People who can see this post see it when they watch it.",
-                                    onEmoji: { react(.emoji($0)) }, onWords: reactWords)
+                                    onEmoji: { react(.emoji($0), on: key) }, onWords: { reactWords(on: key) })
+                            .id(key)
                             .padding(.horizontal, 12)
                             .padding(.bottom, typing ? 8 : 30)
                     }
@@ -171,15 +177,33 @@ struct PlayerView: View {
     }
 
     private var pager: some View {
+        ScrollViewReader { reader in
+            pages
+                .onGeometryChange(for: Bool.self) { $0.size.height > 0 && $0.size.width > 0 } action: { ready in
+                    guard ready, !positioned else { return }
+                    positioned = true
+                    // Paging can ignore a nonfirst initial id while presenting the player.
+                    guard let initialKey, initialKey != posts.first?.key else { return }
+                    current = initialKey
+                    reader.scrollTo(initialKey, anchor: .top)
+                }
+        }
+    }
+
+    private var pages: some View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(posts, id: \.key) { post in
                     PostPage(post: post, server: server, onScreen: post.key == current,
                              playback: playback, clean: $clean, extras: pageExtras, say: say,
-                             openFriend: { friend = $0 }, send: { sending = $0 },
+                             openFriend: { friend = $0 }, send: { post in
+                                 if let selected = PlayerSelection.share(post, current: current) { sending = selected }
+                             },
                              advance: { next() }, hasNext: hasNext(after: post),
                              reply: replier(post), answer: answer(post),
                              held: sending != nil || pageExtras.react?.isOpen == true, landscape: landscape)
+                        .allowsHitTesting(post.key == current)
+                        .accessibilityHidden(post.key != current)
                         .containerRelativeFrame([.horizontal, .vertical])
                         .id(post.key)
                 }
@@ -192,7 +216,10 @@ struct PlayerView: View {
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $current)
+        .scrollPosition(id: Binding(get: { current }, set: { key in
+            // Ignore the first layout's transient page zero and gaps between pages.
+            if positioned, let key { current = key }
+        }))
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
         .background(Theme.stage.ignoresSafeArea())
@@ -247,7 +274,6 @@ struct PlayerView: View {
         if ownReact {
             picking = false
             typing = false
-            reactNote = nil
             let post = key.flatMap { key in posts.first { $0.key == key } }
             reactions.arrive(post?.ref, notes: post.map(Self.notes) ?? [], again: extras.replayReactions)
         }
@@ -276,13 +302,16 @@ struct PlayerView: View {
     private func togglePicker() {
         picking.toggle()
         if !picking { typing = false }
-        reactNote = nil
     }
 
-    private func reactWords() {
-        let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func draft(for key: String) -> Binding<String> {
+        Binding(get: { drafts[key] }, set: { drafts.edit($0, for: key, current: current) })
+    }
+
+    private func reactWords(on key: String) {
+        let text = drafts.text(key)
         guard !text.isEmpty else { return }
-        react(.text(text))
+        react(.text(text), on: key)
     }
 
     /// The savers' notes float up first, like anything else said on it
@@ -316,22 +345,21 @@ struct PlayerView: View {
     }
 
     /// Floats at once with your face; kept for whoever watches it next.
-    private func react(_ say: LiveSay) {
-        guard !reacting, let current, let post = posts.first(where: { $0.key == current }) else { return }
+    private func react(_ say: LiveSay, on key: String) {
+        guard !reacting, current == key, let post = posts.first(where: { $0.key == key }) else { return }
         reacting = true
-        reactNote = nil
+        drafts.begin(key)
         let you = YourFace.shared.you(from: post.savers.first(where: \.isYou))
         Task {
             let sent = await reactions.react(say, you: you, to: post.ref)
             reacting = false
+            guard drafts.finish(say, on: key, sent: sent), current == key else { return }
             if sent {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                if case .text(let text) = say, words.trimmingCharacters(in: .whitespacesAndNewlines) == text { words = "" }
                 typing = false
                 picking = false
             } else {
-                reactNote = "Couldn’t send that. Try again."
-                UIAccessibility.post(notification: .announcement, argument: reactNote)
+                UIAccessibility.post(notification: .announcement, argument: drafts.failure(key))
             }
         }
     }
@@ -366,7 +394,7 @@ private struct PostPage: View {
     var hasNext = true
     /// Sends a reply to whoever sent this post (a reaction on it).
     var reply: ((LiveSay) async -> Bool)? = nil
-    /// The newest answer from someone else on this post, for "Pete replied · 2m".
+    /// The newest answer from someone else on this post, for "Pete reacted · 2m".
     var answer: LiveReactionEvent? = nil
     /// Something over the player (the send sheet, Live's picker): photos wait.
     var held = false
@@ -391,7 +419,7 @@ private struct PostPage: View {
     @State private var photoPaused = false
     /// The original post: who posted it, their words in full, and the way there.
     @State private var original = false
-    /// "Reply to Ana" is up.
+    /// the reaction sheet is up.
     @State private var replying = false
     @State private var replyHold = PlaybackHold()
     /// The face was tapped: the bottom row shows who's on this one.
@@ -466,13 +494,13 @@ private struct PostPage: View {
         .sheet(isPresented: $replying) {
             if let sender = WhyChip.face(post), let reply {
                 ReplySheet(sender: sender, server: server,
-                           note: post.savers.first { $0.username == sender.username }?.note,
+                           note: post.whyReasons.first { $0.kind == "sent" && $0.username == sender.username }?.note,
                            send: { what in
                                let sent = await reply(what)
-                               if sent { replying = false; say("Sent to \(sender.displayName)") }
+                               if sent { replying = false; say("Reaction posted") }
                                return sent
                            })
-                    .presentationDetents([.height(340)])
+                    .presentationDetents([.height(385), .large])
                     .presentationDragIndicator(.visible)
                     .frostedSheet()
             }

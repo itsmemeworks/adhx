@@ -22,63 +22,72 @@ struct WhySheet: View {
     private var dismiss: SheetCloser { SheetCloser(board: boardDismiss, system: systemDismiss) }
 
     var body: some View {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("Why this one")
-                        .font(Theme.serif(40))
-                        .foregroundStyle(.white)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    CloseButton { dismiss() }
-                }
-                postRow
-                VStack(spacing: 4) {
-                    ForEach(Array(reasons.enumerated()), id: \.offset) { index, reason in
-                        ReasonRow(reason: reason, lead: index == 0, server: server, open: openThumb)
-                    }
-                }
-                WhoseSaves(mode: mode) { picked in
-                    choose(picked)
-                    dismiss()
-                }
-                .padding(.top, 4)
-                if weights != nil, let more = moreFrom, let less = lessFrom {
-                    // The boards' pair: less from one friend, more from another.
-                    HStack(spacing: 10) {
-                        WeightButton(direction: -1, person: less, friends: friends, weights: weights ?? [:],
-                                     busy: weighing != nil, set: setWeight)
-                        WeightButton(direction: 1, person: more, friends: friends, weights: weights ?? [:],
-                                     busy: weighing != nil, set: setWeight)
-                    }
-                    if let weightError {
-                        Text(weightError)
-                            .font(Theme.sans(13))
-                            .foregroundStyle(Theme.warn)
-                            .frame(maxWidth: .infinity)
-                            .multilineTextAlignment(.center)
-                    }
-                } else {
-                    // Nobody else saved it (or an older server): what's in your feed instead.
-                    Button {
-                        dismiss()
-                        // After this sheet has gone, so the next one can come up.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { filter() }
-                    } label: {
-                        Label("What’s in your feed", systemImage: "slider.horizontal.3")
-                    }
-                    .buttonStyle(PillButtonStyle(kind: .raised, height: 48, fontSize: 14))
-                    .accessibilityHint("Choose videos, photos, text posts and articles")
-                }
-                Text("No engagement bait. These are the only reasons.")
-                    .font(Theme.sans(13))
-                    .foregroundStyle(Theme.inkFaint)
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 2)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Why this one")
+                    .font(Theme.serif(40))
+                    .foregroundStyle(.white)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                CloseButton { dismiss() }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 24)
+            postRow
+            VStack(spacing: 4) {
+                ForEach(Array(reasons.enumerated()), id: \.offset) { index, reason in
+                    ReasonRow(reason: reason, lead: index == 0, server: server, open: openThumb)
+                    if post.whyReasons.indices.contains(index),
+                       let note = post.whyReasons[index].note, let name = post.whyReasons[index].username {
+                        Text("From @\(name) to you · \(note)")
+                            .font(Theme.sans(15, .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 12)
+                    }
+                }
+            }
+            WhoseSaves(mode: mode) { picked in
+                choose(picked)
+                dismiss()
+            }
+            .padding(.top, 4)
+            if weights != nil, let more = moreFrom, let less = lessFrom {
+                // The boards' pair: less from one friend, more from another.
+                HStack(spacing: 10) {
+                    WeightButton(direction: -1, person: less, friends: friends, weights: weights ?? [:],
+                                 busy: weighing != nil, set: setWeight)
+                    WeightButton(direction: 1, person: more, friends: friends, weights: weights ?? [:],
+                                 busy: weighing != nil, set: setWeight)
+                }
+                if let weightError {
+                    Text(weightError)
+                        .font(Theme.sans(13))
+                        .foregroundStyle(Theme.warn)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                }
+            } else {
+                // Nobody else saved it (or an older server): what's in your feed instead.
+                Button {
+                    dismiss()
+                    // After this sheet has gone, so the next one can come up.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { filter() }
+                } label: {
+                    Label("What’s in your feed", systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(PillButtonStyle(kind: .raised, height: 48, fontSize: 14))
+                .accessibilityHint("Choose videos, photos, text posts and articles")
+            }
+            Text("No engagement bait. These are the only reasons.")
+                .font(Theme.sans(13))
+                .foregroundStyle(Theme.inkFaint)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .padding(.top, 2)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 24)
     }
 
     /// The thumbnail's post: this sheet closes, then it opens.
@@ -520,6 +529,8 @@ struct CaughtUpView: View {
     var browseChannels: () -> Void
     var seeLive: () -> Void
     var watchAgain: () -> Void
+    var checkAgain: () -> Void
+    var checking: Bool
     /// Room for the bar and tabs above it.
     var topInset: CGFloat = 120
     /// What the filter left out ("4 text posts"), and a way to let it in.
@@ -528,83 +539,19 @@ struct CaughtUpView: View {
     /// Posters of what you just watched, fanned out on the summary.
     var covers: [URL] = []
 
-    /// Not a scroll view: it's a page in the player, and a swipe down must go
-    /// back to the last post.
+    // Keep a swipe down for the previous video whenever the card fits.
+    // On a short screen, remove the decoration before scrolling the actions.
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer().frame(height: topInset)
-            VStack(spacing: 0) {
-                Gob(size: 120)
-                    .frame(width: 96, height: 90)
-                    .shadow(color: Theme.accent.opacity(0.18), radius: 20, y: 18)
-                Ellipse()
-                    .fill(.black.opacity(0.6))
-                    .frame(width: 70, height: 8)
-                    .padding(.top, 10)
-                    .accessibilityHidden(true)
-                // The boards' line-height 0.95: the two lines nearly touch.
-                VStack(spacing: -17) {
-                    Text("You’re all caught up.")
-                        .foregroundStyle(.white)
-                    Text("Go touch grass.")
-                        .foregroundStyle(Theme.accent)
-                }
-                .font(Theme.serif(50))
-                .minimumScaleFactor(0.7)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 13)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-                Text("That’s everything your people saved since you last looked.")
-                    .font(Theme.sans(16))
-                    .lineSpacing(4)
-                    .foregroundStyle(Theme.inkSoft)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 300)
-                    .padding(.top, 6)
-                if watched > 0 && !people.isEmpty {
-                    summary.padding(.top, 22)
-                }
-                if let waiting = hiddenLine {
-                    Button(action: showHidden) {
-                        HStack(spacing: 6) {
-                            Text(waiting).foregroundStyle(Theme.cream)
-                            Text("· Show them").foregroundStyle(Theme.accent)
-                        }
-                        .font(Theme.sans(14, .bold))
-                        .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 10)
-                    .accessibilityLabel("\(waiting). Show them")
-                    .accessibilityHint("Adds them to your feed")
-                }
-                VStack(spacing: 10) {
-                    Button("Browse channels", action: browseChannels)
-                        .buttonStyle(PillButtonStyle(kind: .primary))
-                    HStack(spacing: 10) {
-                        Button(action: seeLive) {
-                            HStack(spacing: 8) {
-                                Circle().fill(Theme.live).frame(width: 8, height: 8).accessibilityHidden(true)
-                                Text("See what’s live")
-                            }
-                        }
-                        .buttonStyle(PillButtonStyle(kind: .raised, height: 48))
-                        Button(action: watchAgain) {
-                            Label("Watch it all again", systemImage: "arrow.counterclockwise")
-                                .labelStyle(TightLabel())
-                        }
-                        .buttonStyle(PillButtonStyle(kind: .outline, height: 48))
-                        .accessibilityHint("Plays everyone’s saves, seen or not")
-                    }
-                }
-                .padding(.top, 18)
-            }
-            .padding(.horizontal, 20)
-            Spacer(minLength: 24)
+        ViewThatFits(in: .vertical) {
+            card(compact: false)
+            card(compact: true)
+            ScrollView { card(compact: true) }
+                .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.top, topInset)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(
             ZStack {
                 Theme.bg
@@ -613,6 +560,87 @@ struct CaughtUpView: View {
             }
             .ignoresSafeArea()
         )
+    }
+
+    private func card(compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            if !compact {
+                Gob(size: 120)
+                    .frame(width: 96, height: 90)
+                    .shadow(color: Theme.accent.opacity(0.18), radius: 20, y: 18)
+                Ellipse()
+                    .fill(.black.opacity(0.6))
+                    .frame(width: 70, height: 8)
+                    .padding(.top, 10)
+                    .accessibilityHidden(true)
+            }
+            // The boards' line-height 0.95: the two lines nearly touch.
+            VStack(spacing: compact ? -8 : -17) {
+                Text("You’re all caught up.")
+                    .foregroundStyle(.white)
+                Text("Go touch grass.")
+                    .foregroundStyle(Theme.accent)
+            }
+            .font(Theme.serif(compact ? 40 : 50))
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .multilineTextAlignment(.center)
+            .padding(.top, compact ? 0 : 13)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Text("That’s everything your people saved since you last looked.")
+                .font(Theme.sans(16))
+                .lineSpacing(4)
+                .foregroundStyle(Theme.inkSoft)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 300)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            if watched > 0 && !people.isEmpty {
+                summary.padding(.top, compact ? 12 : 22)
+            }
+            if let waiting = hiddenLine {
+                Button(action: showHidden) {
+                    HStack(spacing: 6) {
+                        Text(waiting).foregroundStyle(Theme.cream)
+                        Text("· Show them").foregroundStyle(Theme.accent)
+                    }
+                    .font(Theme.sans(14, .bold))
+                    .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 10)
+                .accessibilityLabel("\(waiting). Show them")
+                .accessibilityHint("Adds them to your feed")
+            }
+            VStack(spacing: 10) {
+                Button("Browse channels", action: browseChannels)
+                    .buttonStyle(PillButtonStyle(kind: .primary))
+                HStack(spacing: 10) {
+                    Button(action: seeLive) {
+                        HStack(spacing: 8) {
+                            Circle().fill(Theme.live).frame(width: 8, height: 8).accessibilityHidden(true)
+                            Text("See what’s live")
+                        }
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .raised, height: 48))
+                    Button(action: watchAgain) {
+                        Label("Watch again", systemImage: "arrow.counterclockwise")
+                            .labelStyle(TightLabel())
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .outline, height: 48))
+                    .accessibilityLabel("Watch it all again")
+                    .accessibilityHint("Plays everyone’s saves, seen or not")
+                }
+                Button(checking ? "Checking…" : "Check again", action: checkAgain)
+                    .font(Theme.sans(15, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(minHeight: 44)
+                    .disabled(checking)
+            }
+            .padding(.top, 18)
+        }
     }
 
     /// "4 text posts and 2 articles waiting".

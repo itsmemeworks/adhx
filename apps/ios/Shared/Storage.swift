@@ -388,6 +388,9 @@ struct ShareRecord: Codable, Identifiable, Equatable {
     /// "Just for me" was switched before the server had the post; applied
     /// once it lands (`StatusRefresher`).
     var wantsPrivate: Bool?
+    /// False until Done. Missing on older records whose choice was already final.
+    /// An interrupted card never authorises publication, even on offline retry.
+    var audienceConfirmed: Bool?
     /// Acknowledgement interrupted by the extension closing: retry safely.
     var publishPending: Bool?
     /// Reused after a lost answer; changed only by a new explicit choice.
@@ -401,6 +404,30 @@ struct ShareRecord: Codable, Identifiable, Equatable {
     }
 
     var intentVersion: Int { privacyIntentVersion ?? 1 }
+
+    mutating func beginAudienceChoice() {
+        audienceConfirmed = false
+        privacyIntentVersion = 1
+    }
+
+    mutating func confirmAudience(_ choice: Bool?, note: String?) {
+        audienceConfirmed = true
+        privacyIntentVersion = intentVersion + 1
+        wantsPrivate = choice
+        pendingNote = Saver.clean(note)
+        if queueId != nil { publishPending = true }
+    }
+
+    /// If iOS killed the sheet, wait for the server to distinguish a new
+    /// save from a repeat. A missing choice keeps a repeat's audience intact.
+    /// Version 1 always loses to a later Done, even across processes.
+    var recoveryChoice: Bool? {
+        audienceConfirmed == false ? (alreadySaved == true ? nil : true) : wantsPrivate
+    }
+
+    var canAcknowledge: Bool {
+        publishPending == true && (audienceConfirmed != false || (stage == .saved && alreadySaved != nil))
+    }
 
     mutating func choosePrivacy(_ on: Bool) {
         privacyIntentVersion = intentVersion + 1
@@ -427,7 +454,7 @@ struct ShareRecord: Codable, Identifiable, Equatable {
         openPath = r.openPath
         alreadySaved = r.alreadySaved
         savedAt = r.savedAt
-        if publishPending != true, let p = r.isPrivate { isPrivate = p }
+        if publishPending != true || audienceConfirmed == false, let p = r.isPrivate { isPrivate = p }
         failure = nil
         failureMessage = nil
         updatedAt = Date()
@@ -463,6 +490,8 @@ struct ShareRecord: Codable, Identifiable, Equatable {
 
     mutating func fail(_ error: APIError) {
         stage = .failed
+        publishPending = false
+        pendingNote = nil
         failure = error.code
         failureMessage = error.message
         updatedAt = Date()
@@ -660,18 +689,19 @@ actor Flusher {
                 continue
             }
             do {
-                let answer = try await client.save(url: entry.link, private: held?.wantsPrivate ?? entry.isPrivate,
-                                                   deferPublish: true, requestId: entry.id, note: held?.pendingNote)
+                let answer = try await client.save(url: entry.link, private: held?.audienceConfirmed == nil ? (held?.wantsPrivate ?? entry.isPrivate) : nil,
+                                                   deferPublish: true, requestId: entry.id,
+                                                   note: held?.audienceConfirmed == nil ? held?.pendingNote : nil)
                 guard Store.connectionId == connection else { return .notConnected }
                 let record: (inout ShareRecord) -> Void = { record in
-                    if record.pendingNote == held?.pendingNote { record.pendingNote = nil }
+                    if held?.audienceConfirmed == nil, record.pendingNote == held?.pendingNote { record.pendingNote = nil }
                     switch answer {
                     case .saved(let result): record.apply(result)
                     case .queued(let id):
                         record.queue(id)
                         record.publishPending = true
                         record.privacyIntentVersion = record.intentVersion
-                        if record.wantsPrivate == nil { record.wantsPrivate = entry.isPrivate }
+                        if record.audienceConfirmed == nil, record.wantsPrivate == nil { record.wantsPrivate = entry.isPrivate }
                     }
                 }
                 if History.update(id: entry.id, record) == nil {
@@ -739,10 +769,14 @@ enum StatusRefresher {
             guard Store.connectionId == connection else { return }
             guard let queueId = record.queueId else { continue }
             do {
-                if record.publishPending == true {
-                    try await client.queuedPrivacy(id: queueId, private: record.wantsPrivate, intentVersion: record.intentVersion)
+                if record.audienceConfirmed == false && record.stage == .saving && record.createdAt > Date().addingTimeInterval(-120) {
+                    continue  // the card may still be open
+                }
+                if record.canAcknowledge {
+                    let choice = record.recoveryChoice
+                    try await client.queuedPrivacy(id: queueId, private: choice, intentVersion: record.intentVersion)
                     guard captured.isCurrent else { return }
-                    History.update(id: record.id) { $0.acknowledgePrivacy(version: record.intentVersion, private: record.wantsPrivate) }
+                    History.update(id: record.id) { $0.acknowledgePrivacy(version: record.intentVersion, private: choice) }
                 }
                 let progress = try await client.queuedSave(id: queueId)
                 guard captured.isCurrent else { return }
@@ -760,7 +794,7 @@ enum StatusRefresher {
             }
         }
         // A note added after the share went, which didn't reach the server then.
-        for record in History.all() where record.pendingNote != nil {
+        for record in History.all() where record.pendingNote != nil && record.publishPending != true {
             guard Store.connectionId == connection else { return }
             guard let note = record.pendingNote else { continue }
             do {

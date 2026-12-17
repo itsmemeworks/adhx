@@ -55,9 +55,10 @@ export function PhoneOffer({ config, account, compact = false, inline = false }:
       <aside
         aria-label="Phone setup"
         className={
+          // Keep the offer above the full feed (z-40) and clear of the player controls.
           (inline
             ? 'mt-3 shrink-0'
-            : 'fixed inset-x-0 top-[max(68px,calc(env(safe-area-inset-top)+56px))] z-30') +
+            : 'fixed inset-x-0 top-[max(68px,calc(env(safe-area-inset-top)+56px))] z-[41] max-[380px]:right-[64px] md:top-20') +
           ' mx-auto flex w-fit max-w-[calc(100%-24px)] items-center rounded-full border border-white/15 bg-nx-sheet/95 p-1 shadow-nx-toast'
         }
       >
@@ -66,7 +67,7 @@ export function PhoneOffer({ config, account, compact = false, inline = false }:
           onClick={dismiss}
           href="/settings#phone-app"
         >
-          <Share aria-hidden className="h-4 w-4" />
+          <Share aria-hidden className="h-4 w-4 max-[360px]:hidden" />
           <span>Add ADHX to Share</span>
         </Link>
         <button

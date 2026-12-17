@@ -27,6 +27,8 @@ final class AppModel: ObservableObject {
     @Published var removedNote: String?
 
     private var pollTask: Task<Void, Never>?
+    private var retryAfter: ContinuousClock.Instant?
+    private var retryConnection: String?
 
     init() {
         #if DEBUG
@@ -239,6 +241,12 @@ final class AppModel: ObservableObject {
         guard let captured = Store.captureConnection() else { return }
         let outcome = await Flusher.shared.flush()
         guard captured.isCurrent else { return }
+        if case .stillOffline = outcome {
+            retryConnection = captured.id
+            retryAfter = .now.advanced(by: .seconds(15))
+        } else {
+            retryAfter = nil
+        }
         if case .badKey = outcome {
             Store.ifCurrent(captured.id) { disconnect() }
             return
@@ -249,9 +257,13 @@ final class AppModel: ObservableObject {
     }
 
     func sendWaitingNow() async {
+        guard !sending, let captured = Store.captureConnection() else { return }
         sending = true
         defer { sending = false }
         await refresh()
+        // Settings covers Home, so its periodic connection check is suspended.
+        guard captured.isCurrent else { return }
+        await checkConnection(quietly: true)
     }
 
     /// Polls statuses while something is still being kept and the app is open.
@@ -269,7 +281,11 @@ final class AppModel: ObservableObject {
                     await self.checkConnection(quietly: true)
                 }
                 self.reload()
-                let busy = self.records.contains { $0.needsStatus || $0.stage == .saving }
+                let busy = self.records.contains {
+                    $0.needsStatus || $0.stage == .saving || $0.publishPending == true || $0.pendingNote != nil
+                }
+                if self.connection == .unreachable && tick % 3 != 0 { continue }
+                if self.retryConnection == self.connectionId, let retry = self.retryAfter, retry > .now { continue }
                 if busy || self.waiting > 0 { await self.refresh() }
             }
         }
@@ -311,6 +327,7 @@ final class AppModel: ObservableObject {
     }
 
     func disconnect() {
+        Task { await RecentVideo.shared.clear() }
         browser = nil
         PostReactionsModel.forget()
         PostPeopleModel.forget()

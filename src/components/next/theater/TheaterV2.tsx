@@ -2245,6 +2245,7 @@ export function TheaterV2({
               on ? 'text-nx-accent' : 'text-nx-ink',
             )
           : cn('bg-black/45 backdrop-blur-md', on ? 'text-nx-accent' : 'text-nx-ink'),
+      !wide && '[@media(max-height:660px)]:h-11 [@media(max-height:660px)]:w-11',
       ring && 'ring-2 ring-inset ring-nx-accent',
     )
   const railItem = (button: ReactNode, label: string) =>
@@ -2345,8 +2346,8 @@ export function TheaterV2({
                   covers={items}
                 />
               </div>
-              {/* Only where the room is wide enough to keep clear of the rail. */}
-              <div className="absolute right-6 top-1/2 z-10 hidden -translate-y-1/2 flex-col gap-2.5 xl:flex">
+              {/* The panel reserves its left gutter. The right belongs to Post actions. */}
+              <div className="absolute left-6 top-1/2 z-10 hidden -translate-y-1/2 flex-col gap-2.5 xl:flex">
                 <button
                   type="button"
                   aria-label="Previous"
@@ -2974,7 +2975,7 @@ export function TheaterV2({
                     ? 'w-[60px] items-center gap-3.5 pb-3.5'
                     : wide
                       ? 'gap-3.5 pb-2'
-                      : 'absolute bottom-[34px] right-3 max-h-[calc(100%-150px)] gap-3 overflow-y-auto overscroll-contain [scrollbar-width:none]',
+                      : 'absolute bottom-[34px] right-3 max-h-[calc(100%-150px)] gap-3 overflow-y-auto overscroll-contain [scrollbar-width:none] [@media(max-height:660px)]:gap-1.5',
                 )}
               >
                 {current &&

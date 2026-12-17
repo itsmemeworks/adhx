@@ -248,8 +248,10 @@ extension ADHXClient {
     }
 
     /// Posts on their way, stuck or just finished, that you may see.
-    func doing() async throws -> DoingAnswer {
-        try await send("GET", "/api/app/doing", query: [URLQueryItem(name: "scope", value: "all")])
+    func doing(summaryOnly: Bool = false) async throws -> DoingAnswer {
+        var query = [URLQueryItem(name: "scope", value: "all")]
+        if summaryOnly { query.append(URLQueryItem(name: "summary", value: "1")) }
+        return try await send("GET", "/api/app/doing", query: query)
     }
 
     /// Start over on whatever is stuck for a post you saved.

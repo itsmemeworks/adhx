@@ -39,6 +39,22 @@ function post(
 const ctx: BlendContext = { viewerId: ME, now: NOW, closeness: new Map(), weights: {}, seed: 's1' }
 
 describe('sent to you', () => {
+  it('keeps each private delivery note with the person who wrote it', () => {
+    const item = post('x:notes', [save('u-ana', 'ana', 200)], {
+      sent: [
+        { username: 'pete', name: 'Pete', at: NOW, note: null },
+        { username: 'jo', name: 'Jo', at: NOW - H, note: 'take a look' },
+        { username: 'ben', name: 'Ben', at: NOW - H, note: 'also this' },
+      ],
+    })
+    const sent = scoreCandidate(item, ctx, 'new')!.reasons.filter((r) => r.kind === 'sent')
+    expect(sent.map(({ username, note }) => [username, note])).toEqual([
+      ['pete', undefined],
+      ['jo', 'take a look'],
+      ['ben', 'also this'],
+    ])
+  })
+
   it('says who sent it', () => {
     expect(sentLine(['Pete'])).toBe('Pete sent you this')
     expect(sentLine(['Pete', 'Ana'])).toBe('Pete and Ana sent you this')

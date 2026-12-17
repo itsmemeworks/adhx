@@ -31,7 +31,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.ink)
                         .accessibilityAddTraits(.isHeader)
                 }
-                .frame(height: 52)
+                .frame(minHeight: 52)
 
                 youCard
                 if !settings.requests.isEmpty { waitingCard }
@@ -43,7 +43,7 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 connectionCard
-                if model.waiting > 0 { waitingLinks }
+                if model.waiting > 0 || awaitingConfirmation { waitingLinks }
                 if let library { sharedLately(library) }
 
                 VStack(spacing: 4) {
@@ -64,7 +64,15 @@ struct SettingsView: View {
             .padding(.top, 0)
             .padding(.bottom, 24)
         }
-        .refreshable { await settings.load() }
+        .refreshable {
+            async let people: Void = settings.load()
+            if model.waiting > 0 || awaitingConfirmation {
+                await model.sendWaitingNow()
+            } else {
+                await model.checkConnection(quietly: true)
+            }
+            await people
+        }
         .background(Theme.bg.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task {
@@ -395,12 +403,23 @@ struct SettingsView: View {
         }
     }
 
+    private var awaitingConfirmation: Bool {
+        model.records.contains { $0.publishPending == true && $0.queueId != nil }
+    }
+
+    private var waitingTitle: String {
+        if model.waiting == 0 { return "Waiting for sharing confirmation" }
+        return model.waiting == 1 ? "1 link is waiting to go." : "\(model.waiting) links are waiting to go."
+    }
+
     private var waitingLinks: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.waiting == 1 ? "1 link is waiting to go." : "\(model.waiting) links are waiting to go.")
+            Text(waitingTitle)
                 .font(Theme.sans(15, .bold))
                 .foregroundStyle(.white)
-            Text("They go by themselves when your ADHX can be reached.")
+            Text(awaitingConfirmation
+                ? "ADHX received a link. Check again to confirm who can see it."
+                : "Your phone will try again when ADHX is reachable.")
                 .font(Theme.sans(13))
                 .foregroundStyle(Theme.inkSoft)
             Button {
@@ -408,7 +427,7 @@ struct SettingsView: View {
             } label: {
                 HStack(spacing: 10) {
                     if model.sending { ProgressView().tint(.black) }
-                    Text("Send waiting links now")
+                    Text(model.waiting > 0 ? "Send waiting links now" : "Check again")
                 }
             }
             // 22 − 16 inset is under 8, so 8: follows the card's curve.
@@ -538,7 +557,7 @@ private struct DoingSettingsRow: View {
 
     var body: some View {
         SettingsRow(title: "What your ADHX is doing",
-                    subtitle: doing.line ?? (doing.loadedOnce ? "Nothing on its way" : nil)) {
+                    subtitle: doing.line ?? (doing.loadedOnce ? "No jobs on the server" : nil)) {
             EmptyView()
         }
     }

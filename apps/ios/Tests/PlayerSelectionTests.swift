@@ -1,0 +1,35 @@
+import Foundation
+
+@main
+struct PlayerSelectionTests {
+    static func main() throws {
+        let posts = try JSONDecoder().decode([PhonePost].self, from: Data("""
+            [{"platform":"x","id":"one","kind":"video","author":{"handle":"a"}},
+             {"platform":"x","id":"two","kind":"video","author":{"handle":"b"}}]
+            """.utf8))
+        let a = posts[0].key, b = posts[1].key
+        let active = PlayerSelection.start(in: posts, requested: b)
+        precondition(active == b && PlayerSelection.share(posts[1], current: active)?.key == b)
+        precondition(PlayerSelection.share(posts[0], current: active) == nil)
+        precondition(PlayerSelection.start(in: posts, requested: "removed") == a)
+        precondition(PlayerSelection.start(in: posts, requested: "end", end: "end") == "end")
+        precondition(PlayerSelection.start(in: [], requested: b) == nil)
+
+        var drafts = ReactionDrafts()
+        drafts.edit(" a reply ", for: a, current: a)
+        drafts.begin(a)
+        precondition(drafts.finish(.text("a reply"), on: a, sent: false))
+        precondition(drafts.retrying(a) && drafts.failure(a) != nil)
+        precondition(drafts[b].isEmpty && drafts.failure(b) == nil && !drafts.retrying(b))
+        drafts.edit("stale", for: a, current: b)
+        drafts.edit("other", for: b, current: b)
+        precondition(drafts.text(a) == "a reply" && drafts.text(b) == "other")
+        drafts.begin(a)
+        drafts.edit("new", for: a, current: a)
+        precondition(!drafts.finish(.text("a reply"), on: a, sent: true))
+        precondition(drafts.text(a) == "new")
+        precondition(drafts.finish(.text("new"), on: a, sent: true))
+        precondition(drafts[a].isEmpty && drafts[b] == "other")
+        print("Player selection, neighbouring actions, draft isolation and late responses passed")
+    }
+}

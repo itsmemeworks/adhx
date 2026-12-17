@@ -156,6 +156,7 @@ struct SearchView: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(heading)
                             .font(Theme.serif(28))
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                             .foregroundStyle(Theme.ink)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 8)
@@ -240,7 +241,8 @@ struct PlayerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var clean = false
     @State private var scrubbing = false
-    @State private var index = 0
+    @State private var shownIndex: Int?
+    private var index: Int { shownIndex ?? posts.firstIndex(where: { $0.key == start }) ?? 0 }
     @State private var jumpTo: String?
     @State private var upNext = false
     /// Posts left behind while this player has been up (Up next dims them).
@@ -250,8 +252,10 @@ struct PlayerScreen: View {
         PlayerView(posts: posts, server: server, clean: $clean, scrubbing: $scrubbing, jumpTo: $jumpTo, start: start,
                    extras: PlayerExtras(replayReactions: replayReactions, startRepeating: startRepeating,
                                         count: queueCount), onShow: { shown in
-                       if index != shown, index < posts.count { watched.insert(posts[index].key) }
-                       index = shown
+                       if let previous = shownIndex, previous != shown, posts.indices.contains(previous) {
+                           watched.insert(posts[previous].key)
+                       }
+                       shownIndex = shown
                        onShow(shown)
                    })
             .overlay(alignment: .top) {
@@ -701,6 +705,8 @@ struct PostTile: View {
                     RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2)
                 }
             }
+            // A scaled poster can extend into its neighbour even when clipped.
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityText)
             .accessibilityAddTraits(.isButton)

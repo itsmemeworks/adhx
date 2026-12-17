@@ -37,6 +37,7 @@ struct ConnectView: View {
     private var page: some View {
         VStack(alignment: .leading, spacing: 22) {
             Wordmark(markSize: 34, textSize: 30)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
             if let note = model.removedNote {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -64,6 +65,7 @@ struct ConnectView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(way == .browser ? "Your saves, one tap away." : "Connect to your ADHX")
                     .font(Theme.serif(40))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)

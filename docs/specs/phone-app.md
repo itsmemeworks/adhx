@@ -272,10 +272,10 @@ publication acknowledgement is retained until it is acknowledged. Older clients 
 For an editable share card, also send `deferPublish: true` (both apps do).
 A new save stays private until `PATCH /api/app/save { id, private?, intentVersion? }`
 acknowledges the current choice. The endpoint accepts a choice as soon as the
-queue id is known, including before metadata lands. iPhone sends it then and
-again for later switches. Android keeps a new save staged until metadata is
-available, then acknowledges the latest persisted choice before showing Saved;
-this also lets an untouched off default preserve a repeat save's privacy.
+queue id is known, including before metadata lands. On iPhone, **Done**
+commits the choice. The app can queue the link immediately while the switch
+is still editable. Android stages the save until metadata arrives and then
+acknowledges the latest persisted choice before showing Saved.
 The route accepts only that phone's own queue rows, including working and
 completed ones. Omitting `private` confirms the captured default for a new
 save and preserves a repeat save's existing privacy. Acknowledgements are
@@ -566,13 +566,13 @@ reactions?: [{ id, saver, emoji?, text?, at }] }`, reconciled after SSE changes
   how each matched ("On screen", "Said in the video", …). Dots mark posts you
   haven't seen (`isNew`), ones left behind in this player are dimmed, Now
   playing is highlighted, and tapping a post plays from there.
-- **Reply to a send** (14.5–14.7): a post someone sent you has **Reply**
-  beside "Ana sent you this". "Reply to Ana" offers the six emoji and a few
-  words (40 characters); it goes as a reaction on that post
-  (`POST /api/app/reactions`), so Ana sees it float up when she next watches
-  it and in Reactions. A post whose newest reaction from someone else is less
-  than a week old says so above the bottom row: "Pete replied · 2m", "Pete
-  reacted 😂 · 2m". Fresh refreshes remove obsolete reply labels. Reply pauses a playing video and restores that state on close; an already paused video stays paused.
+- **React to a sent post** (14.5–14.7). The **React** button next to the
+  sender opens the post composer. Anyone who can see the post can see the
+  reaction. The composer explains this before the emoji and text controls
+  and confirms a successful post with “Reaction posted”. A sender's note is
+  for the recipient and appears in Why and in the composer. A reaction never
+  quotes that note automatically. Dismissing the composer resumes a previously
+  playing video. Failed text and retry actions stay with the original post.
 - **Can't play** (14.8, 14.9): never a spinner that just sits there. A file
   that answers 404/410 (asked with the phone key, so members get the server's
   reason, e.g. "X took this video down after a copyright claim.") shows
@@ -825,10 +825,20 @@ freeBytes, processing, remoteConnected } }`. `thumbnail` (like Shared lately's
 - Home's sent posts: an unseen send leads Home with the reason
   `{ "kind": "sent", "text": "Pete sent you this", "username": "pete" }`
   (plus `note` when the sender wrote one) until it's seen (`/api/app/seen`).
-  With a note, the item's saver for Pete carries it as `note`. Treat an
+  Read each note from the matching sender's reason. Another sender's
+  note gets its own attributed reason. For compatibility, if the first sender
+  also saved the post, their saver entry in that response carries the note as `note`. Treat an
   unknown `kind` as a plain reason. The server sends it whatever kinds Home
   asks for; an app that also filters by kind on the phone must let an item
   with a `sent` reason through (both apps do: `sentToYou`).
+- iPhone Home asks for `withInbox=1` on the first feed page. When supported,
+  the response includes opaque IDs for the recipient's visible, unseen sends.
+  In the foreground, `GET /api/app/live/stream?scope=inbox` emits a payload-free
+  refresh only to the recipient of a new send. The phone reconciles with
+  `GET /api/app/feed?inbox=1` on events, reconnects and occasional fallback
+  checks. A new delivery offers **Sent to you · Watch** during playback.
+  At the end of Home or Everyone it opens New automatically. **Check again**
+  refreshes Home manually, including on servers without the inbox stream.
 - The `like` reason gains `"post": { "platform", "id", "posterUrl" }`: your
   own kept post it's most like. `posterUrl` is a path from the server root
   (or a full URL, or null); show it as a 38 pt Gob-shaped square at the
@@ -887,7 +897,7 @@ at, saver }], "watched": [{ username, name, avatarUrl, at, isYou }] }`.
   (skipping ahead doesn't count them). Back after 30 minutes away, Home starts
   again at the top of the lineup. A post counts as seen
   after 2 s on stage, or as soon as you swipe past it (not when you go back).
-  "Ana sent you this" (with **Reply**) and For you's "Like … you kept" sit
+  "Ana sent you this" (with **React**) and For you's "Like … you kept" sit
   over the bottom row; tapping one opens **Why this one**: the
   post, every reason, and Whose saves (New · Everyone · Friends · Mine: New
   is the lineup, the others are the latest saves, newest first) and Filter.
@@ -933,7 +943,7 @@ at, saver }], "watched": [{ username, name, avatarUrl, at, isYou }] }`.
   - Notes float up first, like any words said on the post: the serif, in a
     rounded bubble of their colour beside their face. No byline, note bubble
     or why chip; the only reasons shown are the ones faces can't say ("Ana
-    sent you this" with Reply, For you's "Like … you kept").
+    sent you this" with React, For you's "Like … you kept").
   - A From everyone channel's name, beside Close, is the keep toggle: "+
     Coding with AI" keeps it ("Kept · in your channels"), "✓ Coding with
     AI" leaves it ("Left").
@@ -985,8 +995,10 @@ out so the server's own choice still applies.
 
 ### On their way
 
-- While Home's player is on screen (and the app is in front), the app asks
-  `/api/app/doing` every 5 s, and stops when it's hidden. When posts are on
+- While iPhone Home is visible it asks `/api/app/doing?scope=all&summary=1`
+  for counts every 5 seconds during processing and every 30 seconds while idle
+  or after an error. Opening details requests the full list immediately.
+  The phone stops when no view is watching. When posts are on
   their way, a pill sits under the tabs: a spinning ring and "3 on their way"
   (or "1 needs you" when nothing else is moving). An older server (404) gets
   the old "2 on their way" from `/api/app/saves`' `preparing` instead.
@@ -1076,8 +1088,14 @@ out so the server's own choice still applies.
   shown so one that wasn't marked seen isn't shown twice; without
   notification permission they're left unseen. Tapping one opens Live and
   tunes in to that slug.
-- Share on the player opens **Sending the video itself**: the kept file
-  downloads with a progress line, then goes out through **Send via**:
+- Opening Share on the iPhone player fetches member choices only. Tapping
+  a member sends within ADHX without a file download. Choosing an export
+  destination downloads the kept file. The progress indicator uses the
+  response length or `X-ADHX-File-Bytes` and shows bytes alone when neither
+  is available. For repeat exports the app can keep one completed shared MP4
+  of up to 48 MiB for 90 seconds. It requires the same connection, post,
+  file URL and an authorised HTTP 304 with the matching ETag. Private,
+  tokenised and `no-store` files are excluded. The destinations are
   WhatsApp, Copy, Files, Save to Photos or More (the system share sheet). Below, **Or straight to your people**
   (`GET /api/app/send`): a 52 pt face per member; tapping one sends it
   (`POST /api/app/send`) and puts a yellow tick on the face. Someone who
@@ -1099,15 +1117,11 @@ out so the server's own choice still applies.
 
 1. **Open**: read the shared link (or the first link in shared text); show the
    network's mark straight away (`simple-icons` paths), and the link.
-2. **Saving**: one `POST /api/app/save` with `Prefer: respond-async`, then
-   `GET /api/app/save?id=` until saved or failed. "Saving to your ADHX…" and
-   "You can close this. Your ADHX carries on, and the post shows up in My
-   saves once it's ready."
-3. **Saved**: poster, network, author, words; "Saved for your people" (or
-   "Saved, just for you") and
-   "Keeping a copy · 720p · 60%" with a bar, polling `/api/app/status` every
-   1.5 s while the sheet is open. **Open in ADHX** and **Done**. The sheet
-   stays until you close it.
+2. **Saving**. Start `POST /api/app/save` with `Prefer: respond-async` and
+   poll `GET /api/app/save?id=` until saved or failed. On iPhone you can
+   choose the audience and tap **Done** as soon as the link is queued.
+3. **Saved**. The poster, network, author and words appear. The card checks
+   `/api/app/status` every 1.5 seconds while the copy is being kept.
 4. **Already saved**: "Already in your saves", "Saved 3 days ago · kept in 4K".
 
 **Send the video** (Saved and Already saved, for a video, photo or sound post
@@ -1116,27 +1130,23 @@ card, without opening ADHX. It reads the post from `GET /api/app/saves?platform=
 and downloads the kept files exactly like the player's Share. While the copy is
 still being kept, a tap says "Sends once it's kept" and goes by itself when the
 status poll says kept. "Getting it ready · 40%" shows while the files come down;
-then the system share sheet opens over the card. On iPhone the card closes once
-the files went somewhere; on Android it stays (the chooser can't tell).
-"Send the photos" / "Send the sound" follow what was kept. 5. **Not a post** (`422`, or no link at all): "That's not one post" / "ADHX
-keeps single posts. Open the post itself (a Reel, a photo, a video) and
-share that." **OK**. 6. **Offline**: "Saved for later" / "Your ADHX can't be reached right now. This
-goes as soon as it can." **Done**. 7. **Not connected**: "Connect the app first" / "Open ADHX Share and sign in
-with your email, or scan the code in Settings → Phone app on your ADHX."
+then the system share sheet opens over the card. Sending a file elsewhere
+leaves the iPhone card open so you can still choose the save's audience.
 
-**Just for me** (Saving, Saved and Already saved): off (the default) shows
-"Ana, Ben, Mum and Jo will see it" with their faces (the people the app last
-saw in Channels or the feed, kept on the phone), or "Your people will see it";
-on shows a lock and "Only you will see this save. It's still kept and
-searchable." The save goes out as soon as the sheet opens, so the switch
-uses `PATCH /api/app/save { id, private?, intentVersion }` for an accepted
-queue receipt, including while metadata is still being fetched, and
-`/api/app/private` for a directly saved post. Both apps persist the receipt,
-choice and monotonic intent version before sending. New shares stage privately
-until acknowledgement. iPhone dismissal waits for the intent request; Android
-hands delivery to durable WorkManager before network work starts. Interrupted
-acknowledgements retry the same version without submitting a duplicate save or
-undoing a later web privacy edit. A changed choice increments the version.
+5. **Not a post**. Share a single post, picture or video.
+6. **Offline**. Choose **Just for me** if needed and tap **Done**. The phone
+   holds the link until it can reach ADHX again. Settings distinguishes
+   links on the phone from accepted saves still awaiting confirmation.
+7. **Not connected**. Open ADHX and connect this phone first.
+
+**Just for me** is editable on the iPhone while saving, after a save or
+when sharing an existing post. **Done** persists the final choice and note,
+then acknowledges the receipt before adding the note. Closing without Done
+keeps new posts private and preserves the audience of an existing save.
+Interrupted requests retry the same version. On recovery, the phone checks
+whether the post was a repeat before resolving an abandoned sheet. A later
+confirmed choice has a higher version. Android uses WorkManager for durable
+delivery.
 
 Adding to a channel and saving for offline are not in this version.
 

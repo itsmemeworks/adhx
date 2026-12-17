@@ -49,11 +49,15 @@ enum KeptFiles {
     /// Download them into temporary files named after the post. Nil when your
     /// ADHX hasn't kept a copy yet (or can't be reached). `progress` hears the
     /// bytes so far and the bytes expected (0 while unknown), across all files.
-    static func download(_ post: PhonePost, server: URL,
+    static func download(_ post: PhonePost, server: URL, recent: RecentVideo? = nil,
                          progress: (@MainActor (Int64, Int64) -> Void)? = nil) async -> Export? {
         guard let captured = Store.captureConnection(), captured.client.server == server else { return nil }
         let sources = sources(of: post, server: server)
-        guard !sources.isEmpty, await !stillKeeping(post) else { return nil }
+        guard !sources.isEmpty, !Task.isCancelled else { return nil }
+        // Revalidation of a completed file already checks conversion, existence
+        // and current visibility. Skip the status round-trip on that path.
+        let candidate = recent != nil && post.kind == "video" && sources.count == 1
+        if !candidate, await stillKeeping(post) { return nil }
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("adhx-export-\(UUID().uuidString)", isDirectory: true)
         guard (try? FileManager.default.createDirectory(
@@ -69,25 +73,49 @@ enum KeptFiles {
             guard var comps = URLComponents(url: source.url, resolvingAgainstBaseURL: false) else { return nil }
             comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "download", value: "1")]
             let before = done
-            let left = sources.count - index - 1
-            let watcher = progress.map { report in
-                DownloadWatcher { got, expected in
-                    // Later files of an album are guessed at this one's size.
-                    let total = expected > 0 ? before + expected * Int64(left + 1) : 0
-                    Task { @MainActor in report(before + got, total) }
+            guard captured.isCurrent, let from = comps.url else { return nil }
+            let key = candidate ? RecentVideo.Key(connection: captured.id, post: post.key, url: from,
+                                                  server: server, isPrivate: post.isPrivate) : nil
+            var request = MediaAccess.request(from, server: server, key: captured.client.key)
+            var validator: String?
+            if let key, let recent { validator = await recent.validator(for: key) }
+            if let validator { request.setValue(validator, forHTTPHeaderField: "If-None-Match") }
+            else if candidate, await stillKeeping(post) { return nil }
+
+            let file = directory.appendingPathComponent("part")
+            let transfer = await FileTransfer()
+            let update: (@MainActor (Int64, Int64) -> Void)? = progress.map { report in
+                { got, expected in report(before + got, sources.count == 1 ? expected : 0) }
+            }
+            guard captured.isCurrent,
+                  var http = try? await transfer.run(request, to: file, progress: update),
+                  !Task.isCancelled, captured.isCurrent else { return nil }
+            var restored = false
+            if http.statusCode == 304, let key, let recent, let validator {
+                restored = await recent.restore(file, for: key, requested: validator, response: http)
+                if !restored {
+                    // The entry may have expired while the request was in flight.
+                    request.setValue(nil, forHTTPHeaderField: "If-None-Match")
+                    guard captured.isCurrent, let fresh = try? await transfer.run(request, to: file, progress: update)
+                    else { return nil }
+                    http = fresh
                 }
             }
-            defer { watcher?.stop() }
-            guard captured.isCurrent, let from = comps.url else { return nil }
-            let request = MediaAccess.request(from, server: server, key: captured.client.key)
-            guard let (file, response) = try? await MediaAccess.session.download(for: request, delegate: watcher)
-            else { return nil }
-            done += (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
-            defer { try? FileManager.default.removeItem(at: file) }
-            guard !Task.isCancelled, captured.isCurrent,
-                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
-            let suggested = (response.suggestedFilename as NSString?)?.pathExtension.lowercased() ?? ""
-            let ext = suggested.isEmpty ? (source.isVideo ? "mp4" : "jpg") : suggested
+            guard !Task.isCancelled, captured.isCurrent, restored || http.statusCode == 200,
+                  let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
+                if validator != nil { await recent?.clear() }
+                return nil
+            }
+            if !restored {
+                let bytes = TransferProgress.expected(http.expectedContentLength, response: http)
+                guard bytes <= 0 || bytes == Int64(size) else { return nil }
+                if let key, let recent { await recent.remember(file, for: key, response: http) }
+            }
+            guard !Task.isCancelled, captured.isCurrent else { return nil }
+            done += Int64(size)
+            if let progress { await progress(done, index == sources.count - 1 ? done : 0) }
+            let suggested = (http.suggestedFilename as NSString?)?.pathExtension.lowercased() ?? ""
+            let ext = restored ? "mp4" : suggested.isEmpty ? (source.isVideo ? "mp4" : "jpg") : suggested
             let suffix = sources.count > 1 ? "-\(index + 1)" : ""
             let stem = String("\(post.platform)-\(post.postId)".map {
                 $0.isLetter || $0.isNumber || "._-".contains($0) ? $0 : "_"
@@ -100,32 +128,5 @@ enum KeptFiles {
         }
         completed = true
         return Export(files: files, directory: directory)
-    }
-}
-
-/// Watches one download's bytes (URLSession's async download has no progress
-/// of its own) and reports them a few times a second.
-private final class DownloadWatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let report: (Int64, Int64) -> Void
-    private var timer: Timer?
-
-    init(report: @escaping (Int64, Int64) -> Void) {
-        self.report = report
-    }
-
-    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        DispatchQueue.main.async { [weak self, weak task] in
-            self?.timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-                guard let task else { return }
-                self?.report(task.countOfBytesReceived, task.countOfBytesExpectedToReceive)
-            }
-        }
-    }
-
-    func stop() {
-        DispatchQueue.main.async { [weak self] in
-            self?.timer?.invalidate()
-            self?.timer = nil
-        }
     }
 }

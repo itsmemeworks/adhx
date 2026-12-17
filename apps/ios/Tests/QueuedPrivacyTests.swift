@@ -48,6 +48,37 @@ struct QueuedPrivacyTests {
         precondition(noted[0].note == "you're welcome")
         precondition(noted[1].note == nil && noted[2].note == nil && noted[3].note == nil)
         precondition(noted[4].note?.count == 140)
+        // Receipt first, Done first, extension killed, and a late recovery
+        // acknowledgement all have the same privacy boundary.
+        var card = ShareRecord(link: "https://example.com/card")
+        card.beginAudienceChoice()
+        card.queue("open")
+        card.publishPending = true
+        card = try restored(card)
+        precondition(!card.canAcknowledge && card.wantsPrivate == nil)
+        card.stage = .saved
+        card.alreadySaved = false
+        precondition(card.canAcknowledge && card.recoveryChoice == true)
+        let abandonedVersion = card.intentVersion
+        var duplicate = card
+        duplicate.alreadySaved = true
+        precondition(duplicate.canAcknowledge && duplicate.recoveryChoice == nil)
+        card.confirmAudience(false, note: "  with my friends  ")
+        card = try restored(card)
+        card.acknowledgePrivacy(version: abandonedVersion, private: true)
+        precondition(card.canAcknowledge && card.recoveryChoice == false && card.intentVersion > abandonedVersion)
+        precondition(card.pendingNote == "with my friends")
+        var early = ShareRecord(link: "https://example.com/offline")
+        early.beginAudienceChoice()
+        early.confirmAudience(true, note: "private")
+        precondition(!early.canAcknowledge)
+        early = try restored(early)
+        early.queue("later")
+        early.publishPending = true
+        precondition(early.canAcknowledge && early.recoveryChoice == true && early.pendingNote == "private")
+        early.fail(.badKey("gone"))
+        precondition(!early.canAcknowledge && early.pendingNote == nil)
+
         var record = ShareRecord(link: "https://example.com/post")
         record.queue("receipt")
         record.publishPending = true

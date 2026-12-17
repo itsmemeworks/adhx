@@ -23,12 +23,16 @@ the output says which one.
 
 ## The suites
 
-CI (`.github/workflows/native.yml`) runs **Live reliability**, **Live updates** and **Queued
-privacy**, plus **Reaction connections**, **Playback recovery**, **Feed seen sessions**, **Watch tally** and **Sideload group**, on every PR that touches the apps, then builds the app for the
-simulator. Run the rest by hand when you change what they cover.
+[Native CI](../../../.github/workflows/native.yml) includes connection, delivery,
+player selection, reaction drafts, replay, sender notes, processing, transfer,
+privacy and live checks before the simulator build. The workflow lists the
+exact files and commands. Run the remaining suites when changing their areas.
 
 | Suite                | What it checks                                                                                                                           | Files to compile (all under `apps/ios/`), plus `Tests/<Suite>.swift`                                                                                                              |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Player selection     | Non-first search hits, inactive pages and per-post drafts                                                                                | `Shared/API.swift Shared/FriendsAPI.swift App/Library/PlayerSelection.swift`                                                                                                      |
+| Transfer             | Progress with missing lengths, conditional reuse, time and account limits                                                                | `Shared/MediaAccess.swift Shared/VideoTransfer.swift`                                                                                                                             |
+| Processing           | Summary and full-list watchers, busy and idle intervals                                                                                  | `App/Doing/DoingScope.swift`                                                                                                                                                      |
 | Live reliability     | Compact saver and privacy updates, explicit removals, keeping the playing post, the 200-post cache bound, 40-code-point message clipping | `Shared/API.swift Shared/FriendsAPI.swift Shared/LiveQueue.swift`                                                                                                                 |
 | Live updates         | Bounded SSE framing, burst coalescing, serial refreshes, reconnect recovery, fallback, cancellation and quiet account changes            | `Shared/API.swift Shared/FriendsAPI.swift Shared/LiveUpdates.swift`                                                                                                               |
 | Queued privacy       | Restoring a queued privacy choice, intent versions, history written by app and extension at once, keeping unfinished entries             | `-D ADHX_HISTORY_TEST Shared/API.swift Shared/FriendsAPI.swift Shared/Network.swift Shared/NetworkPaths.swift Shared/SVGPath.swift Shared/ResumeStore.swift Shared/Storage.swift` |

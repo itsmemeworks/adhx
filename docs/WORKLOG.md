@@ -6,6 +6,13 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-17 · Phone sharing and Home follow-up
+
+- Fix selection and replay after the phone trial. A failed reaction belongs to its post, and the composer explains who sees it. Show sender notes even without a matching saver.
+- Keep new iPhone saves private until Done, including offline delivery. Distinguish waiting links from server processing. Fetch counts on Home and full rows in details.
+- Signal new sends to their recipient. Reconcile on reconnect and offer a new post without interrupting playback. Keep web setup and sound controls reachable over the player.
+- Defer file transfers to an export choice. Revalidate one short-lived shared video and handle chunked progress, cancellation and cleanup. Added server, browser and native regression checks. In review pending the next physical beta trial.
+
 ## 2026-12-16 · Verify the App Store Connect provider separately
 
 - The first hosted archive stopped before signing because Xcode Cloud returned a provider UUID in `CI_TEAM_ID`. Keep the ten-character signing team ID separate and require an exact provider match when Apple supplies a UUID.

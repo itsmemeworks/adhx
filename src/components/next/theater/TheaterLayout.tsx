@@ -604,7 +604,7 @@ export function PhoneTabs({
             aria-current={on ? 'page' : undefined}
             className={cn(
               // Tighter under 380px so the header keeps its 16px edge on the smallest phones.
-              'relative flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[15px] min-[380px]:px-3.5',
+              'relative flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[15px] max-[360px]:px-1 max-[360px]:text-sm min-[380px]:px-3.5',
               on ? 'bg-nx-cream font-extrabold text-nx-on-cream' : 'font-semibold text-nx-ink',
             )}
           >

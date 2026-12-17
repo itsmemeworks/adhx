@@ -274,6 +274,8 @@ data class WhyReason(
     val username: String? = null,
     /** A `like` reason: your own kept post it's most like, for the thumbnail beside it. */
     val post: ReasonPost? = null,
+    /** Only on the recipient's sent reason, independent of any public save. */
+    val note: String? = null,
 )
 
 /** The post behind a reason ("Like the baby videos you kept"): yours, with its poster (relative). */

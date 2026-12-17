@@ -41,10 +41,11 @@ struct ConnectedView: View {
 
                     // The boards' line-height 0.95: the two lines nearly touch.
                     VStack(spacing: -16) {
-                        Text("Connected to").foregroundStyle(Theme.ink)
+                        Text("Connected to").foregroundStyle(Theme.ink).lineLimit(1)
                         Text(whose).foregroundStyle(Theme.accent)
                     }
                     .font(Theme.serif(48))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.7)
                     .padding(.horizontal, 24)

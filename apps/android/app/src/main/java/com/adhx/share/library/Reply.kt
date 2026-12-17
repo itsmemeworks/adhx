@@ -3,6 +3,7 @@ package com.adhx.share.library
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -49,12 +52,12 @@ import com.adhx.share.net.WhyKind
 import com.adhx.share.ui.AdhxColors
 import com.adhx.share.ui.Avatar
 import com.adhx.share.ui.Copy
+import com.adhx.share.ui.KeepUpright
 import com.adhx.share.ui.SansFamily
 import com.adhx.share.ui.SerifFamily
-import com.adhx.share.ui.KeepUpright
 import com.adhx.share.ui.SquircleShape
-import kotlinx.coroutines.launch
 import java.time.Instant
+import kotlinx.coroutines.launch
 
 /*
  * Answering a post someone sent you (boards 14.5–14.7). A reply is a reaction
@@ -68,7 +71,7 @@ object Replies {
         if (next == null) answers.remove(key) else answers[key] = next
     }
 
-    /** "Pete replied · 2m" shows for answers from the last week. */
+    /** "Pete reacted · 2m" shows for answers from the last week. */
     const val ANSWER_FOR_MS = 7L * 86_400_000L
 
     /** Who sent you this post, when that's why it's here (the first reason is "sent"). */
@@ -87,16 +90,16 @@ object Replies {
             nowMs - at < ANSWER_FOR_MS
         }
 
-    /** "Pete replied · 2m", "Pete reacted 😂 · 2m". */
+    /** "Pete reacted · 2m", "Pete reacted 😂 · 2m". */
     fun line(reaction: LiveReaction, nowMs: Long = System.currentTimeMillis()): String {
         val name = reaction.who?.label ?: "Someone"
         val ago = reaction.at?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
             ?.let { " · " + Copy.shortAgo(it, nowMs) } ?: ""
-        return if (reaction.emoji != null) "$name reacted ${reaction.emoji}$ago" else "$name replied$ago"
+        return if (reaction.emoji != null) "$name reacted ${reaction.emoji}$ago" else "$name reacted$ago"
     }
 }
 
-/** "Reply", beside "Ana sent you this". */
+/** "React", beside "Ana sent you this". */
 @Composable
 fun ReplyButton(onClick: () -> Unit) {
     Box(
@@ -104,15 +107,15 @@ fun ReplyButton(onClick: () -> Unit) {
             .height(40.dp)
             .clip(RoundedCornerShape(50))
             .background(AdhxColors.Accent)
-            .clickable(onClickLabel = "Reply", onClick = onClick)
+            .clickable(onClickLabel = "React", onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text("Reply", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black)
+        Text("React", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black)
     }
 }
 
-/** "Pete replied · 2m" over a post you sent or saved, when someone answered. */
+/** "Pete reacted · 2m" over a post you sent or saved, when someone answered. */
 @Composable
 fun RepliedChip(reaction: LiveReaction, server: String) {
     val line = Replies.line(reaction)
@@ -132,7 +135,7 @@ fun RepliedChip(reaction: LiveReaction, server: String) {
     }
 }
 
-/** "Reply to Ana": an emoji, or a few words back. [send] says whether it went. */
+/** React to a sent post with an emoji or a few words. [send] says whether it went. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReplySheet(
@@ -170,14 +173,14 @@ fun ReplySheet(
         shape = SquircleShape.top(28.dp),
     ) {
         Column(
-            Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Avatar(sender, server, 40.dp)
                 Column {
                     Text(
-                        "Reply to $name",
+                        "React to post",
                         fontFamily = SerifFamily,
                         fontSize = 30.sp,
                         lineHeight = 32.sp,
@@ -185,15 +188,19 @@ fun ReplySheet(
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        note?.let { "They said: $it" } ?: "$name sent you this",
+                        note?.let { "From $name to you · $it" } ?: "$name sent you this",
                         fontSize = 13.sp,
                         color = AdhxColors.InkFaint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                "Anyone who can see this post can see your reaction.",
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                color = AdhxColors.Ink,
+            )
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Reaction.emoji.forEach { emoji ->
                     Box(
                         Modifier
@@ -218,7 +225,7 @@ fun ReplySheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.weight(1f)) {
-                    if (words.isEmpty()) Text("Say something back", fontSize = 16.sp, color = AdhxColors.InkFaint)
+                    if (words.isEmpty()) Text("Write a reaction", fontSize = 16.sp, color = AdhxColors.InkFaint)
                     BasicTextField(
                         value = words,
                         onValueChange = { words = Reaction.clip(it) },
@@ -227,7 +234,7 @@ fun ReplySheet(
                         cursorBrush = SolidColor(AdhxColors.Accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { words.trim().takeIf { it.isNotEmpty() }?.let { go(null, it) } }),
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Say something back" },
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Write a reaction" },
                     )
                 }
                 val canSend = !sending && words.isNotBlank()
@@ -236,20 +243,14 @@ fun ReplySheet(
                         .height(40.dp)
                         .clip(RoundedCornerShape(50))
                         .background(if (canSend) AdhxColors.Accent else AdhxColors.Raised)
-                        .clickable(enabled = canSend, onClickLabel = "Send") { go(null, words.trim()) }
+                        .clickable(enabled = canSend, onClickLabel = "Post") { go(null, words.trim()) }
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(if (sending) "Sending…" else "Send", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = if (canSend) Color.Black else AdhxColors.InkFaint)
+                    Text(if (sending) "Posting…" else "Post", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = if (canSend) Color.Black else AdhxColors.InkFaint)
                 }
             }
             if (problem != null) Text(problem!!, fontSize = 13.sp, color = AdhxColors.Warn)
-            Text(
-                "$name sees it on this post, and in Reactions. It floats up when they next watch it.",
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = AdhxColors.InkFaint,
-            )
         }
     }
 }

@@ -300,6 +300,7 @@ struct SectionTitle: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(Theme.serif(size))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
             if let detail {

@@ -238,7 +238,9 @@ struct FeedPage: Decodable {
     /// The lineup: how many posts each part holds (nil outside it, or on older servers).
     let sections: [LineupSection: Int]?
 
-    private enum Keys: String, CodingKey { case items, nextCursor, caughtUp, hidden, nothingYet, sections }
+    // Nil indicates a server without inbox reconciliation.
+    let inbox: Set<String>?
+    private enum Keys: String, CodingKey { case items, nextCursor, caughtUp, hidden, nothingYet, sections, inbox }
 
     init(items: [PhonePost], nextCursor: String?, caughtUp: Bool, hidden: [FeedType: Int] = [:],
          nothingYet: Bool = false, sections: [LineupSection: Int]? = nil) {
@@ -248,6 +250,7 @@ struct FeedPage: Decodable {
         self.hidden = hidden
         self.nothingYet = nothingYet
         self.sections = sections
+        self.inbox = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -256,6 +259,7 @@ struct FeedPage: Decodable {
         nextCursor = c.loose(String.self, .nextCursor)
         caughtUp = c.loose(Bool.self, .caughtUp) ?? (nextCursor == nil)
         nothingYet = c.loose(Bool.self, .nothingYet) ?? false
+        inbox = c.loose(Set<String>.self, .inbox)
         var hidden: [FeedType: Int] = [:]
         for (key, value) in c.loose([String: Int].self, .hidden) ?? [:] {
             if let type = FeedType(rawValue: key), value > 0 { hidden[type] = value }
@@ -768,7 +772,14 @@ extension ADHXClient {
         var query = [URLQueryItem(name: "mode", value: name),
                      URLQueryItem(name: "types", value: FeedType.query(types))]
         if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+        if cursor == nil { query.append(URLQueryItem(name: "withInbox", value: "1")) }
         return try await send("GET", "/api/app/feed", query: query)
+    }
+
+    func inboxDeliveries() async throws -> Set<String> {
+        struct Snapshot: Decodable { let inbox: Set<String> }
+        let result: Snapshot = try await send("GET", "/api/app/feed", query: [URLQueryItem(name: "inbox", value: "1")])
+        return result.inbox
     }
 
     /// Your saved feed filter (nil: none saved, or empty).

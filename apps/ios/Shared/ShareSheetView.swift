@@ -222,7 +222,7 @@ private struct ButtonsRow: View {
     var body: some View {
         VStack(spacing: 10) {
             if flow.canSend { SendButton(flow: flow) }
-            Button("Done") { flow.requestClose() }
+            Button("Done") { flow.requestClose(confirm: true) }
                 .buttonStyle(PillButtonStyle(kind: .primary, cornerRadius: cardInnerRadius))
         }
     }
@@ -292,7 +292,7 @@ private struct Audience: View {
         VStack(alignment: .leading, spacing: 16) {
             who
             if withNote { NoteField(flow: flow) }
-            JustForMeSwitch(isOn: flow.justForMe, busy: flow.privacyBusy) { flow.setJustForMe($0) }
+            JustForMeSwitch(isOn: flow.justForMe, busy: flow.closeRequested) { flow.setJustForMe($0) }
             if let error = flow.privacyError {
                 Text(error)
                     .font(Theme.sans(13))
@@ -309,12 +309,8 @@ private struct Audience: View {
                     .foregroundStyle(.black)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(Theme.ink))
-                Text("Only you will see this save. It’s still kept and searchable.")
+                Text("Only you will see this save when you tap Done.")
             } else {
-                if !flow.people.isEmpty {
-                    FaceStack(savers: flow.people, server: flow.server, size: 30,
-                              ring: Color(hex: 0x22201C), limit: 4)
-                }
                 Text(audienceLine)
             }
         }
@@ -337,11 +333,9 @@ private struct Audience: View {
         .animation(.easeInOut(duration: 0.2), value: flow.justForMe)
     }
 
-    /// "Ana, Ben, Mum and Jo will see it", or "Your people will see it".
     private var audienceLine: String {
-        let names = flow.people.map(\.displayName)
-        guard !names.isEmpty else { return "Your people will see it" }
-        return SaverWords.names(names, upTo: 4) + " will see it"
+        if flow.result?.alreadySaved == true { return "Everyone who can see this post can see your save after Done." }
+        return "Tap Done to share with your people. Closing without Done keeps new saves private."
     }
 }
 
@@ -391,7 +385,7 @@ private struct SavingContent: View {
     @ObservedObject var flow: ShareFlow
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(closeLabel: "Cancel", mood: .busy) { flow.requestClose() }
+            SheetHeader(closeLabel: "Close without sharing", mood: .busy) { flow.requestClose() }
 
             HStack(alignment: .top, spacing: 14) {
                 Poster(url: nil, platform: flow.platform, wide: Network.isWide(flow.platform))
@@ -421,11 +415,9 @@ private struct SavingContent: View {
 
             Audience(flow: flow)
 
-            Text("You can close this. Your ADHX carries on, and the post shows up in My saves once it’s ready.")
-                .font(Theme.sans(13))
-                .lineSpacing(3)
-                .foregroundStyle(Theme.inkFaint)
-                .fixedSize(horizontal: false, vertical: true)
+            Button("Done") { flow.requestClose(confirm: true) }
+                .buttonStyle(PillButtonStyle(kind: .primary, cornerRadius: cardInnerRadius))
+                .disabled(flow.phase == .reading)
         }
     }
 }
@@ -465,7 +457,7 @@ private struct SavedContent: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Wordmark(markSize: 20, textSize: 20)
-                    Text(flow.justForMe ? "Saved, just for you" : "Saved for your people")
+                    Text("Saved")
                         .font(Theme.serif(34))
                         .tightLines(34)
                         .fixedSize(horizontal: false, vertical: true)
@@ -581,7 +573,7 @@ private struct NoteField: View {
                     .strokeBorder(focused || !flow.note.isEmpty ? Theme.accent.opacity(0.6) : .white.opacity(0.12),
                                   lineWidth: 1))
                 .accessibilityLabel("Add a note")
-                .accessibilityHint("Your people see it with the save. Up to \(ShareFlow.noteLimit) characters.")
+                .accessibilityHint(flow.justForMe ? "Only you see this note." : "Everyone who can see this save can read the note.")
         }
     }
 }
@@ -684,9 +676,11 @@ private struct OfflineContent: View {
                         .foregroundStyle(Theme.accent)
                         .frame(width: 22, height: 22)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Saved for later")
+                        Text(flow.isWaitingOnPhone ? "Saved for later" : "Waiting for confirmation")
                             .font(Theme.sans(16, .heavy))
-                        Text("Your ADHX can’t be reached right now. This goes as soon as it can.")
+                        Text(flow.isWaitingOnPhone
+                            ? "Your phone will send the link when ADHX is reachable."
+                            : "ADHX received the link but couldn’t confirm the audience.")
                             .font(Theme.sans(13))
                             .foregroundStyle(Theme.inkSoft)
                             .lineSpacing(2)
@@ -695,7 +689,14 @@ private struct OfflineContent: View {
                 }
                 .padding(.vertical, 2)
             }
-            Button("Done") { flow.requestClose() }
+            if flow.isWaitingOnPhone {
+                Audience(flow: flow)
+            } else {
+                Text("Open the app when you’re back online to check who can see it.")
+                    .font(Theme.sans(14, .semibold))
+                    .foregroundStyle(Theme.inkSoft)
+            }
+            Button("Done") { flow.requestClose(confirm: true) }
                 .buttonStyle(PillButtonStyle(kind: .primary, cornerRadius: cardInnerRadius))
         }
     }

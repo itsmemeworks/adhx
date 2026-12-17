@@ -34,13 +34,15 @@ vi.mock('@/lib/moments/presence', () => ({
   holdWebWatch: vi.fn(),
 }))
 import { momentStreamResponse } from '@/lib/moments/stream'
+import { notifyInbox } from '@/lib/sends/changes'
 const readers: ReadableStreamDefaultReader<Uint8Array>[] = []
-function open(notify = true, watch?: string) {
+function open(notify = true, watch?: string, inbox = false) {
   const response = momentStreamResponse({
     request: new Request('https://example.com/stream'),
     viewerId: 'member',
     keyId: 'phone',
     notify,
+    inbox,
     watch,
   })
   const reader = response.body!.getReader()
@@ -141,5 +143,20 @@ it('rechecks a revoked credential on a quiet heartbeat and releases its revision
   state.active = false
   vi.advanceTimersByTime(20_000)
   expect((await reader.read()).done).toBe(true)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('isolates inbox invalidation from Live, other recipients and revoked phone keys', async () => {
+  const reader = open(true, undefined, true)
+  await reader.read()
+  expect(state.events.size).toBe(0)
+  expect(state.watchers).toBe(0)
+  notifyInbox('another')
+  notifyInbox('member')
+  expect(new TextDecoder().decode((await reader.read()).value)).toBe('event: refresh\ndata: {}\n\n')
+  state.active = false
+  notifyInbox('member')
+  expect((await reader.read()).done).toBe(true)
+  expect(state.named).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
 })

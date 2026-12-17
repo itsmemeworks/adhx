@@ -1,8 +1,9 @@
 import Foundation
+import Combine
 
 /// "What your ADHX is doing" (`/api/app/doing`): posts on their way, stuck or
-/// just finished. Asked every 5 s while something that shows it is on screen
-/// (the player's pill, its sheet, the full list), and not at all otherwise.
+/// just finished. Home needs counts only. Fetch rows when the sheet or list
+/// opens, and back off while idle or unreachable.
 @MainActor
 final class DoingModel: ObservableObject {
     @Published private(set) var items: [DoingItem] = []
@@ -18,8 +19,9 @@ final class DoingModel: ObservableObject {
 
     var onBadKey: () -> Void = {}
 
-    static let interval: UInt64 = 5_000_000_000
-
+    @Published private(set) var hasDetails = false
+    private var generation = UUID()
+    private var scope: DoingScope { DoingScope(watchers) }
     private var watchers = Set<String>()
     private var loop: Task<Void, Never>?
 
@@ -40,51 +42,63 @@ final class DoingModel: ObservableObject {
 
     // MARK: Watching
 
-    /// Something showing this is on screen: ask now and every 5 s.
     func watch(_ who: String) {
+        let old = scope
         watchers.insert(who)
-        guard loop == nil, !unsupported else { return }
+        if scope != old { restart() }
+    }
+
+    func unwatch(_ who: String) {
+        let old = scope
+        watchers.remove(who)
+        if scope != old { restart() }
+    }
+
+    private func restart() {
+        generation = UUID()
+        loop?.cancel()
+        loop = nil
+        hasDetails = false
+        items = []
+        guard scope != .none, !unsupported else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refresh()
-                if self.unsupported {
-                    self.loop = nil
-                    return
-                }
-                try? await Task.sleep(nanoseconds: Self.interval)
+                guard !self.unsupported, !Task.isCancelled else { return }
+                let interval = self.scope.interval(moving: self.moving, failed: self.loadError != nil)
+                try? await Task.sleep(nanoseconds: interval)
             }
         }
     }
 
-    /// It went away: stop asking once nothing is watching.
-    func unwatch(_ who: String) {
-        watchers.remove(who)
-        guard watchers.isEmpty else { return }
-        loop?.cancel()
-        loop = nil
-    }
-
     func refresh() async {
-        guard let client = Store.client() else { return }
+        guard let captured = Store.captureConnection() else { return }
+        let current = generation
+        let summaryOnly = scope == .summary
+        func valid() -> Bool { !Task.isCancelled && current == generation && captured.isCurrent }
         do {
-            let answer = try await client.doing()
-            items = answer.items
+            let answer = try await captured.client.doing(summaryOnly: summaryOnly)
+            guard valid() else { return }
+            if !summaryOnly {
+                items = answer.items
+                hasDetails = true
+            }
             summary = answer.summary
             loadError = nil
             unsupported = false
         } catch APIError.badKey {
-            onBadKey()
+            if valid() { onBadKey() }
         } catch let error as APIError where error.isMissing {
-            unsupported = true
+            if valid() { unsupported = true }
         } catch is CancellationError {
             return
         } catch let error as APIError {
-            loadError = error.message
+            if valid() { loadError = error.message }
         } catch {
-            loadError = APIError.offline.message
+            if valid() { loadError = APIError.offline.message }
         }
-        loadedOnce = true
+        if valid() { loadedOnce = true }
     }
 
     // MARK: Retry

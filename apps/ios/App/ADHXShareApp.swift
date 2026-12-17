@@ -40,6 +40,7 @@ struct ADHXShareApp: App {
                 // Watch counts left from last time (or from before a restart).
                 Task { await WatchCounts.shared.flush() }
             case .background:
+                Task { await RecentVideo.shared.clear() }
                 Task { await WatchCounts.shared.flush() }
                 BackgroundFlush.schedule()
                 AlertCenter.shared.stopPolling()

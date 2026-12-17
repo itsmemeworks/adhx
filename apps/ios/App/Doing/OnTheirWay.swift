@@ -71,7 +71,7 @@ struct OnTheirWaySheet: View {
                         }
                     }
                     if doing.active.isEmpty {
-                        Text(doing.loadedOnce ? "Everything’s landed. Nothing on its way right now." : "Asking your ADHX…")
+                        Text(doing.loadError ?? (doing.hasDetails ? "Everything’s landed. Nothing on its way right now." : "Asking your ADHX…"))
                             .font(Theme.sans(15))
                             .foregroundStyle(Theme.inkSoft)
                             .padding(.vertical, 8)
@@ -305,7 +305,7 @@ struct DoingScreen: View {
                     note("Your ADHX needs an update to show this.")
                 } else if let error = doing.loadError, doing.items.isEmpty {
                     note(error)
-                } else if !doing.loadedOnce {
+                } else if !doing.hasDetails {
                     HStack { Spacer(); RingSpinner(size: 34, lineWidth: 3); Spacer() }
                         .padding(.top, 30)
                 } else if doing.items.isEmpty {

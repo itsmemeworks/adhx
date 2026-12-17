@@ -10,7 +10,8 @@ vi.mock('@/lib/db', () => ({
 }))
 import { blendPage, computeBlend, __resetBlendSnapshots } from '@/lib/feed/blend-db'
 import { markSeen, lastLookedAt } from '@/lib/feed/views'
-import { sendPost } from '@/lib/sends/sends'
+import { inboxDeliveries, sendPost } from '@/lib/sends/sends'
+import { onInboxChange } from '@/lib/sends/changes'
 const now = Date.parse('2026-10-22T12:00:00Z'),
   H = 3600000
 function save(userId: string, id: string, hoursAgo: number) {
@@ -250,4 +251,32 @@ it('preserves an old library’s last sitting on its first replay after upgradin
     .run()
   markSeen('me', [{ platform: 'twitter', id: 'legacy' }], new Date(now))
   expect(lastLookedAt('me', now + 1000)).toBe(now - H)
+})
+
+it('signals only committed, new deliveries and reconciles visibility without exposing content', () => {
+  save('a', 'delivered', 1)
+  const changes: string[][] = []
+  const stop = onInboxChange('me', () => {
+    changes.push(inboxDeliveries('me'))
+  })
+  const send = { platform: 'twitter', id: 'delivered', to: ['viewer'], note: 'recipient only' }
+  try {
+    expect(inboxDeliveries('me')).toEqual([])
+    expect(sendPost('a', send)).toMatchObject({ sent: ['viewer'] })
+    expect(sendPost('a', send)).toMatchObject({ sent: [] })
+    expect(changes).toEqual([[expect.stringMatching(/^[a-zA-Z0-9_-]{22}$/)]])
+    expect(inboxDeliveries('b')).toEqual([])
+    expect(inboxDeliveries('me')).toEqual(changes[0])
+    instance.sqlite.exec("UPDATE bookmarks SET is_private=1 WHERE id='delivered'")
+    expect(inboxDeliveries('me')).toEqual([])
+    instance.sqlite.exec("UPDATE bookmarks SET is_private=0 WHERE id='delivered'")
+    expect(inboxDeliveries('me')).toEqual(changes[0])
+    markSeen('me', [{ platform: 'twitter', id: 'delivered' }])
+    expect(inboxDeliveries('me')).toEqual([])
+  } finally {
+    stop()
+  }
+  save('a', 'after-stop', 1)
+  sendPost('a', { ...send, id: 'after-stop' })
+  expect(changes).toHaveLength(1)
 })

@@ -947,7 +947,7 @@ fun PlayerScreen(
                     ReplySheet(
                         sender = sender,
                         server = server,
-                        note = post.savers.firstOrNull { it.username == sender.username }?.note,
+                        note = post.whyReasons.firstOrNull { it.kind == WhyKind.SENT && it.username == sender.username }?.note,
                         send = { emoji, text ->
                             val connection = ConnectionStore.get(context).current()
                             val sent = connection != null &&
@@ -955,7 +955,7 @@ fun PlayerScreen(
                             if (sent && connection != null) {
                                 val me = Saver(username = connection.username ?: "you", name = Copy.YOU, avatarUrl = connection.avatarUrl, isYou = true)
                                 floats.add(emoji, text, me)
-                                notice = Notice("Sent to ${sender.label}")
+                                notice = Notice("Reaction posted")
                             }
                             sent
                         },

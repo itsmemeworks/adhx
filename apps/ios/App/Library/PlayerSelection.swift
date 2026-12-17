@@ -1,0 +1,53 @@
+import Foundation
+
+/// A single source for the first page, its count and the file behind its actions.
+enum PlayerSelection {
+    static func start(in posts: [PhonePost], requested: String?, end: String? = nil) -> String? {
+        if let requested, requested == end || posts.contains(where: { $0.key == requested }) {
+            return requested
+        }
+        return posts.first?.key
+    }
+
+    static func share(_ post: PhonePost, current: String?) -> PhonePost? {
+        post.key == current ? post : nil
+    }
+}
+
+/// The pager preloads neighbouring views. Write through the originating
+/// post key so a delayed text binding or HTTP response cannot cross pages.
+struct ReactionDrafts {
+    private var words: [String: String] = [:]
+    private var failed: [String: LiveSay] = [:]
+
+    subscript(_ key: String) -> String { words[key] ?? "" }
+
+    func text(_ key: String) -> String { self[key].trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    mutating func edit(_ value: String, for key: String, current: String?) {
+        guard key == current, self[key] != value else { return }
+        words[key] = value.isEmpty ? nil : value
+        failed[key] = nil
+    }
+
+    func retrying(_ key: String) -> Bool {
+        guard case .text(let last) = failed[key] else { return false }
+        return text(key) == last
+    }
+
+    func failure(_ key: String) -> String? {
+        guard failed[key] != nil else { return nil }
+        return retrying(key) ? "Couldn’t post that. Tap Retry." : "Couldn’t post that. Try again."
+    }
+
+    mutating func begin(_ key: String) { failed[key] = nil }
+
+    mutating func finish(_ say: LiveSay, on key: String, sent: Bool) -> Bool {
+        if case .text(let submitted) = say {
+            guard text(key) == submitted else { return false }
+            if sent { words[key] = nil }
+        }
+        failed[key] = sent ? nil : say
+        return true
+    }
+}

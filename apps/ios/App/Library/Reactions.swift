@@ -13,7 +13,7 @@ struct ReactPicker: View {
     var prompt = "Say something"
     var hint = "Up to \(LiveSay.maxText) characters"
     /// Under the picker (board 11.1): where what you say goes.
-    var footnote: String? = "Kept on the post. Your people see it when they watch."
+    var footnote: String? = "Anyone who can see this post can see your reaction."
     let onEmoji: (String) -> Void
     let onWords: () -> Void
     @State private var height: CGFloat = 126
