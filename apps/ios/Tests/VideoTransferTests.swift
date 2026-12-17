@@ -2,7 +2,15 @@ import Foundation
 
 @main
 struct VideoTransferTests {
+    @MainActor
     static func main() async throws {
+        var reports: [[Int64]] = []
+        let record: TransferProgress.Report = { reports.append([$0, $1]) }
+        TransferProgress.reporter(record, before: 0, single: true)?(100, 300)
+        TransferProgress.reporter(record, before: 180, single: false)?(12, 45)
+        precondition(reports == [[100, 300], [192, 0]])
+        precondition(TransferProgress.reporter(nil, before: 0, single: true) == nil)
+
         let server = URL(string: "https://friends.example")!
         let file = server.appendingPathComponent("api/files/x/one/video-1")
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

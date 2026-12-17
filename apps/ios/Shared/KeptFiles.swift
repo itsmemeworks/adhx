@@ -84,9 +84,7 @@ enum KeptFiles {
 
             let file = directory.appendingPathComponent("part")
             let transfer = await FileTransfer()
-            let update: (@MainActor (Int64, Int64) -> Void)? = progress.map { report in
-                { got, expected in report(before + got, sources.count == 1 ? expected : 0) }
-            }
+            let update = TransferProgress.reporter(progress, before: before, single: sources.count == 1)
             guard captured.isCurrent,
                   var http = try? await transfer.run(request, to: file, progress: update),
                   !Task.isCancelled, captured.isCurrent else { return nil }

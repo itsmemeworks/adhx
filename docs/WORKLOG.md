@@ -6,6 +6,11 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-17 · Phone verification on the CI toolchain
+
+- Make transfer reporting explicit on the main actor for Xcode 16.4. Exercise byte counts for a single file and multiple attachments.
+- Update the development dependency Vite to 8.3.7 for GHSA-p4f5-76q4-ffq7. All six lockfile audits passed locally. In review.
+
 ## 2026-12-17 · Phone sharing and Home follow-up
 
 - Fix selection and replay after the phone trial. A failed reaction belongs to its post, and the composer explains who sees it. Show sender notes even without a matching saver.

@@ -1,6 +1,17 @@
 import Foundation
 
 enum TransferProgress {
+    typealias Report = @MainActor (Int64, Int64) -> Void
+
+    /// Attribute file bytes to the whole transfer. Until the final file,
+    /// an album's total is unknown. Keep the actor explicit for Xcode 16.
+    static func reporter(_ progress: Report?, before: Int64, single: Bool) -> Report? {
+        guard let progress else { return nil }
+        return { @MainActor got, expected in
+            progress(before + got, single ? expected : 0)
+        }
+    }
+
     /// The full-file hint survives chunked transport. Never extrapolate an
     /// album size or allocate memory based on a server-provided total.
     static func expected(_ length: Int64, response: HTTPURLResponse?) -> Int64 {
