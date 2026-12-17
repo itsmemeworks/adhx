@@ -2,7 +2,16 @@ import Foundation
 
 @main
 struct PlayerSelectionTests {
+    @MainActor
     static func main() throws {
+        var stops = 0
+        let first = PlaybackSession(connection: "old") { stops += 1 }
+        let second = PlaybackSession(connection: "old") { stops += 1 }
+        let next = PlaybackSession(connection: "new") { stops += 1 }
+        PlaybackSession.end("old")
+        PlaybackSession.end("old")
+        precondition(stops == 2 && !first.active && !second.active && next.active)
+
         let posts = try JSONDecoder().decode([PhonePost].self, from: Data("""
             [{"platform":"x","id":"one","kind":"video","author":{"handle":"a"}},
              {"platform":"x","id":"two","kind":"video","author":{"handle":"b"}}]

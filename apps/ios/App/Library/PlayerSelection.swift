@@ -1,5 +1,34 @@
 import Foundation
 
+/// A paused AVPlayer can continue requesting byte ranges, even behind a
+/// sheet. Retire every player tied to the old pairing, including PiP.
+@MainActor
+final class PlaybackSession {
+    private static let ended = Notification.Name("adhx.playback.sessionEnded")
+    private var observer: NSObjectProtocol?
+    private(set) var active = true
+
+    init(connection: String, release: @escaping @MainActor () -> Void) {
+        observer = NotificationCenter.default.addObserver(
+            forName: Self.ended, object: nil, queue: .main
+        ) { [weak self] notice in
+            MainActor.assumeIsolated {
+                guard let self, self.active, notice.object as? String == connection else { return }
+                self.active = false
+                release()
+            }
+        }
+    }
+
+    static func end(_ connection: String) {
+        NotificationCenter.default.post(name: ended, object: connection)
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+}
+
 /// A single source for the first page, its count and the file behind its actions.
 enum PlayerSelection {
     static func start(in posts: [PhonePost], requested: String?, end: String? = nil) -> String? {

@@ -38,9 +38,11 @@ final class AppModel: ObservableObject {
 
     /// Re-reads what the Share Extension may have written.
     func reload() {
+        let current = Store.connectionId
+        if current != connectionId { PlaybackSession.end(connectionId) }
         isConnected = Store.isConnected
         server = Store.server
-        connectionId = Store.connectionId
+        connectionId = current
         username = Store.username
         records = History.all()
         waiting = OfflineQueue.count

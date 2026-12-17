@@ -17,6 +17,7 @@ final class Playback: ObservableObject {
     /// Sound or fit changed somewhere (another player, Settings): follow it.
     static let choicesChanged = Notification.Name("adhx.playback.choicesChanged")
     private var choicesWatch: NSObjectProtocol?
+    private var session: PlaybackSession?
     @Published private(set) var paused = false
     @Published private(set) var ready = false
     /// Retry keeps the post's identity but starts a new loading deadline.
@@ -83,6 +84,14 @@ final class Playback: ObservableObject {
                 if self.fitVideo != Prefs.fitVideo { self.fitVideo = Prefs.fitVideo }
             }
         }
+        session = PlaybackSession(connection: Store.connectionId) { [weak self] in
+            guard let self else { return }
+            self.pip?.stopPictureInPicture()
+            self.player.pause()
+            self.player.currentItem?.cancelPendingSeeks()
+            self.player.currentItem?.asset.cancelLoading()
+            self.show(nil)
+        }
         player.automaticallyWaitsToMinimizeStalling = true
         // Sound plays with the ring/silent switch off, like other video apps.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -147,9 +156,17 @@ final class Playback: ObservableObject {
         time = seconds
     }
 
+    deinit {
+        if let timeWatch { player.removeTimeObserver(timeWatch) }
+        for observer in [choicesWatch, endWatch, stallWatch].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
     /// Play this file, or stop when nothing on screen plays. `key` is the
     /// post's, so a long one you left part-way offers to pick up there.
     func show(_ url: URL?, key: String? = nil) {
+        guard url == nil || session?.active == true else { return }
         guard url != currentURL else {
             if url != nil, !paused, resumeOffer == nil { player.play() }
             return
@@ -188,9 +205,9 @@ final class Playback: ObservableObject {
         }
         endWatch = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self, weak item] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, let item, self.player.currentItem === item else { return }
                 self.watch.ended()
                 // Watched to the end: nothing to pick up next time.
                 if let key = self.postKey { self.resumes.forget(key) }
@@ -293,7 +310,7 @@ final class Playback: ObservableObject {
     }
 
     private func itemChanged(_ item: AVPlayerItem, url: URL) {
-        guard url == currentURL else { return }
+        guard url == currentURL, player.currentItem === item else { return }
         switch item.status {
         case .readyToPlay:
             ready = true

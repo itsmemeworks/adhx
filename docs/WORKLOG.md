@@ -11,7 +11,7 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 - Fix selection and replay after the phone trial. A failed reaction belongs to its post, and the composer explains who sees it. Show sender notes even without a matching saver.
 - Keep new iPhone saves private until Done, including offline delivery. Distinguish waiting links from server processing. Fetch counts on Home and full rows in details.
 - Signal new sends to their recipient. Reconcile on reconnect and offer a new post without interrupting playback. Keep web setup and sound controls reachable over the player.
-- Defer file transfers to an export choice. Revalidate one short-lived shared video and handle chunked progress, cancellation and cleanup. Added server, browser and native regression checks. In review pending the next physical beta trial.
+- Release active players on disconnect. Defer file transfers to an export choice. Revalidate one short-lived shared video and handle chunked progress, cancellation and cleanup. Added server, browser and native regression checks. In review pending the next physical beta trial.
 
 ## 2026-12-16 · Verify the App Store Connect provider separately
 
