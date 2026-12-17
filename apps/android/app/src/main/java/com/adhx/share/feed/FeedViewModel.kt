@@ -821,6 +821,7 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         if (emoji == null && words == null) return false
         val me = Saver(username = connection.username ?: "you", name = Copy.YOU, avatarUrl = connection.avatarUrl, isYou = true)
         val sent = AdhxApi(connection).react(slug, post.platform, post.id, emoji = emoji, text = words) is ApiResult.Ok
+        if (!connection.sameCredential(store.current()) || _tuned.value.slug != slug) return false
         if (sent) float(emoji, words, me)
         return sent
     }

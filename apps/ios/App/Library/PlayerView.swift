@@ -420,6 +420,7 @@ private struct PostPage: View {
     /// The original post: who posted it, their words in full, and the way there.
     @State private var original = false
     /// the reaction sheet is up.
+    @Environment(\.dynamicTypeSize) private var reactionTextSize
     @State private var replying = false
     @State private var replyHold = PlaybackHold()
     /// The face was tapped: the bottom row shows who's on this one.
@@ -500,7 +501,7 @@ private struct PostPage: View {
                                if sent { replying = false; say("Reaction posted") }
                                return sent
                            })
-                    .presentationDetents([.height(385), .large])
+                    .presentationDetents(reactionTextSize.isAccessibilitySize ? [.large] : [.height(385), .large])
                     .presentationDragIndicator(.visible)
                     .frostedSheet()
             }

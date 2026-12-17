@@ -6,6 +6,12 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-17 · Reaction audience and draft isolation
+
+- Check that reactions stay with their post in Live and the player on both phones. Keep the audience visible during a retry and distinguish Live viewers from later post viewers.
+- Give the iPhone reaction sheet room to open at accessibility sizes. The compact simulator showed that the first detent could hide the text field.
+- Added Android and Swift regressions for failed requests, edits and switching posts. In review.
+
 ## 2026-12-17 · Phone verification on the CI toolchain
 
 - Make transfer reporting explicit on the main actor for Xcode 16.4. Exercise byte counts for a single file and multiple attachments.

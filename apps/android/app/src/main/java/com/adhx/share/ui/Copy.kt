@@ -395,6 +395,8 @@ object Copy {
     const val SAY_SOMETHING = "Say something to everyone watching"
     /** The prompt on a post’s React picker outside Live. */
     const val SAY_SOMETHING_POST = "Say something"
+    const val POST_REACTION_AUDIENCE = "Anyone who can see this post can see your reaction."
+    const val LIVE_REACTION_AUDIENCE = "Everyone watching can see this. It also stays on the post for anyone who can see it."
     const val SEND = "Send"
     const val REACT_FAILED = "That reaction didn’t send. Try again."
     const val FLOATING_LABEL = "Reactions from people watching"

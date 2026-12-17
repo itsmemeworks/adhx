@@ -195,7 +195,7 @@ fun ReplySheet(
                 }
             }
             Text(
-                "Anyone who can see this post can see your reaction.",
+                Copy.POST_REACTION_AUDIENCE,
                 fontSize = 15.sp,
                 lineHeight = 20.sp,
                 color = AdhxColors.Ink,

@@ -43,7 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +62,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.adhx.share.library.BarButton
+import com.adhx.share.data.ConnectionStore
 import com.adhx.share.library.PlayerScreen
+import com.adhx.share.library.PostReactionDrafts
 import com.adhx.share.net.PhonePost
 import com.adhx.share.net.Reaction
 import com.adhx.share.net.Saver
@@ -165,25 +167,17 @@ fun TunedInScreen(
         return
     }
 
-    var pickingKey by rememberSaveable(slug) { mutableStateOf<String?>(null) }
+    val store = ConnectionStore.get(LocalContext.current)
+    val credential = store.current()
+    var pickingKey by remember(slug, credential?.server, credential?.key) { mutableStateOf<String?>(null) }
     val picking = ui.items.firstOrNull { it.key == pickingKey }
-    var words by rememberSaveable(slug) { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var sendError by remember { mutableStateOf<String?>(null) }
+    val drafts = remember(slug, credential?.server, credential?.key) { PostReactionDrafts() }
     val send: (PhonePost, String?, String?) -> Unit = { post, emoji, text ->
-        if (!sending) {
-            sending = true
-            sendError = null
+        if (pickingKey == post.key && credential?.sameCredential(store.current()) == true && drafts.begin(post.key)) {
             scope.launch {
                 val sent = feed.react(post, emoji = emoji, text = text)
-                sending = false
-                if (sent) {
-                    if (text != null && words.trim() == text) words = ""
-                    pickingKey = null
-                } else {
-                    sendError = if (text != null) "Not sent. Your words are still here. Tap Retry." else "Not sent. Tap the reaction to retry."
-                    pickingKey = post.key
-                }
+                val matches = drafts.finish(post.key, text, sent)
+                if (sent && matches && pickingKey == post.key) pickingKey = null
             }
         }
     }
@@ -192,10 +186,14 @@ fun TunedInScreen(
             posts = ui.items,
             server = server,
             startIndex = 0,
-            onPage = { index -> feed.playingTuned(ui.items.getOrNull(index)) },
+            onPage = { index ->
+                val post = ui.items.getOrNull(index)
+                if (pickingKey != post?.key) pickingKey = null
+                feed.playingTuned(post)
+            },
             topBar = { top() },
             onSaver = onSaver,
-            onReact = { post -> if (!sending) pickingKey = if (picking == null) post.key else null },
+            onReact = { post -> pickingKey = if (picking == null) post.key else null },
             reacting = picking != null,
             preservePlaybackOnRefresh = true,
             aboveCaption = {
@@ -226,10 +224,10 @@ fun TunedInScreen(
         )
         picking?.let { post ->
             ReactPicker(
-                words = words,
-                onWordsChange = { words = it },
-                sending = sending,
-                error = sendError,
+                words = drafts.words(post.key),
+                onWordsChange = { drafts.edit(post.key, it) },
+                sending = drafts.sending(post.key),
+                error = drafts.error(post.key),
                 onEmoji = { send(post, it, null) },
                 onText = { send(post, null, it) },
                 onDismiss = { pickingKey = null },

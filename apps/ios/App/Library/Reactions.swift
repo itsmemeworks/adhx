@@ -12,8 +12,8 @@ struct ReactPicker: View {
     var note: String?
     var prompt = "Say something"
     var hint = "Up to \(LiveSay.maxText) characters"
-    /// Under the picker (board 11.1): where what you say goes.
-    var footnote: String? = "Anyone who can see this post can see your reaction."
+    /// Keep the audience visible above both ways to react, even on a retry.
+    var audience = ReactionAudience.post
     let onEmoji: (String) -> Void
     let onWords: () -> Void
     @State private var height: CGFloat = 126
@@ -21,6 +21,11 @@ struct ReactPicker: View {
     var body: some View {
       ScrollView {
         VStack(spacing: 10) {
+            Text(audience)
+                .font(Theme.sans(14, .semibold))
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             ScrollView(.horizontal, showsIndicators: false) {
               HStack(spacing: 0) {
                 ForEach(Array(LiveSay.quick.enumerated()), id: \.element.emoji) { index, quick in
@@ -71,11 +76,6 @@ struct ReactPicker: View {
                     .foregroundStyle(Theme.warn)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.updatesFrequently)
-            } else if let footnote {
-                Text(footnote)
-                    .font(Theme.sans(12))
-                    .foregroundStyle(Theme.inkFaint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(12)

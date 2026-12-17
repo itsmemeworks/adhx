@@ -43,6 +43,11 @@ enum PlayerSelection {
     }
 }
 
+enum ReactionAudience {
+    static let post = "Anyone who can see this post can see your reaction."
+    static let live = "Everyone watching can see this. It also stays on the post for anyone who can see it."
+}
+
 /// The pager preloads neighbouring views. Write through the originating
 /// post key so a delayed text binding or HTTP response cannot cross pages.
 struct ReactionDrafts {

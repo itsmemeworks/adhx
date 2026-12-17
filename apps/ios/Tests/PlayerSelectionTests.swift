@@ -39,6 +39,12 @@ struct PlayerSelectionTests {
         precondition(drafts.text(a) == "new")
         precondition(drafts.finish(.text("new"), on: a, sent: true))
         precondition(drafts[a].isEmpty && drafts[b] == "other")
+        drafts.begin(b)
+        precondition(drafts.finish(.emoji("🔥"), on: b, sent: false))
+        precondition(drafts.failure(a) == nil && !drafts.retrying(b) && drafts.failure(b) != nil)
+        drafts.edit("updated", for: b, current: b)
+        precondition(drafts.failure(b) == nil)
+        precondition(ReactionAudience.post.contains("see this post") && ReactionAudience.live.contains("watching"))
         print("Player selection, neighbouring actions, draft isolation and late responses passed")
     }
 }

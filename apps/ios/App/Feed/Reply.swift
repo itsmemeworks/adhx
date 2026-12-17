@@ -40,6 +40,7 @@ struct ReplySheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("React to post")
                             .font(Theme.serif(30))
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                             .foregroundStyle(Theme.ink)
                             .accessibilityAddTraits(.isHeader)
                         Text(note.map { "From \(name) to you · \($0)" } ?? "\(name) sent you this")
@@ -48,7 +49,7 @@ struct ReplySheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Text("Anyone who can see this post can see your reaction.")
+                Text(ReactionAudience.post)
                     .font(Theme.sans(15, .semibold))
                     .foregroundStyle(Theme.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -81,17 +82,20 @@ struct ReplySheet: View {
                             if text.unicodeScalars.count > LiveSay.maxText { words = LiveSay.clip(text) }
                         }
                         .accessibilityLabel("Write a reaction")
-                    Button(sending ? "Posting…" : "Post") { Task { await sendWords() } }
-                        .font(Theme.sans(14, .heavy))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 16)
-                        .frame(height: 40)
-                        .background(Capsule(style: .continuous).fill(Theme.accent))
+                    Button { Task { await sendWords() } } label: {
+                        Text(sending ? "Posting…" : "Post")
+                            .font(Theme.sans(14, .heavy))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .background(Capsule(style: .continuous).fill(Theme.accent))
+                            .contentShape(Capsule())
+                    }
                         .buttonStyle(.plain)
                         .disabled(sending || words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .padding(.leading, 16)
-                .padding(.trailing, 6)
+                .padding(.trailing, 4)
                 .frame(height: 52)
                 .background(Capsule(style: .continuous).fill(Theme.bg))
                 .overlay(Capsule(style: .continuous).strokeBorder(typing || !words.isEmpty ? Theme.accent.opacity(0.6) : .white.opacity(0.12), lineWidth: 1))

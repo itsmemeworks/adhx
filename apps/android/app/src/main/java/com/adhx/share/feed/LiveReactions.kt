@@ -91,6 +91,7 @@ fun ReactPicker(
     onDismiss: () -> Unit,
     /** The field's prompt: Live says who hears it; a post just says "Say something". */
     prompt: String = Copy.SAY_SOMETHING,
+    audience: String = Copy.LIVE_REACTION_AUDIENCE,
 ) {
     KeepUpright()
     BackHandler(onBack = onDismiss)
@@ -119,6 +120,7 @@ fun ReactPicker(
                 .semantics { contentDescription = Copy.REACT },
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Text(audience, fontSize = 14.sp, lineHeight = 18.sp, color = AdhxColors.Ink)
             Row(
                 Modifier
                     .fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -185,7 +187,6 @@ fun ReactPicker(
                     Text(if (sending) "Sending…" else if (error != null) "Retry" else Copy.SEND, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = if (words.isBlank()) AdhxColors.InkFaint else Color.Black)
                 }
             }
-            Text("Kept on the post. Your people see it when they watch.", fontSize = 12.sp, color = AdhxColors.InkSoft)
             if (error != null) {
                 Text(error, color = AdhxColors.Warn, fontSize = 13.sp, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
