@@ -50,15 +50,27 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
   var page = FeedPage(items: [PhonePost(key: "a"), PhonePost(key: "b"), PhonePost(key: "c")])
   var seenCalls: [[PostRef]] = []
   var arrivals: Set<String> = []
-  func inboxDeliveries() async throws -> Set<String> { arrivals }
+  var pausedPage: CheckedContinuation<FeedPage, Never>?
+  var pausedInbox: CheckedContinuation<Set<String>, Never>?
+  var suspendRequests = false
+  func inboxDeliveries() async throws -> Set<String> {
+    if suspendRequests { return await withCheckedContinuation { pausedInbox = $0 } }
+    return arrivals
+  }
   func feed(mode: FeedMode, cursor: String?, types: Set<FeedType>, lineup: Bool = false)
     async throws -> FeedPage
-  { page }
+  {
+    if suspendRequests { return await withCheckedContinuation { pausedPage = $0 } }
+    return page
+  }
   func feedWeights() async throws -> [String: Int] { [:] }
   func setFeedWeight(_ user: String, _ weight: Int) async throws -> [String: Int] { [:] }
   func feedTypes() async throws -> Set<FeedType> { FeedType.standard }
   func setFeedTypes(_ types: Set<FeedType>) async throws {}
-  func seen(_ posts: [PostRef]) async throws { seenCalls.append(posts) }
+  func seen(_ posts: [PostRef]) async throws {
+    try Task.checkCancellation()
+    seenCalls.append(posts)
+  }
 }
 @MainActor enum Store {
   static let transport = FixtureClient()
@@ -74,6 +86,47 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
       await feed.flushSeen()
       if client.seenCalls.count >= calls { return }
     }
+  }
+
+  // Reconnecting with an empty queue starts both requests. If Home gets the
+  // post first, the old inbox baseline must not advertise it a second time.
+  @MainActor static func reconnect(_ client: FixtureClient) async {
+    let feed = FeedModel()
+    client.page = FeedPage(items: [])
+    await feed.reload()
+    client.suspendRequests = true
+    let load = Task { await feed.reload() }
+    while client.pausedPage == nil { await Task.yield() }
+    let check = Task { await feed.checkInbox() }
+    while client.pausedInbox == nil { await Task.yield() }
+    let page = FeedPage(items: [PhonePost(key: "already here", sentToYou: true)], inbox: ["received"])
+    client.pausedPage?.resume(returning: page)
+    await load.value
+    client.pausedInbox?.resume(returning: ["received"])
+    await check.value
+    client.suspendRequests = false
+    precondition(feed.currentKey == "already here" && !feed.hasDelivery, "no duplicate Watch prompt")
+    client.arrivals = ["received", "later"]
+    await feed.checkInbox()
+    precondition(feed.hasDelivery && feed.currentKey == "already here", "a different send still gets a prompt")
+    feed.pause()
+  }
+
+  // An explicit flush would conceal cancellation by the delayed task itself.
+  @MainActor static func scheduledSeen(_ client: FixtureClient) async {
+    let feed = FeedModel()
+    client.page = FeedPage(items: [PhonePost(key: "scheduled"), PhonePost(key: "next")])
+    await feed.reload()
+    feed.shown(0)
+    feed.shown(1)
+    for _ in 0..<125 {
+      if client.seenCalls.contains(where: { $0.contains(PostRef(key: "scheduled")) }) { break }
+      try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    let keys = client.seenCalls.flatMap { $0 }.map(\.key)
+    precondition(keys.filter { $0 == "scheduled" }.count == 1 && keys.contains("next"),
+                 "the automatic seen batch must reach the server without another tap")
+    feed.pause()
   }
 
   @MainActor static func main() async {
@@ -123,6 +176,8 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
     await feed.checkAgain()
     precondition(feed.currentKey == "older-server" && feed.inbox == nil)
     feed.pause()
+    await reconnect(client)
+    await scheduledSeen(client)
     print(
       "FeedSeenSessionTests passed: seen calls=\(client.seenCalls.count), watched=\(feed.watched), badge=\(feed.unseenLeft)"
     )

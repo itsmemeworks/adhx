@@ -37,12 +37,14 @@ final class FeedModel: ObservableObject {
     /// Reconcile after a send or reconnect. Never replace a playing queue
     /// under someone's finger, and ignore stale responses after a mode change.
     func checkInbox() async {
-        guard let inbox, let client = Store.client() else { return }
+        guard inbox != nil, let client = Store.client() else { return }
         let session = generation
         let connection = Store.connectionId
         do {
             let current = try await client.inboxDeliveries()
-            guard !Task.isCancelled, connection == Store.connectionId, session == generation else { return }
+            // A foreground reload can install a newer inbox while this request is in flight.
+            guard !Task.isCancelled, connection == Store.connectionId, session == generation,
+                  let inbox else { return }
             hasDelivery = !current.isSubset(of: inbox)
             if hasDelivery && currentIndex >= items.count && !loading && (mode == .new || mode == .everyone) {
                 await openDelivery()
@@ -373,8 +375,10 @@ final class FeedModel: ObservableObject {
             flushSoon?.cancel()
             flushSoon = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard !Task.isCancelled else { return }
-                await self?.flushSeen()
+                guard !Task.isCancelled, let self else { return }
+                // A manual flush cancels the timer. Detach it before our own network request.
+                self.flushSoon = nil
+                await self.flushSeen()
             }
         }
     }
@@ -382,6 +386,7 @@ final class FeedModel: ObservableObject {
     /// Sends what's waiting (leaving New, going to the background, a full batch).
     func flushSeen() async {
         flushSoon?.cancel()
+        flushSoon = nil
         guard !pending.isEmpty, let client = Store.client() else { return }
         let batch = Array(pending.prefix(50))
         pending.removeFirst(batch.count)

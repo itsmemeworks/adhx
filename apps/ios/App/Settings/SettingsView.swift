@@ -64,23 +64,13 @@ struct SettingsView: View {
             .padding(.top, 0)
             .padding(.bottom, 24)
         }
-        .refreshable {
-            async let people: Void = settings.load()
-            if model.waiting > 0 || awaitingConfirmation {
-                await model.sendWaitingNow()
-            } else {
-                await model.checkConnection(quietly: true)
-            }
-            await people
-        }
+        .refreshable { await refreshPanel() }
         .background(Theme.bg.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task {
             let app = model
             settings.onBadKey = { [weak app] in app?.disconnect() }
-            async let people: Void = settings.load()
-            async let busy: Void = refreshDoing()
-            _ = await (people, busy)
+            await settings.refreshPanel(doing: doing)
         }
         .onChange(of: justForMe) { _, on in Prefs.justForMeByDefault = on }
         .onChange(of: soundOn) { _, on in
@@ -118,9 +108,15 @@ struct SettingsView: View {
         }
     }
 
-    /// The count for "What your ADHX is doing", once (the player's pill asks every 5 s).
-    private func refreshDoing() async {
-        await doing?.refresh()
+    private func refreshPanel() async {
+        let connection = model.connectionId
+        if model.waiting > 0 || awaitingConfirmation {
+            await model.sendWaitingNow()
+        } else {
+            await model.checkConnection(quietly: true)
+        }
+        guard !Task.isCancelled, model.isConnected, model.connectionId == connection else { return }
+        await settings.refreshPanel(doing: doing)
     }
 
     // MARK: You
@@ -389,7 +385,8 @@ struct SettingsView: View {
     private var connectedTitle: String {
         switch model.connection {
         case .unreachable: return "Can’t reach your ADHX right now"
-        case .checking, .connected:
+        case .checking: return "Checking your connection…"
+        case .connected:
             if let owner = settings.owner, !owner.isYou { return "Connected to \(owner.shownName)’s ADHX" }
             return "Connected to your ADHX"
         }
@@ -423,7 +420,7 @@ struct SettingsView: View {
                 .font(Theme.sans(13))
                 .foregroundStyle(Theme.inkSoft)
             Button {
-                Task { await model.sendWaitingNow() }
+                Task { await refreshPanel() }
             } label: {
                 HStack(spacing: 10) {
                     if model.sending { ProgressView().tint(.black) }
@@ -557,7 +554,7 @@ private struct DoingSettingsRow: View {
 
     var body: some View {
         SettingsRow(title: "What your ADHX is doing",
-                    subtitle: doing.line ?? (doing.loadedOnce ? "No jobs on the server" : nil)) {
+                    subtitle: doing.settingsLine) {
             EmptyView()
         }
     }

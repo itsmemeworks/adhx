@@ -109,6 +109,10 @@ jobs:
         run: |
           swiftc apps/ios/App/Doing/DoingScope.swift apps/ios/Tests/DoingScopeTests.swift -o "$RUNNER_TEMP/adhx-doing-scope"
           "$RUNNER_TEMP/adhx-doing-scope"
+      - name: Check Settings recovery and processing counts after a failed connection
+        run: |
+          swiftc apps/ios/Shared/API.swift apps/ios/Shared/FriendsAPI.swift apps/ios/App/Settings/SettingsAPI.swift apps/ios/App/Doing/DoingScope.swift apps/ios/App/Doing/DoingModel.swift apps/ios/App/Settings/SettingsModel.swift apps/ios/Tests/SettingsRecoveryTests.swift -o "$RUNNER_TEMP/adhx-settings-recovery"
+          "$RUNNER_TEMP/adhx-settings-recovery"
       - name: Check selection, share target and reaction retries
         run: |
           swiftc apps/ios/Shared/API.swift apps/ios/Shared/FriendsAPI.swift apps/ios/App/Library/PlayerSelection.swift apps/ios/Tests/PlayerSelectionTests.swift -o "$RUNNER_TEMP/adhx-player-selection"

@@ -40,6 +40,12 @@ final class DoingModel: ObservableObject {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// A failed count does not tell us the queue is empty.
+    var settingsLine: String? {
+        if loadError != nil { return "Can’t check jobs right now" }
+        return line ?? (loadedOnce ? "No jobs on the server" : nil)
+    }
+
     // MARK: Watching
 
     func watch(_ who: String) {
@@ -74,8 +80,10 @@ final class DoingModel: ObservableObject {
 
     func refresh() async {
         guard let captured = Store.captureConnection() else { return }
+        // A one-off Settings refresh has no watcher and only needs counts.
+        generation = UUID()
         let current = generation
-        let summaryOnly = scope == .summary
+        let summaryOnly = scope != .details
         func valid() -> Bool { !Task.isCancelled && current == generation && captured.isCurrent }
         do {
             let answer = try await captured.client.doing(summaryOnly: summaryOnly)

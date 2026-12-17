@@ -6,6 +6,12 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-17 · iPhone recovery after a connection drops
+
+- A physical TestFlight run exposed a stale offline warning after a queued link succeeded. Refresh people and processing counts after retry. Keep the full list for the detail screen.
+- A returning phone could offer to watch the very post it had just loaded. Compare a late inbox response with the current lineup and stop the scheduled seen batch from cancelling its own network request.
+- Regression tests exercise simultaneous foreground responses, the real seen timer, count-only requests, replacement phone keys and stale errors. In review. Repeat offline recovery and background delivery on the next internal build before wider testing.
+
 ## 2026-12-17 · Reaction audience and draft isolation
 
 - Check that reactions stay with their post in Live and the player on both phones. Keep the audience visible during a retry and distinguish Live viewers from later post viewers.

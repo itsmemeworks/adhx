@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// Settings: you, your people and (admins) who's waiting to be let in
 /// (`/api/app/people`).
@@ -21,22 +22,37 @@ final class SettingsModel: ObservableObject {
     /// The first admin: whose ADHX this is.
     var owner: Person? { people?.members.first { $0.role == "owner" } }
 
+    /// Opening Settings, pulling to refresh and retrying a waiting link
+    /// must all replace stale errors and counts together.
+    func refreshPanel(doing: DoingModel?) async {
+        async let people: Void = load()
+        await doing?.refresh()
+        await people
+    }
+
+    private var lastRequest = UUID()
+
     func load() async {
-        guard let client = Store.client() else { return }
+        guard let connection = Store.captureConnection() else { return }
+        let request = UUID()
+        lastRequest = request
+        func valid() -> Bool { !Task.isCancelled && lastRequest == request && connection.isCurrent }
         do {
-            people = try await client.people()
+            let result = try await connection.client.people()
+            guard valid() else { return }
+            people = result
             loadError = nil
             unsupported = false
             KnownPeople.replace(with: members.map(\.asSaver))
         } catch APIError.badKey {
-            onBadKey()
+            if valid() { onBadKey() }
         } catch let error as APIError where error.isMissing {
+            guard valid() else { return }
+            loadError = nil
             unsupported = true
         } catch is CancellationError {
-        } catch let error as APIError {
-            loadError = error.message
         } catch {
-            loadError = APIError.offline.message
+            if valid() { loadError = "Couldn’t load your people. Pull down to try again." }
         }
     }
 
