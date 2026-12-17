@@ -24,6 +24,22 @@ struct PlayerSelectionTests {
         precondition(PlayerSelection.start(in: posts, requested: "end", end: "end") == "end")
         precondition(PlayerSelection.start(in: [], requested: b) == nil)
 
+        // Finishing while a reaction or Share is up must not dismiss that UI.
+        // A delayed finish cannot skip a different post after a manual swipe.
+        let playing = PlayerPresentation(reacting: false, sharing: false)
+        let reacting = PlayerPresentation(reacting: true, sharing: false)
+        let sharing = PlayerPresentation(reacting: false, sharing: true)
+        precondition(playing.showControls && !playing.held)
+        precondition(!reacting.showControls && reacting.held)
+        precondition(sharing.held)
+        precondition(playing.advanceAfter(finished: nil, current: a) == nil)
+        precondition(reacting.advanceAfter(finished: a, current: a) == nil)
+        precondition(sharing.advanceAfter(finished: a, current: a) == nil)
+        precondition(playing.advanceAfter(finished: a, current: a) == a)
+        precondition(playing.advanceAfter(finished: a, current: b) == nil)
+        precondition(playing.advanceAfter(finished: b, current: nil) == nil)
+        precondition(playing.advanceAfter(finished: b, current: b) == b)
+
         var drafts = ReactionDrafts()
         drafts.edit(" a reply ", for: a, current: a)
         drafts.begin(a)

@@ -676,8 +676,8 @@ struct TunedInScreen: View {
         ZStack(alignment: .top) {
             if !model.items.isEmpty {
                 PlayerView(posts: model.items, server: server, clean: $clean, scrubbing: $scrubbing,
-                           extras: PlayerExtras(bottomInset: picking ? 146 : 0, toastTop: 120,
-                                                react: .init(isOpen: picking, toggle: togglePicker),
+                           extras: PlayerExtras(toastTop: 120,
+                                                react: .init(isOpen: picking, open: { picking = true }),
                                                 inMoment: model.moment.name, railSpacing: 8,
                                                 progressColour: Theme.accent)) { index in
                     model.currentIndex = index
@@ -704,7 +704,7 @@ struct TunedInScreen: View {
             FloatingReactions(reactions: model.floating, server: server)
                 .padding(.top, 200)
                 .padding(.trailing, 80)
-                .frame(height: 500, alignment: .top)
+                .frame(maxHeight: 500, alignment: .top)
                 .allowsHitTesting(false)
             if !clean && !scrubbing {
                 topBar
@@ -841,11 +841,6 @@ struct TunedInScreen: View {
         .accessibilityAddTraits(.updatesFrequently)
     }
 
-    private func togglePicker() {
-        picking.toggle()
-        if !picking { typing = false }
-    }
-
     /// You, for your own reactions' faces.
     private var you: Saver {
         // Always your current picture: the room's copy of you may not have it.
@@ -860,6 +855,10 @@ struct TunedInScreen: View {
                            note: drafts.failure(key), prompt: "Say something to everyone watching",
                            hint: "Up to \(LiveSay.maxText) characters, to everyone watching",
                            audience: ReactionAudience.live,
+                           close: {
+                               typing = false
+                               picking = false
+                           },
                            onEmoji: { send(.emoji($0), to: post) },
                            onWords: {
                                let text = drafts.text(key)

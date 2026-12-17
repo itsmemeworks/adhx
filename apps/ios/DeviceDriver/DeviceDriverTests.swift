@@ -122,7 +122,7 @@ final class DeviceDriverTests: XCTestCase {
             // Tap the field's end: a tap in the middle lands the cursor inside the text.
             end(of: field.frame).tap()
             Thread.sleep(forTimeInterval: 0.6)
-            let length = (field.value as? String)?.count ?? 40
+            let length = field.value?.count ?? 40
             current.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: length + 2))
             return [:]
         case "swipe":
@@ -170,6 +170,9 @@ final class DeviceDriverTests: XCTestCase {
             }
             button.tap()
             return [:]
+        case "checkReactionDismissal":
+            try checkReactionDismissal()
+            return [:]
         case "orientation":
             switch c["to"] as? String ?? "portrait" {
             case "left": XCUIDevice.shared.orientation = .landscapeLeft
@@ -179,6 +182,31 @@ final class DeviceDriverTests: XCTestCase {
             return [:]
         default:
             throw Failure(description: "unknown op \(op)")
+        }
+    }
+
+    /// Run on a failed test draft with the on-screen keyboard open. A visible
+    /// accessibility label alone does not prove the tap gets to the button.
+    private func checkReactionDismissal() throws {
+        let keyboard = current.keyboards.firstMatch
+        guard current === adhx, keyboard.exists else {
+            throw Failure(description: "Open a failed draft in ADHX with the keyboard showing")
+        }
+        let close = try find(["type": "button", "label": "Close reactions"]).frame
+        let audience = try find(["type": "text", "contains": "can see"]).frame
+        let input = try find(["type": "textField", "label": "Say something"]).frame
+        let retry = try find(["type": "button", "label": "Retry"]).frame
+        let available = current.frame.intersection(CGRect(x: 0, y: 0, width: current.frame.width,
+                                                          height: keyboard.frame.minY))
+        guard [close, audience, input, retry].allSatisfy({ available.contains($0) }),
+              close.width >= 44, close.height >= 44, close.maxY <= input.minY,
+              !close.intersects(audience), abs(close.midY - audience.midY) < 24 else {
+            throw Failure(description: "The audience, close button or retry controls are obscured")
+        }
+        center(of: close).tap()
+        guard current.buttons["Close reactions"].waitForNonExistence(timeout: 2),
+              current.buttons["Retry"].waitForNonExistence(timeout: 2) else {
+            throw Failure(description: "Tapping the centre left reactions open")
         }
     }
 

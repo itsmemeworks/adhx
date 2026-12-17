@@ -930,6 +930,10 @@ at, saver }], "watched": [{ username, name, avatarUrl, at, isYou }] }`.
 - **The player** (layout C, boards 15.7–15.10), the same everywhere:
   - The rail on the right: React, Save, Share, the network's mark (the
     original post) and More. Save to phone is in More.
+  - On iPhone, opening React hides the rail and queue controls. The composer
+    keeps the audience and Close reactions above the input. If the video
+    ends, wait until reactions or sharing closes before advancing. A swipe
+    to a different post cancels that advance and preserves the original draft.
   - One bottom row, 44 tall and clear of the home bar: the first saver's
     face ("+2" when others saved it too), the line (drag it through a video,
     or watch a photo's time go), and where you are in the queue ("5 of 51"),

@@ -37,17 +37,15 @@ final class Playback: ObservableObject {
     /// On: the video loops. Off (the default): the next save plays when it ends.
     /// Switched on after a video has run out (the last post), it plays again.
     @Published var repeatOne = false {
-        didSet { if repeatOne, atEnd { replay() } }
+        didSet { if repeatOne, finishedPost != nil { replay() } }
     }
-    /// Played to the end with nothing after it to move on to.
-    private var atEnd = false
+    /// Observe the post identity so the current pager decides when to advance.
+    @Published private(set) var finishedPost: String?
     /// Where it is and how long it is, in seconds (0 until known).
     @Published private(set) var time: Double = 0
     @Published private(set) var duration: Double = 0
     /// Where you're dragging the line to, in seconds (nil when not dragging).
     @Published var scrubTime: Double?
-    /// A video finished with Repeat off.
-    var onEnded: () -> Void = {}
     /// The post on screen (`platform:id`), for picking up where you left off.
     private let resumes = ResumeStore()
     private var postKey: String?
@@ -151,6 +149,7 @@ final class Playback: ObservableObject {
     var keepsPlayingOutside: Bool { inPip || (pipPossible && !paused && currentURL != nil) }
 
     func seek(to seconds: Double) {
+        finishedPost = nil
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
                     toleranceBefore: .zero, toleranceAfter: .zero)
         time = seconds
@@ -167,7 +166,7 @@ final class Playback: ObservableObject {
     /// post's, so a long one you left part-way offers to pick up there.
     func show(_ url: URL?, key: String? = nil) {
         guard url == nil || session?.active == true else { return }
-        guard url != currentURL else {
+        guard url != currentURL || (url != nil && key != postKey) else {
             if url != nil, !paused, resumeOffer == nil { player.play() }
             return
         }
@@ -177,7 +176,7 @@ final class Playback: ObservableObject {
         watch.begin(postKey)
         resumeOffer = postKey.flatMap(resumes.spot(for:))
         currentURL = url
-        atEnd = false
+        finishedPost = nil
         problem = nil
         trouble = nil
         ready = false
@@ -214,8 +213,7 @@ final class Playback: ObservableObject {
                 if self.repeatOne {
                     self.replay()
                 } else {
-                    self.atEnd = true
-                    self.onEnded()
+                    self.finishedPost = self.postKey
                 }
             }
         }
@@ -283,14 +281,14 @@ final class Playback: ObservableObject {
 
     func togglePause() {
         guard currentURL != nil, resumeOffer == nil else { return }
-        if atEnd { return replay() }
+        if finishedPost != nil { return replay() }
         paused.toggle()
         if paused { player.pause() } else { player.play() }
     }
 
     /// From the top again.
     private func replay() {
-        atEnd = false
+        finishedPost = nil
         paused = false
         player.seek(to: .zero)
         player.play()

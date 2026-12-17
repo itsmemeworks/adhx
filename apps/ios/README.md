@@ -323,8 +323,10 @@ server sends it, which it does for members only.
   [Live updates and presence](../../docs/realtime.md) for timing and recovery.
 - **Live reactions** (an emoji, or up to 40 Unicode code points) go to
   `/api/app/live/{slug}/react` and float up after acknowledgement. Failed words
-  stay available for Retry against the original post. They're room chatter,
-  not stored messages.
+  stay available for Retry against the original post. Everyone watching
+  sees the reaction. It also stays on the post for anyone who can see it.
+  **Close reactions** keeps the draft on that post. When a video ends, the
+  player waits for the reaction panel to close before moving on.
 - **Why this one** has Show less / Show more from a friend
   (`/api/app/feed/weights`); a friend's channel marks what you haven't seen
   (`isNew`), plays just those, and shows their latest note; Live says how

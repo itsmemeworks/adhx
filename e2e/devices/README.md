@@ -11,7 +11,7 @@ your data or `:3001`.
 | `pnpm parity:serve` (LAN mode)    | The [parity](../parity/README.md) test world (Pete, Ana, Ben, Mum, Jo, their saves and channels), reachable by the phones  |
 | `pnpm parity:pair <member>`       | A fresh pairing code for one member, as Settings → Phone app would show it                                                 |
 | `hub.mjs`                         | Passes commands from this Mac to the iPhone driver, and answers back; only the driver, with the hub's token, can take them |
-| `ios.sh`                          | Builds ADHX Share and the `DeviceDriver` UI test, installs both on the iPhone and keeps the driver running                 |
+| `ios.sh`                          | Builds ADHX and the `DeviceDriver` UI test, installs both on the iPhone and keeps the driver running                       |
 | `drive.mjs <ios\|android> <op> …` | One step: read the screen, tap, type, swipe, take a screenshot. Android goes straight over adb                             |
 
 ## Once
@@ -64,7 +64,7 @@ like numbers or `true`/`false` are parsed; `[…]` and `{…}` are JSON.
 | `clear`                        | Empties a field (`label=`…)                                                | Empties a field (`x= y=` or `text=`)                           |
 | `swipe`                        | `dir=up\|down\|left\|right`, on the screen or an element                   | `dir=`, or `x1= y1= x2= y2= ms=`                               |
 | `exists`                       | `label=`… `timeout=` → `{"exists":true}`                                   | The same, with Android's keys                                  |
-| `launch`                       | Starts ADHX Share (`args=[…]`, `env={…}`)                                  | Starts ADHX                                                    |
+| `launch`                       | Starts ADHX (`args=[…]`, `env={…}`)                                        | Starts ADHX                                                    |
 | `terminate` / `stop`           | Ends the app                                                               | `stop` force-stops it; `wipe` clears its data                  |
 | `target`                       | `bundle=com.apple.mobilesafari` to drive another app, `bundle=adhx` back   | –                                                              |
 | `open`                         | `url=` (a deep link or a web page)                                         | `url=` as a VIEW intent                                        |
@@ -77,8 +77,15 @@ The iPhone driver finds elements in a snapshot of the screen and taps their
 middle, so a live camera or a playing video never stops it. If it does stop,
 `ios.sh` starts it again. A field with no label goes by its placeholder.
 
-Two things need a hand on the phone. On the iPhone, choosing ADHX Share in the
-share sheet from the driver closes the sheet without opening the card; tap it
-yourself, then the driver can read and tap the card. Android's `rotate`
+On an isolated iPhone test account, make a text reaction fail with the keyboard
+open. Once the draft and **Retry** appear, run
+`node e2e/devices/drive.mjs ios checkReactionDismissal`. This checks the audience,
+draft, retry button and 44-point close target above the keyboard, taps the centre
+of **Close reactions** and fails if the panel stays open. Return to the same
+post to check the draft and retry it after restoring the test connection.
+
+In the iPhone share sheet, scroll **ADHX** fully into view before tapping.
+If the system closes the sheet without opening the card, choose **ADHX**
+by hand, then use the driver again. Android's `rotate`
 turns auto-rotate off to hold the screen sideways; `rotate to=portrait` turns
 it back on.

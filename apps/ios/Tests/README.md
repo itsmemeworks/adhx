@@ -30,7 +30,7 @@ exact files and commands. Run the remaining suites when changing their areas.
 
 | Suite                | What it checks                                                                                                                           | Files to compile (all under `apps/ios/`), plus `Tests/<Suite>.swift`                                                                                                              |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Player selection     | Non-first search hits, inactive pages and per-post drafts                                                                                | `Shared/API.swift Shared/FriendsAPI.swift App/Library/PlayerSelection.swift`                                                                                                      |
+| Player selection     | Non-first hits, inactive pages, drafts and video completion during reactions or sharing                                                  | `Shared/API.swift Shared/FriendsAPI.swift App/Library/PlayerSelection.swift`                                                                                                      |
 | Transfer             | Progress with missing lengths, conditional reuse, time and account limits                                                                | `Shared/MediaAccess.swift Shared/VideoTransfer.swift`                                                                                                                             |
 | Settings recovery    | Successful retry after a failed load, count-only requests, late failures and replaced phone connections                                  | `Shared/API.swift Shared/FriendsAPI.swift App/Settings/SettingsAPI.swift App/Doing/DoingScope.swift App/Doing/DoingModel.swift App/Settings/SettingsModel.swift`                  |
 | Processing           | Summary and full-list watchers, busy and idle intervals                                                                                  | `App/Doing/DoingScope.swift`                                                                                                                                                      |
@@ -115,7 +115,11 @@ real-device visual or accessibility pass. The full device matrix is in
   emoji. Reject the send or disconnect the server. The text stays, no success
   bubble appears, and Retry sends to the original post even if playback
   advanced. Only a successful acknowledgement clears the draft. The picker
-  can scroll above the keyboard with large text.
+  can scroll above the keyboard with large text. On a short video in both
+  Home and Live, keep typing through the end. Tap the centre of **Close
+  reactions** with the error and keyboard still visible. Check that the
+  player advances only once and that returning restores Retry on that post.
+  Check the same dismissal with the VoiceOver escape gesture.
 - **Presence**: join the same room on a phone and a web tab with one account,
   plus a second account on another device. Each account counts once. Closing
   one screen doesn't remove its other screen. Background the last phone: it

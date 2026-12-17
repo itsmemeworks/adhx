@@ -6,6 +6,13 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-17 · Keep iPhone reactions usable through a failed send
+
+- With the keyboard and Retry visible, the reaction panel could cover the middle of its close button. Give the panel its own close control and escape action beside the audience. Hide the covered player controls while typing.
+- Let the current pager decide when a finished video advances. Live and the regular player wait for reactions or sharing to close. A swipe and a replay both invalidate an old finish.
+- Let the floating reactions shrink on small screens. Added player state regressions and a device check for the keyboard, audience, Retry and centre tap.
+- Corrected the iPhone guide and acceptance checks. Reactions in Live stay on the post for viewers with access.
+
 ## 2026-12-17 · iPhone recovery after a connection drops
 
 - A physical TestFlight run exposed a stale offline warning after a queued link succeeded. Refresh people and processing counts after retry. Keep the full list for the detail screen.

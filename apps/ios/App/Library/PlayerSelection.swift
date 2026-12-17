@@ -43,6 +43,21 @@ enum PlayerSelection {
     }
 }
 
+/// The player and Live both supply a composer. Keep controls out of its
+/// hit area and wait for it to close before advancing an ended video.
+struct PlayerPresentation {
+    let reacting: Bool
+    let sharing: Bool
+
+    var showControls: Bool { !reacting }
+    var held: Bool { reacting || sharing }
+
+    func advanceAfter(finished: String?, current: String?) -> String? {
+        guard !held, finished == current else { return nil }
+        return finished
+    }
+}
+
 enum ReactionAudience {
     static let post = "Anyone who can see this post can see your reaction."
     static let live = "Everyone watching can see this. It also stays on the post for anyone who can see it."
