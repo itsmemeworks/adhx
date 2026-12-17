@@ -38,6 +38,19 @@ enum PlayerSelection {
         return posts.first?.key
     }
 
+    /// A worker can add a playable file to the current card without changing
+    /// its key. A new saver, reaction or neighbouring card must not restart it.
+    struct Source: Equatable {
+        let key: String
+        let address: String
+    }
+
+    static func source(in posts: [PhonePost], current: String?) -> Source? {
+        guard let current, let post = posts.first(where: { $0.key == current }),
+              post.plays, let address = post.media.first?.url, !address.isEmpty else { return nil }
+        return Source(key: current, address: address)
+    }
+
     static func share(_ post: PhonePost, current: String?) -> PhonePost? {
         post.key == current ? post : nil
     }

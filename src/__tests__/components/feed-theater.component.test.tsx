@@ -622,6 +622,96 @@ describe('Tune in', () => {
     FakeEventSource.last = null
   })
 
+  it('refreshes the playing card in place when its file becomes ready', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    let reads = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (!String(url).startsWith('/api/moments/frog?')) return new Response('{}')
+        const video =
+          ++reads > 1
+            ? {
+                category: 'video',
+                media: [
+                  {
+                    mediaType: 'video',
+                    url: '/api/files/twitter/a/video-1',
+                    thumbnailUrl: '/api/files/twitter/a/poster',
+                  },
+                ],
+              }
+            : {}
+        return new Response(
+          JSON.stringify({
+            moment: { slug: 'frog', title: 'Frog', hue: '#7ee08a', watching: 1, people: 2 },
+            items: [
+              { post: { ...post('a', ''), ...video }, savedAt: '2026-10-19T10:00:00Z', people: 1 },
+            ],
+            bars: [],
+            watchers: [],
+          }),
+        )
+      }),
+    )
+    render(<TheaterV2 source={sourceFromParams(new URLSearchParams('moment=frog'))} />)
+    await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('a'))
+    const stage = screen.getByTestId('stage')
+    expect(stageProps.mock.calls.at(-1)?.[0].item.contentType).not.toBe('video')
+    act(() => FakeEventSource.last!.emit('refresh', {}))
+    await waitFor(() => expect(stageProps.mock.calls.at(-1)?.[0].item.contentType).toBe('video'))
+    expect(reads).toBe(2)
+    expect(screen.getByTestId('stage')).toBe(stage)
+    expect(stage).toHaveTextContent('a')
+  })
+
+  it('ignores late room results and keeps a media refresh through a presence update', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const replies: ((r: Response) => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        String(url).startsWith('/api/moments/frog?')
+          ? new Promise<Response>((resolve) => replies.push(resolve))
+          : new Response('{}'),
+      ),
+    )
+    const response = (ready: boolean) =>
+      new Response(
+        JSON.stringify({
+          moment: { slug: 'frog', title: 'Frog', hue: '#7ee08a', watching: 1, people: 2 },
+          items: [
+            {
+              post: {
+                ...post('a', ''),
+                ...(ready ? { media: [{ mediaType: 'video', url: '/a.mp4' }] } : {}),
+              },
+              savedAt: '2026-10-19T10:00:00Z',
+              people: 1,
+            },
+          ],
+          bars: [],
+          watchers: [],
+        }),
+      )
+    render(<TheaterV2 source={sourceFromParams(new URLSearchParams('moment=frog'))} />)
+    await waitFor(() => expect(replies).toHaveLength(1))
+    await act(async () => replies[0](response(false)))
+    await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('a'))
+    act(() => FakeEventSource.last!.onopen!())
+    await waitFor(() => expect(replies).toHaveLength(2))
+    act(() => FakeEventSource.last!.emit('refresh', {}))
+    await waitFor(() => expect(replies).toHaveLength(3))
+    act(() =>
+      FakeEventSource.last!.emit('watching', { type: 'watching', slug: 'frog', watching: 4 }),
+    )
+    await act(async () => replies[2](response(true)))
+    expect(stageProps.mock.calls.at(-1)?.[0].item.contentType).toBe('video')
+    await act(async () => replies[1](response(false)))
+    expect(stageProps.mock.calls.at(-1)?.[0].item.contentType).toBe('video')
+    expect(screen.getByText('4 watching')).toBeInTheDocument()
+  })
+
   it('keeps the live watching count when the moment loads after it', async () => {
     let answer: (r: Response) => void = () => {}
     vi.stubGlobal('EventSource', FakeEventSource)

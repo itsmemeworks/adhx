@@ -27,6 +27,17 @@ test('desktop M restores a persisted sound choice after media falls back to mute
     page.getByRole('button', { name: 'Mute' }).locator('visible=true').first(),
   ).toBeVisible()
 
+  // The controls can render before the first playing event. That event can
+  // legitimately restore sound, so simulate the rejection only once the
+  // real clip is playing with the saved preference.
+  const video = page.locator('video:visible').first()
+  await expect
+    .poll(() =>
+      video.evaluate(
+        (element: HTMLVideoElement) => !element.paused && element.currentTime > 0 && !element.muted,
+      ),
+    )
+    .toBe(true)
   // Model a browser rejecting gesture-less audible playback while retaining
   // the viewer's explicit browser-wide preference.
   await page.evaluate(() => {
@@ -41,7 +52,9 @@ test('desktop M restores a persisted sound choice after media falls back to mute
   ).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('adhx-theater-sound'))).toBe('on')
 
+  await expect(video).toHaveJSProperty('muted', true)
   await page.keyboard.press('m')
+  await expect(video).toHaveJSProperty('muted', false)
   await expect(
     page.getByRole('button', { name: 'Mute' }).locator('visible=true').first(),
   ).toBeVisible()

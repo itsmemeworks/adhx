@@ -60,6 +60,20 @@ notification signal; the subsequent API request applies the viewer's normal
 access rules. Events can therefore arrive after the next engine/revision tick,
 rather than immediately at the original database commit.
 
+## When the worker finishes a video
+
+A download or conversion can change a post without changing its save time.
+The server checks file metadata in indexed batches when it reads cards.
+While viewers are connected, the same three-second engine tick checks cached
+cards in the recent strip, covers and up to 120 recent posts per watched room.
+A file change invalidates the card. Multiple changes in one tick produce at
+most one `refresh` per affected room and one for the overview if needed.
+
+The signal carries no post data. The web player and phone fetch the current
+view with the usual access checks. This keeps a finished clip in its original
+place without counting it as another save. Older posts are checked the next
+time they are read. No extra timer runs on the phone.
+
 ## Presence and connection lifetime
 
 Presence counts accounts once across tabs and phones. Names are resolved only

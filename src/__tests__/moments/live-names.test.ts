@@ -535,6 +535,89 @@ describe('the phone, live', () => {
     expect((await appLiveStreamGET(phoneReq('/api/app/live/stream'))).status).toBe(401)
   })
 
+  it('updates a warm room and its cover when a worker finishes a video, without a new save', async () => {
+    await seedFrogs()
+    const slug = await frogSlug()
+    const k = key()
+    const path = `/api/app/live/${slug}`
+    const read = async () => (await appMomentGET(phoneReq(path, k), params(slug))).json()
+    const before = await read()
+    const ids = (d: typeof before) => d.items.map((item: { id: string }) => item.id)
+    expect(before.items).toContainEqual(expect.objectContaining({ id: 'frog3', kind: 'text' }))
+    const web = await openStream(USER_B, slug)
+    const elsewhere = await openStream(USER_B, 'elsewhere')
+    const abort = new AbortController()
+    const phone = collect(
+      await appStreamGET(
+        phoneReq(path + '/stream?notify=1', k, { signal: abort.signal }),
+        params(slug),
+      ),
+      abort,
+    )
+    try {
+      const { recordKept } = await import('@/lib/keep/store')
+      // recordKept only stats the source. No decoder or network access.
+      vi.stubEnv('MEDIA_DIR', process.cwd())
+      const file = {
+        slot: 'video-1' as const,
+        file: process.cwd() + '/package.json',
+        mime: 'video/mp4',
+        width: 432,
+        height: 768,
+        durationMs: 7000,
+      }
+      await settle()
+      const baseline = phone.of('refresh').length
+      await recordKept('twitter', 'frog3', [file])
+      const after = await read() // a reader beats the engine tick
+      expect(ids(after)).toEqual(ids(before))
+      expect(after.items).toContainEqual(
+        expect.objectContaining({
+          id: 'frog3',
+          kind: 'video',
+          media: [expect.objectContaining({ durationMs: 7000 })],
+        }),
+      )
+      expect(after.moment.covers).toContainEqual(expect.stringContaining('/frog3/poster'))
+      await __moments.tick()
+      await __moments.tick()
+      await settle()
+      expect(web.of('refresh')).toEqual([{ type: 'refresh', data: {} }])
+      expect(phone.of('refresh').slice(baseline)).toEqual([{ type: 'refresh', data: {} }])
+      expect(elsewhere.of('refresh')).toEqual([])
+      expect(web.of('save')).toEqual([])
+      const anon = await detailAs(null, slug)
+      expect(JSON.stringify(anon)).not.toContain('"savers"')
+      expect(anon.items).toContainEqual(
+        expect.objectContaining({
+          post: expect.objectContaining({ id: 'frog3', category: 'video' }),
+        }),
+      )
+      // A second result also needs to refresh the open room with the same URL.
+      await recordKept('twitter', 'frog3', [{ ...file, durationMs: 8000 }])
+      await __moments.tick()
+      await settle()
+      expect(web.of('refresh')).toHaveLength(2)
+      expect((await read()).items).toContainEqual(
+        expect.objectContaining({
+          id: 'frog3',
+          media: [expect.objectContaining({ durationMs: 8000 })],
+        }),
+      )
+      // A completion that is no longer visible must not generate a media signal.
+      testInstance.sqlite.exec("UPDATE bookmarks SET is_private = 1 WHERE id='frog3'")
+      await recordKept('twitter', 'frog3', [{ ...file, durationMs: 9000 }])
+      await __moments.tick()
+      await settle()
+      expect(web.of('refresh')).toHaveLength(2)
+      expect(ids(await read())).not.toContain('frog3')
+    } finally {
+      await phone.close()
+      await web.close()
+      await elsewhere.close()
+    }
+  })
+
   it('shows moments with names, covers as paths, and posts the phone plays', async () => {
     await seedFrogs()
     testInstance.db

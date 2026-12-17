@@ -97,6 +97,10 @@ struct PlayerView: View {
     /// Live passes its own React button; everywhere else the player has one.
     private var ownReact: Bool { extras.react == nil }
 
+    private var source: PlayerSelection.Source? {
+        PlayerSelection.source(in: posts, current: current)
+    }
+
     private var presentation: PlayerPresentation {
         PlayerPresentation(reacting: extras.react?.isOpen ?? picking, sharing: sending != nil)
     }
@@ -236,9 +240,17 @@ struct PlayerView: View {
             if let current, current != Self.endKey, !keys.contains(current) { self.current = keys.first }
             showCurrent(self.current)
         }
+        // Media readiness is independent of selection. Keep the composer,
+        // queue position and seen state when a text card becomes playable.
+        .onChange(of: source, initial: true) { _, file in
+            if file == nil || (scenePhase == .active && !covered) { play(file) }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                if !covered { playback.resume() }
+                if !covered {
+                    play(source)
+                    playback.resume()
+                }
             } else if !playback.keepsPlayingOutside {
                 playback.stop()
             }
@@ -250,6 +262,9 @@ struct PlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .adhxOpenedPostClosed)) { _ in
             // Back on this one: paused where it was, a tap plays it.
             covered = false
+            // A worker may have finished under the overlay. Prepare the
+            // current source too, keeping the returning player paused.
+            if scenePhase == .active { play(source, autoplay: false) }
         }
         // Use the latest queue and Live picker state, including posts that
         // arrived after this player appeared. A swipe invalidates the finish.
@@ -271,23 +286,20 @@ struct PlayerView: View {
         .onDisappear { playback.stop() }
     }
 
+    private func play(_ file: PlayerSelection.Source?, autoplay: Bool = true) {
+        playback.show(ADHXClient.resolve(file?.address, against: server), key: file?.key, autoplay: autoplay)
+    }
+
     private func showCurrent(_ key: String?) {
         if ownReact {
             let post = key.flatMap { key in posts.first { $0.key == key } }
             reactions.arrive(post?.ref, notes: post.map(Self.notes) ?? [], again: extras.replayReactions)
         }
         if key == Self.endKey {
-            playback.show(nil)
             onShow(posts.count)
-            return
+        } else if let key, let index = posts.firstIndex(where: { $0.key == key }) {
+            onShow(index)
         }
-        guard let key, let index = posts.firstIndex(where: { $0.key == key }) else {
-            playback.show(nil)
-            return
-        }
-        onShow(index)
-        let post = posts[index]
-        playback.show(post.plays ? ADHXClient.resolve(post.media.first?.url, against: server) : nil, key: post.key)
     }
 
     /// A video ended with Repeat off (or a photo's time ran out): on to the next save.

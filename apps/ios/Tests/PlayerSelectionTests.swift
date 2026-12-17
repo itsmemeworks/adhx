@@ -24,6 +24,23 @@ struct PlayerSelectionTests {
         precondition(PlayerSelection.start(in: posts, requested: "end", end: "end") == "end")
         precondition(PlayerSelection.start(in: [], requested: b) == nil)
 
+        // The player observes this value, independently of queue identity.
+        let text = PhonePost(platform: "x", postId: "two", kind: "text", author: posts[1].author, text: "Still processing")
+        let clip = PhoneMedia(kind: "video", url: "/clip.mp4", posterUrl: nil, width: 432, height: 768, durationMs: 7000)
+        var ready = PhonePost(platform: "x", postId: "two", kind: "video", author: text.author, text: text.text, media: [clip])
+        precondition(text.key == ready.key && PlayerSelection.source(in: [text], current: b) == nil)
+        let source = PlayerSelection.source(in: [posts[0], ready], current: b)
+        precondition(source == PlayerSelection.Source(key: b, address: clip.url))
+        ready.isPrivate = true
+        precondition(PlayerSelection.source(in: [ready, posts[0]], current: b) == source)
+        precondition(PlayerSelection.source(in: [ready], current: a) == nil)
+        precondition(PlayerSelection.source(in: [ready, posts[0]], current: a) == nil)
+        precondition(PlayerSelection.source(in: [ready], current: nil) == nil)
+        let other = PhonePost(platform: "x", postId: "one", kind: "video", author: text.author, text: "", media: [clip])
+        precondition(PlayerSelection.source(in: [other], current: a) != source)
+        let photo = PhonePost(platform: "x", postId: "two", kind: "photo", author: text.author, text: "", media: [clip])
+        precondition(PlayerSelection.source(in: [photo], current: b) == nil)
+
         // Finishing while a reaction or Share is up must not dismiss that UI.
         // A delayed finish cannot skip a different post after a manual swipe.
         let playing = PlayerPresentation(reacting: false, sharing: false)

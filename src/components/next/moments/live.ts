@@ -167,6 +167,11 @@ export function useMomentStream(
       }
       for (const type of ['snapshot', 'save', 'formed', 'stats', 'watching', 'reaction'])
         next.addEventListener(type, on as EventListener)
+      // A worker finished media already on screen. Reuse the reconnect
+      // reconciliation to update in place without adding a second save.
+      next.addEventListener('refresh', () => {
+        if (source === next) ready.current?.()
+      })
       next.onopen = () => {
         if (source === next) {
           setConnected(true)

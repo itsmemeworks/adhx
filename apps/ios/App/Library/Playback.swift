@@ -164,10 +164,10 @@ final class Playback: ObservableObject {
 
     /// Play this file, or stop when nothing on screen plays. `key` is the
     /// post's, so a long one you left part-way offers to pick up there.
-    func show(_ url: URL?, key: String? = nil) {
+    func show(_ url: URL?, key: String? = nil, autoplay: Bool = true) {
         guard url == nil || session?.active == true else { return }
         guard url != currentURL || (url != nil && key != postKey) else {
-            if url != nil, !paused, resumeOffer == nil { player.play() }
+            if autoplay, url != nil, !paused, resumeOffer == nil { player.play() }
             return
         }
         leaveCurrent()
@@ -218,8 +218,8 @@ final class Playback: ObservableObject {
             }
         }
         player.replaceCurrentItem(with: item)
-        if resumeOffer != nil {
-            // Waits for Resume or Start over (board 14.2).
+        if !autoplay || resumeOffer != nil {
+            // Returning from another player or waiting for Resume or Start over.
             paused = true
             player.pause()
         } else {

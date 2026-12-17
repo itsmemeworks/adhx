@@ -19,6 +19,7 @@ import {
   IDLE_MS,
   MAX_FORMING,
   MAX_MOMENTS,
+  MAX_MOMENT_DETAIL,
   MAX_POSTS,
   PENDING_MS,
   RECOMPUTE_MS,
@@ -187,7 +188,7 @@ type Pending = { key: string; saver: string; at: number; seen: number }
 type State = {
   moments: Moment[]
   forming: Forming[]
-  stream: StreamItem[]
+  stream: Omit<StreamItem, 'post'>[]
   label: string
   hours: number
   mean: Float32Array | null
@@ -203,7 +204,8 @@ type State = {
   /** Which copy of this module started `timer` (dev reloads load a new copy). */
   timerOwner: symbol | null
   ticking: boolean
-  posts: Map<string, FeedItem>
+  posts: Map<string, { post: FeedItem; version: string | undefined }>
+  changedMedia: Set<string>
   stats: { today: number; lastHour: number }
   bus: EventEmitter
   nextId: number
@@ -238,6 +240,7 @@ function fresh(): State {
     timerOwner: null,
     ticking: false,
     posts: new Map(),
+    changedMedia: new Set(),
     stats: { today: 0, lastHour: 0 },
     bus,
     nextId: 1,
@@ -309,14 +312,72 @@ function postTexts(keys: string[]): string[] {
   return rows.map((r) => r.text ?? '')
 }
 
+/**
+ * A download or conversion can finish in another process without changing the
+ * save time or post key. Compare only the requested slots, in indexed batches.
+ * A text card has no rows until its first file lands.
+ */
+function mediaVersions(keys: string[]): Map<string, string> {
+  const versions = new Map<string, string>()
+  for (const part of postKeyBatches(keys)) {
+    const rows = db.all<{ platform: string; post_id: string; version: string }>(sql`
+      SELECT platform, post_id,
+        json_group_array(json_array(slot, width, height, duration_ms, created_at) ORDER BY slot) AS version
+      FROM kept_files
+      WHERE ${postKeyWhere(sql`platform`, sql`post_id`, part)} AND slot != 'poster'
+      GROUP BY platform, post_id
+    `)
+    for (const row of rows) versions.set(`${row.platform}:${row.post_id}`, row.version)
+  }
+  return versions
+}
+
+/** Invalidate on read too. A reader can beat the next engine tick, so keep
+ * its notification pending until the other viewers have been told. */
+function checkMedia(keys: string[]): Map<string, string> {
+  const s = state()
+  const versions = mediaVersions(keys)
+  for (const key of keys) {
+    const cached = s.posts.get(key)
+    if (cached && cached.version !== versions.get(key)) {
+      s.posts.delete(key)
+      if (s.listeners) s.changedMedia.add(key)
+    }
+  }
+  return versions
+}
+
+/** One check for all connected viewers, on the existing engine clock. The
+ * events carry no keys and never masquerade as saves, reactions or arrivals. */
+function notifyMediaChanges(s: State): void {
+  if (!s.listeners) {
+    s.changedMedia.clear()
+    return
+  }
+  const overview = overviewKeys(s.stream, s.moments, visibleForming(s))
+  const rooms = s.moments.filter((m) => s.watching.has(m.slug))
+  const keys = [...overview, ...rooms.flatMap((m) => newestKeys(m.members, MAX_MOMENT_DETAIL))]
+  checkMedia(keys.filter((key) => s.posts.has(key)))
+  if (!s.changedMedia.size) return
+  const changed = stillVisible([...s.changedMedia])
+  s.changedMedia.clear()
+  if (overview.some((key) => changed.has(key))) s.bus.emit('refresh')
+  for (const m of rooms) {
+    if ([...changed].some((key) => m.members.has(key))) s.bus.emit(`refresh:${m.slug}`)
+  }
+}
+
 /** Anonymised copies of these posts (cached), gone ones left out. */
 async function loadPosts(keys: string[]): Promise<Map<string, FeedItem>> {
   const s = state()
-  const missing = keys.filter((k) => !s.posts.has(k))
+  const versions = checkMedia(keys)
+  const missing = [...new Set(keys)].filter((k) => !s.posts.has(k))
   if (missing.length) {
     const items = await loadSearchItems(keysToHits(missing), '')
-    for (const item of items)
-      s.posts.set(`${item.post.platform ?? 'twitter'}:${item.post.id}`, item.post)
+    for (const { post } of items) {
+      const key = `${post.platform ?? 'twitter'}:${post.id}`
+      s.posts.set(key, { post, version: versions.get(key) })
+    }
     if (s.posts.size > 4000) {
       const drop = [...s.posts.keys()].slice(0, s.posts.size - 3000)
       for (const k of drop) s.posts.delete(k)
@@ -324,7 +385,7 @@ async function loadPosts(keys: string[]): Promise<Map<string, FeedItem>> {
   }
   const out = new Map<string, FeedItem>()
   for (const k of keys) {
-    const p = s.posts.get(k)
+    const p = s.posts.get(k)?.post
     if (p) out.set(k, p)
   }
   return out
@@ -370,8 +431,18 @@ function newestKeys(members: Map<string, { lastAt: number }>, n: number): string
     .map(([k]) => k)
 }
 
-async function momentView(m: Moment, now = Date.now()): Promise<MomentView> {
-  const covers = await loadPosts(visibleOnly(newestKeys(m.members, 8)))
+/** Reuse the response's one batch of visible posts, in each card's own order. */
+async function coversFor(keys: string[], posts?: Map<string, FeedItem>): Promise<FeedItem[]> {
+  const visible = posts ?? (await loadPosts(visibleOnly(keys)))
+  return keys.flatMap((key) => visible.get(key) ?? [])
+}
+
+async function momentView(
+  m: Moment,
+  now = Date.now(),
+  posts?: Map<string, FeedItem>,
+): Promise<MomentView> {
+  const covers = await coversFor(newestKeys(m.members, 8), posts)
   let last = 0
   for (const member of m.members.values()) last = Math.max(last, member.lastAt)
   return {
@@ -383,13 +454,13 @@ async function momentView(m: Moment, now = Date.now()): Promise<MomentView> {
     lastAt: new Date(last || now).toISOString(),
     rising: isRising(m.recent, now),
     watching: watchingCount(m.slug),
-    covers: [...covers.values()].slice(0, 8),
+    covers,
   }
 }
 
-async function formingView(f: Forming): Promise<FormingView> {
+async function formingView(f: Forming, posts?: Map<string, FeedItem>): Promise<FormingView> {
   const progress = formingProgress(f, minSavers())
-  const covers = await loadPosts(visibleOnly(newestKeys(f.members, 6)))
+  const covers = await coversFor(newestKeys(f.members, 6), posts)
   return {
     id: f.id,
     title: f.title ?? 'Something new',
@@ -397,7 +468,7 @@ async function formingView(f: Forming): Promise<FormingView> {
     have: progress.have,
     need: progress.need,
     unit: progress.unit,
-    covers: [...covers.values()].slice(0, 3),
+    covers: covers.slice(0, 3),
   }
 }
 
@@ -408,16 +479,30 @@ function visibleForming(s: State): Forming[] {
     .slice(0, MAX_FORMING)
 }
 
+function overviewKeys(strip: State['stream'], moments: Moment[], forming: Forming[]): string[] {
+  return [
+    ...strip.map((item) => item.key),
+    ...moments.flatMap((m) => newestKeys(m.members, 8)),
+    ...forming.flatMap((f) => newestKeys(f.members, 6)),
+  ]
+}
+
 async function snapshot(): Promise<MomentsSnapshot> {
   const s = state()
   const now = Date.now()
-  const shown = stillVisible(s.stream.map((item) => item.key))
+  const strip = s.stream
+  const forming = visibleForming(s)
+  const moments = s.moments
+  const shown = await loadPosts(visibleOnly(overviewKeys(strip, moments, forming)))
   return {
     label: s.label,
     hours: s.hours,
-    moments: await Promise.all(s.moments.map((m) => momentView(m, now))),
-    forming: await Promise.all(visibleForming(s).map(formingView)),
-    stream: s.stream.filter((item) => shown.has(item.key)),
+    moments: await Promise.all(moments.map((m) => momentView(m, now, shown))),
+    forming: await Promise.all(forming.map((f) => formingView(f, shown))),
+    stream: strip.flatMap((item) => {
+      const post = shown.get(item.key)
+      return post ? [{ ...item, post }] : []
+    }),
     stats: s.stats,
   }
 }
@@ -598,18 +683,16 @@ async function recompute(): Promise<void> {
       newSaves(s.watermark).map((r) => `${r.user_id}|${r.platform}:${r.id}|${r.processed_at}`),
     )
     if (chosen && s.stream.length === 0) {
-      const posts = await loadPosts(chosen.newest.map((n) => n.key))
       // One card per post: several people saving it is still one post.
       const seen = new Set<string>()
       s.stream = chosen.newest
-        .filter((n) => posts.has(n.key) && !seen.has(n.key) && !!seen.add(n.key))
+        .filter((n) => !seen.has(n.key) && !!seen.add(n.key))
         .map((n) => {
           const m = moments.find((x) => x.members.has(n.key))
           return {
             id: `${n.key}@${n.at}`,
             key: n.key,
             at: new Date(n.at).toISOString(),
-            post: posts.get(n.key)!,
             to: m ? { kind: 'moment' as const, slug: m.slug, title: m.title, hue: m.hue } : null,
           }
         })
@@ -769,7 +852,10 @@ async function processNewSaves(): Promise<void> {
     if (streamed < 6) {
       streamed++
       // A post saved again moves to the front instead of showing twice.
-      s.stream = [item, ...s.stream.filter((x) => x.key !== item.key)].slice(0, STREAM_LENGTH)
+      s.stream = [
+        { id: item.id, key: item.key, at: item.at, to },
+        ...s.stream.filter((x) => x.key !== item.key),
+      ].slice(0, STREAM_LENGTH)
       emit({
         type: 'save',
         item,
@@ -803,6 +889,7 @@ async function tick(): Promise<void> {
     }
     await ensureRecomputed()
     await processNewSaves()
+    notifyMediaChanges(s)
   } catch (error) {
     captureException(error, { endpoint: 'moments.tick' })
   } finally {
@@ -876,11 +963,12 @@ export async function getMomentDetail(slug: string, limit = 60): Promise<MomentD
   ensureRunning()
   const m = await findMoment(slug)
   if (!m) return null
-  const keys = visibleOnly(newestKeys(m.members, limit))
-  const posts = await loadPosts(keys)
+  const keys = newestKeys(m.members, Math.max(8, limit))
+  const posts = await loadPosts(visibleOnly(keys))
   return {
-    moment: await momentView(m),
+    moment: await momentView(m, Date.now(), posts),
     items: keys
+      .slice(0, limit)
       .filter((k) => posts.has(k))
       .map((k) => ({
         post: posts.get(k)!,
@@ -969,12 +1057,18 @@ export function announceWatching(slug: string): void {
  * Listen for live events. `watch` counts this listener as watching that
  * moment (Tune in, a moment's page). Returns the unsubscribe function.
  */
-export function subscribe(listener: (event: MomentEvent) => void, watch?: string): () => void {
+export function subscribe(
+  listener: (event: MomentEvent) => void,
+  watch?: string,
+  refresh?: () => void,
+): () => void {
   const s = state()
   s.listeners++
   ensureRunning()
   void ensureRecomputed()
   s.bus.on('event', listener)
+  const topic = watch ? `refresh:${watch}` : 'refresh'
+  if (refresh) s.bus.on(topic, refresh)
   if (watch) {
     const n = (s.watching.get(watch) ?? 0) + 1
     s.watching.set(watch, n)
@@ -987,6 +1081,7 @@ export function subscribe(listener: (event: MomentEvent) => void, watch?: string
     s.listeners = Math.max(0, s.listeners - 1)
     s.lastListenerAt = Date.now()
     s.bus.off('event', listener)
+    if (refresh) s.bus.off(topic, refresh)
     if (watch) {
       const n = Math.max(0, (s.watching.get(watch) ?? 1) - 1)
       if (n === 0) s.watching.delete(watch)

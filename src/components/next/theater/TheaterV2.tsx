@@ -914,10 +914,9 @@ export function TheaterV2({
   }, [replaceItems])
 
   // ——— Tune in: new saves in this moment play next ———
-  const liveRevision = useRef(0)
+  const [roomRefresh, setRoomRefresh] = useState<{ source: PlaySource } | null>(null)
   useMomentStream(
     (event) => {
-      liveRevision.current++
       if (event.type === 'watching' && event.slug === source.moment) {
         watchingLive.current = true
         setWatching(event.watching)
@@ -964,39 +963,47 @@ export function TheaterV2({
     },
     source.moment,
     !!source.moment,
-    () => {
-      // Transport reconnection alone does not replay missed events. Reconcile
-      // the latest slice without replacing the player or forgetting older queue entries.
-      const epoch = pageEpoch.current
-      const revision = liveRevision.current
-      if (!source.moment) return
-      void fetchQueue(queueUrl(source, () => ''))
-        .then((response) => {
-          if (epoch !== pageEpoch.current) return
-          const fresh: SearchResultItem[] = (
-            response.items as unknown as { post: FeedItem; savedAt: string; savers?: Saver[] }[]
-          ).map(({ post, savedAt, savers }) => ({
-            post: savers ? { ...post, savers } : post,
-            savedAt,
-            saved: false,
-            matched: [],
-          }))
-          const have = new Set(itemsRef.current.map(resultKey))
-          const extra = fresh.filter((item) => !have.has(resultKey(item)))
-          const updated = new Map(fresh.map((item) => [resultKey(item), item]))
-          const current = itemsRef.current.map((item) =>
-            revision === liveRevision.current ? (updated.get(resultKey(item)) ?? item) : item,
-          )
-          if (!current.length) return // Initial source loading owns the first queue.
-          replaceItems(insertAfter(current, indexRef.current, extra))
-          if (extra.length) {
-            setArrivals((n) => n + extra.length)
-            if (waitingRef.current) goTo(indexRef.current + 1)
-          }
-        })
-        .catch(() => {})
-    },
+    () => setRoomRefresh({ source }),
   )
+
+  // Reconcile after reconnect or a worker update, including a signal that
+  // arrived while the initial queue was loading. Only the latest read wins.
+  useEffect(() => {
+    if (!source.moment || roomRefresh?.source !== source || load.status !== 'ready') return
+    const controller = new AbortController()
+    const requested = new Set(itemsRef.current)
+    void fetchQueue(
+      queueUrl(source, () => ''),
+      controller.signal,
+    )
+      .then((response) => {
+        if (controller.signal.aborted) return
+        const fresh: SearchResultItem[] = (
+          response.items as unknown as { post: FeedItem; savedAt: string; savers?: Saver[] }[]
+        ).map(({ post, savedAt, savers }) => ({
+          post: savers ? { ...post, savers } : post,
+          savedAt,
+          saved: false,
+          matched: [],
+        }))
+        const have = new Set(itemsRef.current.map(resultKey))
+        const extra = fresh.filter((item) => !have.has(resultKey(item)))
+        const updated = new Map(fresh.map((item) => [resultKey(item), item]))
+        // Preserve newer save events. A presence change or reaction cannot
+        // invalidate the fresh media on an otherwise untouched card.
+        const current = itemsRef.current.map((item) =>
+          requested.has(item) ? (updated.get(resultKey(item)) ?? item) : item,
+        )
+        if (!current.length) return
+        replaceItems(insertAfter(current, indexRef.current, extra))
+        if (extra.length) {
+          setArrivals((n) => n + extra.length)
+          if (waitingRef.current) goTo(indexRef.current + 1)
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [roomRefresh, source, load.status, goTo, replaceItems])
 
   /** "Wander": add posts near the moment that aren't in it. True if any were added. */
   const addWander = useCallback(async (): Promise<boolean> => {
@@ -1136,6 +1143,7 @@ export function TheaterV2({
     [source, videosOnly, replaceItems],
   )
 
+  const finishedWhileReacting = useRef<{ key: string; source: PlaySource } | null>(null)
   const blockingPanel = useRef(false)
   blockingPanel.current = panel === 'share' || panel === 'original'
   const next = useCallback(async () => {
@@ -1212,6 +1220,19 @@ export function TheaterV2({
     markSeen,
   ])
 
+  // A reaction can stay open beyond the end of a short clip. Resolve the
+  // next post against the latest queue exactly once after the picker closes.
+  useEffect(() => {
+    const held = finishedWhileReacting.current
+    if (!held) return
+    if (held.key !== currentKey || held.source !== source || !isVideo || video.playing) {
+      finishedWhileReacting.current = null
+    } else if (!reactOpen && !blockingPanel.current) {
+      finishedWhileReacting.current = null
+      void next()
+    }
+  }, [currentKey, source, isVideo, video.playing, reactOpen, panel, next])
+
   const prev = useCallback(() => {
     if (isVideo && video.progress > 0.1) return stage.seek(0)
     const i = prevIndex(items, index, { videosOnly })
@@ -1271,7 +1292,7 @@ export function TheaterV2({
   // A long post is read like an article: no timer, the bar shows how far down you are.
   const timed = !!current && !isVideo && kind !== 'article' && !longPost
   const dwell = useDwell({
-    active: timed && !ended && !caughtUp && panel === null,
+    active: timed && !ended && !caughtUp && !reactOpen && panel === null,
     seconds: current ? dwellSeconds(current) : 6,
     paused: timedPaused,
     resetKey: currentKey,
@@ -2475,7 +2496,8 @@ export function TheaterV2({
                       muted={muted}
                       onRequestUnmute={() => setMuted(false)}
                       onEnded={() => {
-                        if (!blockingPanel.current) void next()
+                        if (reactOpen) finishedWhileReacting.current = { key: currentKey, source }
+                        else if (!blockingPanel.current) void next()
                       }}
                       photoCaption={false}
                       repeat={repeat === 'one'}

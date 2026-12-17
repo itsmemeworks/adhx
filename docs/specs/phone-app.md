@@ -781,8 +781,11 @@ watching, watchers?, covers, live, recentSaves, windowMinutes }] }`; a 404
   fallback leases expire after 15 s. Accounts count once across web tabs and
   phones. Current apps use `GET /api/app/live/{slug}/stream?notify=1` and
   `GET /api/app/live/stream`; these send payload-free refresh signals. The room
-  stream without `notify=1` retains its full-event protocol. Streams close in
-  the background and have bounded lifetimes; see [Live updates and presence](../realtime.md).
+  stream without `notify=1` retains its full-event protocol. A refresh can mean a
+  file has finished downloading for a post already on screen. Reconcile by
+  post key, update the playable source and preserve any draft on that post.
+  Streams close in the background and have bounded lifetimes.
+  See [Live updates and presence](../realtime.md).
 - `POST /api/app/live/{slug}/react { emoji } | { text }, platform, id` (text at
   most 40 characters). It goes to the room and is also kept on the post under
   the same `id`, so `GET /api/app/reactions` replays it later; skip ids you

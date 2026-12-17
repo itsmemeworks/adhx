@@ -25,6 +25,8 @@ export const WINDOWS = [
 /** A window "has enough" at this many moments. */
 export const ENOUGH_MOMENTS = 3
 export const MAX_MOMENTS = 9
+/** The web player asks for 100. Watch the full range the room API can return. */
+export const MAX_MOMENT_DETAIL = 120
 /** Most recent saves considered per recompute. */
 export const MAX_POSTS = 2000
 

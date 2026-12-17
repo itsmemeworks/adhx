@@ -205,18 +205,17 @@ export function momentStreamResponse({
         }
         const onAbort = () => cleanup()
         // subscribe() emits synchronously; cleanup must already be installed.
+        const refresh = () => {
+          if (authorized()) write('event: refresh\ndata: {}\n\n')
+        }
         if (authorized()) {
           unsubscribe = inbox
-            ? onInboxChange(viewerId, () => {
-                if (authorized()) write('event: refresh\ndata: {}\n\n')
-              })
-            : subscribe(onEvent, watch)
+            ? onInboxChange(viewerId, refresh)
+            : subscribe(onEvent, watch, notify || !only ? refresh : undefined)
           if (closed) unsubscribe()
           if (notify && !inbox && !closed) {
             try {
-              stopChanges = onLiveChange(() => {
-                if (authorized()) write('event: refresh\ndata: {}\n\n')
-              })
+              stopChanges = onLiveChange(refresh)
             } catch (error) {
               captureException(error, { endpoint: 'moments.changes.subscribe' })
               cleanup()

@@ -6,6 +6,12 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-17 · Show finished files in an open Live room
+
+- Phone testing found a clip that played in search while an open room still showed text. A worker can finish without changing the post key or creating another save.
+- In review, Live checks the files on visible cards in batches, sends a refresh on its existing stream and lets the iPhone play a newly available source in place. Returning from another player keeps it paused.
+- Web and iPhone keep the reaction on the original post through playback end. Added worker, stream, privacy, long queue, playback and draft regressions. Verify the new archive on a paired phone before sharing.
+
 ## 2026-12-17 · Keep iPhone reactions usable through a failed send
 
 - With the keyboard and Retry visible, the reaction panel could cover the middle of its close button. Give the panel its own close control and escape action beside the audience. Hide the covered player controls while typing.
