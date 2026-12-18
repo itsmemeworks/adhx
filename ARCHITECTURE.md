@@ -675,6 +675,11 @@ a group link is `pending` until an admin answers. It stops when full,
 cancelled, expired, or when its maker is no longer an unbanned admin; joins
 from one address are limited to 20 an hour.
 
+A new group member starts with `save.privateDefault=true`. A one-person invite
+keeps the shared default. The invitation message and join form describe the
+starting audience. The welcome page reads the signed-in member’s current
+preference, so revisiting it after a change in Settings shows the new choice.
+
 **Who can invite** (`admin | approve | anyone`) is stored in `server_settings`
 (`invites.who`) and changed by admins with `PATCH /api/people`; `INVITES=members`
 only sets the first default. Under **Anyone, I approve**, someone a non-admin

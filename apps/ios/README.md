@@ -174,8 +174,9 @@ in [`Tests/README.md`](Tests/README.md).
 
 For a pilot, you can set `ADHX_JOIN_HOST = join.example.org` in the
 gitignored `Config/Local.xcconfig`. Omit it for a generic build. An approved
-member can start from **Settings → Phone app → Connect this phone**. The app
-opens the regular browser so it can reuse the session from the invite. It
+member can start from **Settings → Phone app → Open the ADHX app**. Tapping
+**Connect this phone** in ADHX opens the regular browser so the app can
+reuse the session from the invite. It
 checks the return URL and state against an active request, then proves
 possession of the verifier. Close an unexpected prompt. On the welcome screen
 choose **Watch with sound** or **Start muted**.

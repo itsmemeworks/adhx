@@ -125,8 +125,16 @@ describe('InviteCard', () => {
 })
 
 describe('InviteDoneClient', () => {
+  it('explains how to share when the account starts private', () => {
+    render(<InviteDoneClient username="cleo" hasEmail={false} privateDefault />)
+    expect(screen.getByText('New saves start as Just for me.')).toBeVisible()
+    expect(screen.getByText('Choose Your friends to share a save and its note.')).toBeVisible()
+    expect(screen.queryByText(/see new saves and notes by default/)).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('opens the feed first and only requests a credential on demand', async () => {
-    render(<InviteDoneClient username="cleo" hasEmail={false} />)
+    render(<InviteDoneClient username="cleo" hasEmail={false} privateDefault={false} />)
     expect(screen.getByRole('heading', { name: /^You’re in, ?Cleo\.$/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open the feed' })).toHaveAttribute(
       'href',
@@ -136,7 +144,8 @@ describe('InviteDoneClient', () => {
       'href',
       '/settings#you',
     )
-    expect(screen.getByText(/Your friends see your saves and notes/)).toBeVisible()
+    expect(screen.getByText('Your friends see new saves and notes by default.')).toBeVisible()
+    expect(screen.getByText('Choose Just for me to keep a save private.')).toBeVisible()
     expect(fetchMock).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /Connect the phone app/ }))
     const show = await screen.findByRole('button', { name: 'Show the code' })

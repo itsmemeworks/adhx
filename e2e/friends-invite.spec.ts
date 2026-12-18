@@ -58,7 +58,10 @@ for (const group of [true, false]) {
         expect(preview.headers()['set-cookie']).toBeUndefined()
         await page.goto(link.href)
         await expect(page.getByLabel('Your name')).toBeVisible()
-        await expect(page.getByText(/Just for me/)).toBeVisible()
+        const audience = group
+          ? 'New saves start as Just for me.'
+          : 'Your friends see new saves and notes by default.'
+        await expect(page.getByText(audience)).toBeVisible()
         expect(counters()).toEqual({ uses: 0, used_by: null })
         await fits(page)
         const pairCalls: string[] = []
@@ -82,6 +85,7 @@ for (const group of [true, false]) {
           await admin.getByRole('button', { name: 'Let them in' }).click()
         }
         await expect(page).toHaveURL(/\/invite\/done$/, { timeout: 25000 })
+        await expect(page.getByText(audience, { exact: true })).toBeVisible()
         const enter = page.getByRole('link', { name: 'Open the feed' })
         await expect(enter).toBeVisible()
         await fits(page)
@@ -98,10 +102,10 @@ for (const group of [true, false]) {
         const me = await (await page.request.get('/api/auth/me')).json()
         expect(me.user.username).toBe(username)
         expect(me.isAdmin).toBe(false)
+        expect(me.user.privateDefault).toBe(group)
         if (group) {
           // Both Web Share Target and the iPhone Shortcut need an explicit
           // choice, even after the owner approves the new browser.
-          expect(me.user.privateDefault).toBe(true)
           const writes: string[] = []
           page.on('request', (request) => {
             if (request.method() === 'POST' && request.url().endsWith('/api/share/queue'))
@@ -120,6 +124,18 @@ for (const group of [true, false]) {
           await expect(page).toHaveURL(E2E_ORIGIN + '/share/receive')
           await fits(page)
           expect(writes).toEqual([])
+
+          // Returning to the welcome page should reflect a change in Settings.
+          const updated = await page.request.patch('/api/preferences', {
+            data: { 'save.privateDefault': 'false' },
+            headers: { Origin: E2E_ORIGIN },
+          })
+          expect(updated.ok()).toBe(true)
+          await page.goto('/invite/done')
+          await expect(
+            page.getByText('Your friends see new saves and notes by default.'),
+          ).toBeVisible()
+          await expect(page.getByText(audience)).toHaveCount(0)
         }
         expect(pairCalls).toEqual([])
         if (group) expect(counters()).toEqual({ uses: 1, used_by: null })

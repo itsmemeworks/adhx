@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import type { Metadata } from 'next'
 import { getCurrentUserId } from '@/lib/auth/session'
 import { getAccount } from '@/lib/auth/account'
+import { privateByDefault } from '@/lib/bookmarks/privacy'
 import { eq } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { invites } from '@/lib/db/schema'
@@ -37,6 +38,7 @@ export default async function InviteDonePage() {
         face ? { username: face.username, name: face.name, avatarUrl: face.avatarUrl } : null
       }
       hasEmail={!!account.identities.email}
+      privateDefault={privateByDefault(userId)}
     />
   )
 }

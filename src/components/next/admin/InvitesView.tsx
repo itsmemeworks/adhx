@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { CHECK_INVITES_EVENT, INVITE_COUNTS_EVENT, type InviteCounts } from '../AccountMenu'
 import type { InvitesBoard } from '@/lib/admin/boards/moderation'
+import { inviteAudience } from '@/lib/auth/invite-audience'
 import { SIGN_IN_LINKS_ID } from '@/lib/next-ui/routes'
 import { cn } from '@/lib/utils'
 import { copyText, useAdminAction } from './actions'
@@ -64,12 +65,13 @@ interface ReadyInvite {
 }
 
 function inviteMessage(invite: ReadyInvite) {
+  const { summary, choice } = inviteAudience(invite.group)
   return [
     invite.group
       ? 'Join our ADHX. Open this in Safari or Chrome, pick a name and tap Join. Message me your name here so I know who to let in.'
       : 'Join me on ADHX. Open this in Safari or Chrome, pick a name and tap Join. This link lets one person straight in. Please keep it to yourself.',
     invite.url,
-    'Keep using the same browser. Our group can see your saves and notes unless you choose Just for me.',
+    `Keep using the same browser. ${summary} ${choice}`,
   ].join('\n\n')
 }
 

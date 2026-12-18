@@ -446,7 +446,9 @@ describe('InvitesView', () => {
       expect(write).toHaveBeenCalledWith(expect.stringContaining('Message me your name')),
     )
     expect(write.mock.calls[0]![0]).toContain(url)
-    expect(write.mock.calls[0]![0]).toContain('Just for me')
+    expect(write.mock.calls[0]![0]).toContain('New saves start as Just for me.')
+    expect(write.mock.calls[0]![0]).toContain('Choose Your friends to share a save and its note.')
+    expect(write.mock.calls[0]![0]).not.toContain('see new saves and notes by default')
     const buttons = screen.getAllByRole('button', { name: 'Copy link' })
     fireEvent.click(buttons[0]!)
     fireEvent.click(buttons[1]!)
@@ -455,6 +457,22 @@ describe('InvitesView', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     rerender(<InvitesView data={{ ...data, links: [] }} />)
     expect(screen.queryByLabelText('New invitation')).not.toBeInTheDocument()
+  })
+
+  it('explains the shared default for a single-use invitation', async () => {
+    const write = clipboard()
+    const url = 'https://join.example/invite/one'
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+    fetchMock.mockImplementation(() => json({ id: 'single1', url, expiresAt }))
+    render(<InvitesView data={data} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Invite one person' }))
+    expect(await screen.findByLabelText('New invitation')).toHaveValue(url)
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+    const message = write.mock.calls[0]![0]
+    expect(message).toContain('Your friends see new saves and notes by default.')
+    expect(message).toContain('Choose Just for me to keep a save private.')
+    expect(message).not.toContain('New saves start as Just for me.')
   })
 
   it('only replaces an older invite after confirming it will stop working', async () => {

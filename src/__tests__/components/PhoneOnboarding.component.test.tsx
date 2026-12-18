@@ -70,7 +70,8 @@ describe('phone setup', () => {
     )
     expect(screen.queryByText(/Google Play/)).toBeNull()
     expect(screen.getByText(/install TestFlight first/)).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Connect this phone' })).toHaveAttribute(
+    expect(screen.getByText(/In ADHX, tap Connect this phone/)).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Open the ADHX app' })).toHaveAttribute(
       'href',
       'com.adhx.share://connect?server=https%3A%2F%2Ffriends.example',
     )
@@ -79,6 +80,21 @@ describe('phone setup', () => {
       config.shortcut,
     )
   })
+  it.each(['ios', 'android'])(
+    'distinguishes opening the installed %s app from connecting it without a store link',
+    async (platform) => {
+      identity.platform = platform
+      render(<PhoneOffer account="a" config={{ connect: true }} />)
+      expect(await screen.findByRole('link', { name: 'Open the ADHX app' })).toHaveAttribute(
+        'href',
+        'com.adhx.share://connect?server=https%3A%2F%2Ffriends.example',
+      )
+      expect(screen.getByText(/Already installed\? In ADHX, tap Connect this phone/)).toBeVisible()
+      expect(screen.getByText(/Confirm your name in the browser where you joined/)).toBeVisible()
+      expect(screen.queryByRole('link', { name: 'Connect this phone' })).toBeNull()
+      expect(screen.queryByRole('link', { name: /Get it on/ })).toBeNull()
+    },
+  )
   it('keeps the feed clear unless an install is possible, and dismissal belongs to one account', async () => {
     const ui = (id: string, ready: boolean) => (
       <PhoneOffer key={id} account={id} compact config={ready ? config : undefined} />

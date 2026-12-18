@@ -2,6 +2,8 @@
 
 **Start with your invitation.** Open it in your usual Safari or Chrome browser, choose a name and tap **Join**. If your host needs to approve you, keep that tab. Once your feed opens, you're in. You can watch, react, search and paste a link here.
 
+**Who sees a save?** With a group link, new saves start as **Just for me**. Choose **Your friends** to share a save and its note. A one-person invitation starts with shared saves instead. Check or change your default under **Settings → You**.
+
 ## Which way is yours?
 
 To send a post straight from another app, tap **Add ADHX to Share** in the feed or **Settings → Phone app**. You only see options your host and browser support.
@@ -11,7 +13,7 @@ To send a post straight from another app, tap **Add ADHX to Share** in the feed 
 | [iPhone](#iphone)   | [TestFlight](#testflight) or the App Store when offered | Add an offered Shortcut or paste a post link           |
 | [Android](#android) | Google Play when offered                                | Install from Chrome if available, or paste a post link |
 
-**Already installed?** In the browser where you joined, tap **Connect this phone**. Check the name before tapping **Continue**. The native app can now use your account. You never need to send anyone a password or a pairing code.
+**Already installed?** In the browser where you joined, go to **Settings → Phone app → Open the ADHX app**. In ADHX, tap **Connect this phone**. Back in the browser, check your name before tapping **Continue**. The native app can now use your account. You never need to send anyone a password or a pairing code.
 
 ## Android
 
@@ -36,7 +38,7 @@ For manual Android installs, use Android 8.0 or later and a release from a sourc
 
 1. Tap **Get it on TestFlight**. If Apple asks, install [TestFlight](https://apps.apple.com/app/testflight/id899247664) first, then return to the ADHX link.
 2. Accept the beta and tap **Install**.
-3. Return to your original feed in Safari, tap **Connect this phone** and confirm your name. If ADHX opens with a button to connect, that works too when Safari is your usual browser.
+3. Return to **Settings → Phone app** in Safari. Tap **Open the ADHX app**, then **Connect this phone** in ADHX. Confirm your name in Safari.
 
 Updates arrive in TestFlight. [Apple limits a test build to 90 days](https://developer.apple.com/testflight/). If it expires, open the feed in your browser and ask your host for a newer build.
 
@@ -196,7 +198,7 @@ SideStore, and if it stays, [tell us](https://github.com/itsmemeworks/adhx/issue
 
 ## Connect it to your ADHX
 
-**From your feed**. In the same browser where you joined, open **Settings → Phone app → Connect this phone**. Open the app if prompted. If it asks to continue in your browser, check the site and your name. Only tap **Continue** if you started this yourself. If the page asks you to join again, check that your default browser and profile are the ones where you can see the feed. Avoid private tabs and chat previews.
+**From your feed**, use the same browser where you joined. Tap **Settings → Phone app → Open the ADHX app** and allow it to open. Tap **Connect this phone** in ADHX. When your browser opens, check the site and your name. Only tap **Continue** if you started this yourself. If the page asks you to join again, check that your default browser and profile are the ones where you can see the feed. Avoid private tabs and chat previews.
 
 Choose **Watch with sound** or **Start muted**. Try **Share → ADHX** from one post. Check whether it says **Just for me** before saving. Your host may need time to fetch the media. You can leave after the save is queued.
 
