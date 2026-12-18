@@ -21,7 +21,7 @@ export default function PrivacyPage() {
           rows, on its own server.
         </p>
         <p className="m-0 text-[14px] text-nx-ink/55">
-          <span>Last updated 25 October 2026. The canonical copy is </span>
+          <span>Last updated 18 December 2026. The canonical copy is </span>
           <a
             href="https://github.com/itsmemeworks/adhx/blob/main/PRIVACY.md"
             className="text-nx-ink underline underline-offset-2"
@@ -35,8 +35,13 @@ export default function PrivacyPage() {
           <ul className="m-0 flex list-disc flex-col gap-2 pl-5">
             <li>
               Named to friends, never to strangers. A member is anyone who can sign in here
-              (approved and not banned). Your saves are shared with members: they see the post, your
-              name, picture, when you saved it and your note.
+              (approved and not banned). When you share a save, members see the post, your name,
+              picture, when you saved it and your note.
+            </li>
+            <li>
+              New accounts created through group links start with “Just for me”. One-person
+              invitations start with shared saves. Change the default in Settings → You. This leaves
+              earlier saves as they were.
             </li>
             <li>
               “Just for me” keeps a save out of everyone else’s feed, channels, search, Right now

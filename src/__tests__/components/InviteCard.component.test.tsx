@@ -128,7 +128,9 @@ describe('InviteDoneClient', () => {
   it('explains how to share when the account starts private', () => {
     render(<InviteDoneClient username="cleo" hasEmail={false} privateDefault />)
     expect(screen.getByText('New saves start as Just for me.')).toBeVisible()
-    expect(screen.getByText('Choose Your friends to share a save and its note.')).toBeVisible()
+    expect(
+      screen.getByText('Turn off Just for me on a save to share it and its note.'),
+    ).toBeVisible()
     expect(screen.queryByText(/see new saves and notes by default/)).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })

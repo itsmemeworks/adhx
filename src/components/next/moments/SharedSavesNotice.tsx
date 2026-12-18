@@ -22,11 +22,7 @@ function remember(): void {
   }
 }
 
-/**
- * Once, for signed-in members: saves are shared with your people (older
- * accounts joined the shared feed on upgrade), and how to keep one to
- * yourself. No "now": most people reading it joined after that.
- */
+/** The current preference says nothing about the audience of a past save. */
 export function SharedSavesNotice() {
   const { me } = useAuthMe()
   // Read storage after mount so the server render and hydration agree.
@@ -49,8 +45,8 @@ export function SharedSavesNotice() {
         <Users className="h-5 w-5" strokeWidth={2} />
       </span>
       <p className="m-0 min-w-0 flex-1 text-[15px] leading-[1.35]">
-        <span className="font-extrabold">Your saves are shared with your people.</span>
-        <span>{' Make any of them private from the post’s ⋯ menu.'}</span>
+        <span className="font-extrabold">You choose who sees each save.</span>
+        <span>{' Use Just for me in the post’s ⋯ menu to keep it private.'}</span>
       </p>
       <button
         type="button"

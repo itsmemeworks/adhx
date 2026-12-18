@@ -2,7 +2,7 @@
 
 **Start with your invitation.** Open it in your usual Safari or Chrome browser, choose a name and tap **Join**. If your host needs to approve you, keep that tab. Once your feed opens, you're in. You can watch, react, search and paste a link here.
 
-**Who sees a save?** With a group link, new saves start as **Just for me**. Choose **Your friends** to share a save and its note. A one-person invitation starts with shared saves instead. Check or change your default under **Settings → You**.
+**Who sees a save?** With a group link, new saves start as **Just for me**. To share a save and its note, turn off **Just for me** on the save or select **Your friends** on the web share form. A one-person invitation starts with shared saves instead. Check or change your default under **Settings → You**.
 
 ## Which way is yours?
 

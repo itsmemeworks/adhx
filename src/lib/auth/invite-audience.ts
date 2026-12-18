@@ -3,7 +3,7 @@ export function inviteAudience(privateDefault: boolean) {
   return privateDefault
     ? {
         summary: 'New saves start as Just for me.',
-        choice: 'Choose Your friends to share a save and its note.',
+        choice: 'Turn off Just for me on a save to share it and its note.',
       }
     : {
         summary: 'Your friends see new saves and notes by default.',

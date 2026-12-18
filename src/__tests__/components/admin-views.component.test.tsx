@@ -447,7 +447,9 @@ describe('InvitesView', () => {
     )
     expect(write.mock.calls[0]![0]).toContain(url)
     expect(write.mock.calls[0]![0]).toContain('New saves start as Just for me.')
-    expect(write.mock.calls[0]![0]).toContain('Choose Your friends to share a save and its note.')
+    expect(write.mock.calls[0]![0]).toContain(
+      'Turn off Just for me on a save to share it and its note.',
+    )
     expect(write.mock.calls[0]![0]).not.toContain('see new saves and notes by default')
     const buttons = screen.getAllByRole('button', { name: 'Copy link' })
     fireEvent.click(buttons[0]!)

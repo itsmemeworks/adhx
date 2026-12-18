@@ -103,6 +103,11 @@ for (const group of [true, false]) {
         expect(me.user.username).toBe(username)
         expect(me.isAdmin).toBe(false)
         expect(me.user.privateDefault).toBe(group)
+        await page.goto('/now')
+        const notice = page.getByRole('note').filter({ hasText: 'You choose who sees each save.' })
+        await expect(notice).toBeVisible()
+        await expect(notice).toContainText('Use Just for me')
+        await fits(page)
         if (group) {
           // Both Web Share Target and the iPhone Shortcut need an explicit
           // choice, even after the owner approves the new browser.
@@ -125,12 +130,35 @@ for (const group of [true, false]) {
           await fits(page)
           expect(writes).toEqual([])
 
-          // Returning to the welcome page should reflect a change in Settings.
-          const updated = await page.request.patch('/api/preferences', {
-            data: { 'save.privateDefault': 'false' },
-            headers: { Origin: E2E_ORIGIN },
+          // A failed write must not promise a new audience. A successful
+          // change should also be reflected on a return to the welcome page.
+          await page.goto('/settings')
+          const setting = page.getByRole('switch', { name: 'Just for me by default' })
+          await expect(setting).toBeChecked()
+          await expect(page.getByText('New saves start private.')).toBeVisible()
+          const blocked = Promise.withResolvers<void>()
+          await page.route('**/api/preferences', async (route) => {
+            if (route.request().method() !== 'PATCH') return route.continue()
+            await blocked.promise
+            await route.fulfill({ status: 503 })
           })
-          expect(updated.ok()).toBe(true)
+          try {
+            await setting.click()
+            await expect(setting).toBeDisabled()
+            await expect(setting).toBeChecked()
+          } finally {
+            blocked.resolve()
+          }
+          await expect(page.getByText(/Couldn’t confirm the change/)).toBeVisible()
+          await expect(setting).toBeChecked()
+          await expect(page.getByText('New saves start private.')).toBeVisible()
+          await page.unroute('**/api/preferences')
+          const refresh = page.waitForResponse((r) => r.url() === E2E_ORIGIN + '/api/auth/me')
+          await setting.click()
+          await expect(setting).not.toBeChecked()
+          expect((await (await refresh).json()).user.privateDefault).toBe(false)
+          await expect(page.getByText(/Couldn’t confirm the change/)).toHaveCount(0)
+          await expect(page.getByText('New saves are shared with your friends.')).toBeVisible()
           await page.goto('/invite/done')
           await expect(
             page.getByText('Your friends see new saves and notes by default.'),

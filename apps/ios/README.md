@@ -295,9 +295,10 @@ links now", and in the background through a background refresh task
 
 ## The friends feed
 
-Your people see what you save, named, unless you switch **Just for me** (on
-the share card, or in the player's More). The app only shows names the
-server sends it, which it does for members only.
+Group links start new members on **Just for me**. One-person invitations
+start with shared saves. Check **Just for me** on the share card before
+tapping **Done** or change it in the player’s More menu. Members can see
+your name and note on a shared save.
 
 - **Home** plays videos and photos unless you switch on text posts or
   articles (tap Home again). The choice is saved on your ADHX
