@@ -34,15 +34,28 @@ struct LiveEventParser {
     func liveChanges(slug: String?, ready: () -> Void, changed: () -> Void) async throws
 }
 
+/// The home stream has no room, presence, reaction or post data.
+struct InboxChanges: LiveChangeSource {
+    let client: ADHXClient
+    func liveChanges(slug: String?, ready: () -> Void, changed: () -> Void) async throws {
+        try await client.listen(slug: nil, inbox: true, ready: ready, changed: changed)
+    }
+}
+
 extension ADHXClient: LiveChangeSource {
     /// A dedicated ephemeral session: cancellation never cancels other API work.
     @MainActor func liveChanges(slug: String?, ready: () -> Void, changed: () -> Void) async throws {
+        try await listen(slug: slug, inbox: false, ready: ready, changed: changed)
+    }
+
+    @MainActor fileprivate func listen(slug: String?, inbox: Bool, ready: () -> Void, changed: () -> Void) async throws {
         if let slug, slug.range(of: "^[a-z0-9-]{1,64}$", options: .regularExpression) == nil { throw APIError.offline }
         guard let key, var parts = URLComponents(url: server, resolvingAgainstBaseURL: false) else { throw APIError.badKey("This phone isn’t connected any more.") }
         let base = parts.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let room = slug.map { "/\($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")" } ?? ""
         parts.percentEncodedPath = (base.isEmpty ? "" : "/" + base) + "/api/app/live" + room + "/stream"
         parts.queryItems = [URLQueryItem(name: "notify", value: "1")]
+        if inbox { parts.queryItems?.append(URLQueryItem(name: "scope", value: "inbox")) }
         guard let url = parts.url else { throw APIError.offline }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 45
@@ -80,7 +93,7 @@ private final class LiveNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked
 @MainActor
 enum LiveUpdates {
     static func follow(client: any LiveChangeSource, slug: String? = nil, fallback: UInt64 = 5_000_000_000,
-                       active: @escaping () -> Bool, refresh: @escaping () async -> Void) async {
+                       refreshImmediately: Bool = true, active: @escaping () -> Bool, refresh: @escaping () async -> Void) async {
         var streaming = false
         var refreshed = ContinuousClock.now
         let (signals, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -104,7 +117,7 @@ enum LiveUpdates {
         }
         let reconcile = Task {
             defer { continuation.finish() }
-            continuation.yield(())
+            if refreshImmediately { continuation.yield(()) }
             while !Task.isCancelled && active() {
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
                 let interval = streaming ? 30_000_000_000 : fallback

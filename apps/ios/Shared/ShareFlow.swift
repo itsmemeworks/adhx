@@ -31,16 +31,10 @@ final class ShareFlow: ObservableObject {
     /// "Add a note": said with the save, on the byline of everyone who sees it.
     @Published var note = ""
     static let noteLimit = 140
-    private var noteTask: Task<Void, Never>?
 
     /// "Just for me": no one else sees, counts or is told about this save.
     @Published private(set) var justForMe = false
-    /// Telling the server about a switch made after the save went.
-    @Published private(set) var privacyBusy = false
     @Published private(set) var privacyError: String?
-    /// The people this phone knows (from the feed and channels), who will see
-    /// a shared save.
-    let people: [Saver] = KnownPeople.all()
     private var privacyTouched = false
     private var client: ADHXClient?
 
@@ -52,6 +46,9 @@ final class ShareFlow: ObservableObject {
     private var saveTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var queueId: String?
+    /// An accepted job may be waiting for an acknowledgement from the server.
+    /// Only a link still on this phone can be changed purely offline.
+    var isWaitingOnPhone: Bool { phase == .offline && queueId == nil }
     private var privacyTask: Task<Void, Never>?
 
     /// Sending the kept file from the card itself (WhatsApp, Messages…),
@@ -72,8 +69,6 @@ final class ShareFlow: ObservableObject {
 
     /// Called once the sheet has animated away.
     var onFinish: (() -> Void)?
-    /// Opens a link outside the extension.
-    var onOpen: ((URL) -> Void)?
 
     static let pollInterval: UInt64 = 1_500_000_000
 
@@ -96,12 +91,6 @@ final class ShareFlow: ObservableObject {
     var posterURL: URL? {
         guard let server else { return nil }
         return ADHXClient.resolve(result?.posterUrl, against: server)
-    }
-
-    /// The app, on this post when there is one; never the website.
-    var openURL: URL? {
-        if let r = result, let url = Links.post(platform: r.platform, id: r.id) { return url }
-        return Links.app
     }
 
     var networkName: String { result?.network ?? Network.name(platform) }
@@ -134,6 +123,7 @@ final class ShareFlow: ObservableObject {
     // MARK: Flow
 
     func start(link: String?) {
+        guard !closeRequested else { return }
         guard let link else {
             phase = .notAPost
             return
@@ -151,14 +141,8 @@ final class ShareFlow: ObservableObject {
 
         var record = ShareRecord(link: link)
         record.connection = captured.id
-        // Settings → "Just for me by default": the switch starts on and the
-        // share goes out private.
-        if Prefs.justForMeByDefault {
-            justForMe = true
-            privacyTouched = true
-            record.wantsPrivate = true
-        }
-        record.privacyIntentVersion = 1
+        justForMe = Prefs.justForMeByDefault
+        record.beginAudienceChoice()
         guard History.upsert(record) else {
             phase = .problem(title: "Couldn’t save on this phone", message: "Free some space and try again.")
             return
@@ -175,45 +159,58 @@ final class ShareFlow: ObservableObject {
     func waitForSave() async {
         await saveTask?.value
         await privacyTask?.value
-        await noteTask?.value
     }
 
-    /// The note goes with the save once the card closes: on the saved post
-    /// (`/api/app/note`) when it has landed, else with the same share again
-    /// (same link and request id) after the first has been answered. It's kept
-    /// with the share first, so the app sends it later if this try doesn't
-    /// (offline, or the extension closed): `Flusher` and `StatusRefresher`.
-    private func sendNote() {
-        guard noteTask == nil, let text = Saver.clean(note), let client, let link, let recordId else { return }
-        switch phase {
-        case .saving, .saved, .alreadySaved, .offline: break
-        default: return
+    /// Only an explicit Done commits the audience. Persist before waiting on
+    /// the network so a killed extension can resume with the same version.
+    private func confirmAudience() -> Bool {
+        guard let client, let recordId, connectionIsCurrent else { return false }
+        let choice = (privacyTouched || justForMe) ? justForMe : nil
+        let text = Saver.clean(note)
+        guard History.update(id: recordId, { $0.confirmAudience(choice, note: text) }) != nil else {
+            privacyError = "Couldn’t remember that choice. Free some space and try again."
+            return false
         }
-        History.update(id: recordId) { $0.pendingNote = text }
-        // Waiting for a connection: it goes with the link.
-        if phase == .offline { return }
         let first = saveTask
-        noteTask = Task { [weak self] in
+        privacyTask = Task { [weak self] in
             await first?.value
-            guard self?.connectionIsCurrent == true else { return }
+            guard let self, connectionIsCurrent,
+                  let intent = History.all().first(where: { $0.id == recordId }) else { return }
             do {
-                if let r = self?.result {
-                    _ = try await client.setNote(platform: r.platform, id: r.id, note: text)
+                if let queueId = intent.queueId, intent.canAcknowledge {
+                    try await client.queuedPrivacy(id: queueId, private: intent.wantsPrivate, intentVersion: intent.intentVersion)
+                    guard connectionIsCurrent else { return }
+                    History.update(id: recordId) {
+                        $0.acknowledgePrivacy(version: intent.intentVersion, private: intent.wantsPrivate)
+                    }
+                } else if intent.queueId == nil, let result {
+                    // Compatibility with synchronous servers.
+                    if let choice, choice != result.isPrivate {
+                        let now = try await client.setPrivate(platform: result.platform, id: result.id, private: choice)
+                        guard connectionIsCurrent else { return }
+                        History.update(id: recordId) { $0.isPrivate = now }
+                    }
+                } else { return }
+                // A note on a shared repeat must never get there before a lock.
+                guard let text, connectionIsCurrent else { return }
+                if let result {
+                    _ = try await client.setNote(platform: result.platform, id: result.id, note: text)
                 } else {
-                    _ = try await client.save(url: link, deferPublish: true, requestId: recordId, note: text)
+                    _ = try await client.save(url: intent.link, deferPublish: true, requestId: recordId, note: text)
                 }
-                guard self?.connectionIsCurrent == true else { return }
+                guard connectionIsCurrent else { return }
                 History.update(id: recordId) { if $0.pendingNote == text { $0.pendingNote = nil } }
             } catch {
-                // Kept on the share; the app tries again.
+                // StatusRefresher retries the saved choice before any note.
             }
         }
+        return true
     }
 
     private func save(with client: ADHXClient, link: String, recordId: String) async {
         do {
             guard connectionIsCurrent else { return }
-            let answer = try await client.save(url: link, private: privacyTouched ? justForMe : nil, deferPublish: true, requestId: recordId)
+            let answer = try await client.save(url: link, deferPublish: true, requestId: recordId)
             guard connectionIsCurrent else { return }
             switch answer {
             case .saved(let r):
@@ -222,26 +219,19 @@ final class ShareFlow: ObservableObject {
                 // Your ADHX has it and saves it in its own time; ask how it's
                 // going while the sheet is open.
                 queueId = id
-                guard let intent = History.update(id: recordId, { $0.queue(id); $0.publishPending = true }) else {
+                guard History.update(id: recordId, { $0.queue(id); $0.publishPending = true }) != nil else {
                     phase = .problem(title: "Couldn’t remember that share", message: "It stays private. Free some space and try again.")
                     return
                 }
-                // A choice made before the POST answered is included here. The
-                // server holds new saves private until this is acknowledged.
-                privacyBusy = true
-                defer { privacyBusy = false }
-                try await client.queuedPrivacy(id: id, private: intent.wantsPrivate, intentVersion: intent.intentVersion)
-                guard connectionIsCurrent else { return }
-                History.update(id: recordId) { $0.acknowledgePrivacy(version: intent.intentVersion, private: intent.wantsPrivate) }
+                // Reading the queued post is safe while it is staged privately.
                 if !closeRequested { waitForServer(client: client, queueId: id) }
             }
         } catch APIError.offline, APIError.slow {
             guard connectionIsCurrent else { return }
-            // Once accepted, retry its acknowledgement rather than enqueueing
-            // a second job. StatusRefresher keeps the original privacy intent.
+            // A lost receipt is reconciled with the same request id.
             if queueId == nil {
                 History.update(id: recordId) { $0.stage = .queued }
-                OfflineQueue.add(id: recordId, link: link, isPrivate: privacyTouched ? justForMe : nil,
+                OfflineQueue.add(id: recordId, link: link, isPrivate: nil,
                                  connection: connection)
             }
             phase = .offline
@@ -264,12 +254,10 @@ final class ShareFlow: ObservableObject {
         if let recordId { History.update(id: recordId) { $0.apply(r) } }
         result = r
         platform = r.platform
-        let serverSays = r.isPrivate ?? false
-        if privacyTouched && serverSays != justForMe {
-            // Switched while it was saving: now the server has it, say so.
-            sendPrivacy(justForMe, platform: r.platform, id: r.id)
-        } else {
-            justForMe = serverSays
+        // A new post reports its temporary staging lock. A repeat reports
+        // the existing audience, which is preserved unless explicitly changed.
+        if !privacyTouched, r.alreadySaved == true {
+            justForMe = r.isPrivate ?? true
         }
         if r.alreadySaved == true {
             phase = .alreadySaved
@@ -348,59 +336,12 @@ final class ShareFlow: ObservableObject {
 
     // MARK: Just for me
 
-    /// The switch on the card. Before the post has landed it's remembered (and
-    /// sent with a waiting link); after, it goes to `/api/app/private`.
+    /// Changes stay in the card until Done, including while offline.
     func setJustForMe(_ on: Bool) {
-        guard connectionIsCurrent else { return }
-        guard on != justForMe, !privacyBusy else { return }
-        let intent: ShareRecord?
-        if let recordId {
-            intent = History.update(id: recordId) { $0.choosePrivacy(on) }
-            guard intent != nil else {
-                privacyError = "Couldn’t remember that choice. Free some space and try again."
-                return
-            }
-        } else { intent = nil }
+        guard connectionIsCurrent, !closeRequested, on != justForMe else { return }
         privacyTouched = true
         privacyError = nil
         justForMe = on
-        if let queueId, let client, let recordId, let intent {
-            privacyBusy = true
-            privacyTask = Task { [weak self] in
-                do {
-                    guard self?.connectionIsCurrent == true else { return }
-                    try await client.queuedPrivacy(id: queueId, private: on, intentVersion: intent.intentVersion)
-                    guard self?.connectionIsCurrent == true else { return }
-                    History.update(id: recordId) { $0.acknowledgePrivacy(version: intent.intentVersion, private: on) }
-                } catch {
-                    guard self?.connectionIsCurrent == true else { return }
-                    self?.privacyError = "Couldn’t change that. Try again."
-                }
-                self?.privacyBusy = false
-            }
-        } else if let r = result {
-            sendPrivacy(on, platform: r.platform, id: r.id)
-        } else if let recordId {
-            OfflineQueue.setPrivate(id: recordId, on)
-        }
-    }
-
-    private func sendPrivacy(_ on: Bool, platform: String, id: String) {
-        guard let client, connectionIsCurrent else { return }
-        privacyBusy = true
-        Task { [weak self] in
-            do {
-                let now = try await client.setPrivate(platform: platform, id: id, private: on)
-                guard let self, self.connectionIsCurrent else { return }
-                self.justForMe = now
-                if let recordId = self.recordId { History.update(id: recordId) { $0.isPrivate = now } }
-            } catch {
-                guard let self, self.connectionIsCurrent else { return }
-                self.justForMe = !on
-                self.privacyError = "Couldn’t change that. Try again."
-            }
-            self?.privacyBusy = false
-        }
     }
 
     // MARK: Send the file
@@ -484,10 +425,10 @@ final class ShareFlow: ObservableObject {
                 return
             }
             self.sending = .idle
-            self.onSendFiles?(export.files.map(\.url)) { [weak self] sent in
+            self.onSendFiles?(export.files.map(\.url)) { _ in
                 // The files stay until the other app has taken them.
                 export.cleanup()
-                if sent { self?.requestClose() }
+                // Sending a file elsewhere is independent of the post audience.
             }
         }
     }
@@ -499,15 +440,10 @@ final class ShareFlow: ObservableObject {
 
     // MARK: Actions
 
-    func requestClose() {
+    func requestClose(confirm: Bool = false) {
         guard !closeRequested else { return }
+        if confirm, connectionIsCurrent, !confirmAudience() { return }
         closeRequested = true
-        sendNote()
-    }
-
-    func openInADHX() {
-        if let url = openURL { onOpen?(url) }
-        requestClose()
     }
 
     /// The sheet has gone; stop polling and hand back to the system.

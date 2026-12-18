@@ -85,7 +85,7 @@ export function IosShortcutSettingsCard() {
  */
 function OwnShortcutCard({ origin }: { origin: string }) {
   const [copied, setCopied] = useState(false)
-  const prefix = `${origin}/share?url=`
+  const prefix = `${origin}/share/receive#url=`
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(prefix)
@@ -103,7 +103,7 @@ function OwnShortcutCard({ origin }: { origin: string }) {
           Add to the iOS share menu
         </h2>
         <p className="m-0 text-sm text-white/65">
-          Make a small shortcut once. Then from any app: Share → ADHX.
+          Make a shortcut once, then choose Share → ADHX from a post.
         </p>
       </div>
       <ol className="m-0 flex list-decimal flex-col gap-2 pl-5 text-sm leading-relaxed text-white/80">
@@ -114,7 +114,10 @@ function OwnShortcutCard({ origin }: { origin: string }) {
           <span>Tap the ⓘ button and turn on Show in Share Sheet.</span>
         </li>
         <li>
-          <span>Add the Open URLs action. Paste this, then add Shortcut Input after it:</span>
+          <span>
+            Add URL Encode and choose Shortcut Input. In Open URLs, paste the address below and put
+            the encoded result at the end.
+          </span>
         </li>
       </ol>
       <code className="block select-all break-all rounded-[8px] bg-black px-3 py-2.5 font-mono text-[13px] text-nx-cream">

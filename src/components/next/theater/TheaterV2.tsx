@@ -61,6 +61,8 @@ import type { FeedItem } from '@/components/feed/types'
 import { sanitizeTag } from '@/lib/utils/tag'
 import { Stage } from '@/components/theater/Stage'
 import { feedItemToTheaterItem } from '@/components/theater/collection-item'
+import { PhoneOffer } from '../PhoneOffer'
+import { phoneOptionsFor } from '@/lib/app/phone-install'
 import { useSendFile } from '@/components/theater/useSendFile'
 import { useTheaterSoundPreference } from '@/components/theater/useTheaterSoundPreference'
 import { usePreferencesOptional } from '@/lib/preferences-context'
@@ -692,15 +694,17 @@ export function TheaterV2({
     [current],
   )
   const video = useVideoState(currentKey)
-  const send = useSendFile(theaterItem)
+  const { me, loading: authLoading } = useAuthMe()
+  const send = useSendFile(authLoading ? null : theaterItem, {
+    account: me?.user?.id ?? null,
+    eager: !!source.shared,
+  })
   const saved = !!current && (current.saved || savedNow.has(currentKey))
   // "Just for me": the server's flag, then whatever was switched here.
   const [privateNow, setPrivateNow] = useState<Map<string, boolean>>(new Map())
   const isPrivate = !!current && (privateNow.get(currentKey) ?? !!current.post.isPrivate)
   // Your note on each post, as set here in the Save sheet (else the server's).
   const [noteNow, setNoteNow] = useState<Map<string, string | null>>(new Map())
-  // Savers are only sent to signed-in members; a save made here adds you.
-  const { me, loading: authLoading } = useAuthMe()
   // Seen (the feed's watched list): 2s on stage, or skipped. Members only.
   const markSeen = useSeenPosts(!authLoading && !!me?.user && !source.shared, me?.user?.id)
   // Watch counts (plays, finishes, seconds): members only, never a shared preview.
@@ -910,10 +914,9 @@ export function TheaterV2({
   }, [replaceItems])
 
   // ——— Tune in: new saves in this moment play next ———
-  const liveRevision = useRef(0)
+  const [roomRefresh, setRoomRefresh] = useState<{ source: PlaySource } | null>(null)
   useMomentStream(
     (event) => {
-      liveRevision.current++
       if (event.type === 'watching' && event.slug === source.moment) {
         watchingLive.current = true
         setWatching(event.watching)
@@ -960,39 +963,47 @@ export function TheaterV2({
     },
     source.moment,
     !!source.moment,
-    () => {
-      // Transport reconnection alone does not replay missed events. Reconcile
-      // the latest slice without replacing the player or forgetting older queue entries.
-      const epoch = pageEpoch.current
-      const revision = liveRevision.current
-      if (!source.moment) return
-      void fetchQueue(queueUrl(source, () => ''))
-        .then((response) => {
-          if (epoch !== pageEpoch.current) return
-          const fresh: SearchResultItem[] = (
-            response.items as unknown as { post: FeedItem; savedAt: string; savers?: Saver[] }[]
-          ).map(({ post, savedAt, savers }) => ({
-            post: savers ? { ...post, savers } : post,
-            savedAt,
-            saved: false,
-            matched: [],
-          }))
-          const have = new Set(itemsRef.current.map(resultKey))
-          const extra = fresh.filter((item) => !have.has(resultKey(item)))
-          const updated = new Map(fresh.map((item) => [resultKey(item), item]))
-          const current = itemsRef.current.map((item) =>
-            revision === liveRevision.current ? (updated.get(resultKey(item)) ?? item) : item,
-          )
-          if (!current.length) return // Initial source loading owns the first queue.
-          replaceItems(insertAfter(current, indexRef.current, extra))
-          if (extra.length) {
-            setArrivals((n) => n + extra.length)
-            if (waitingRef.current) goTo(indexRef.current + 1)
-          }
-        })
-        .catch(() => {})
-    },
+    () => setRoomRefresh({ source }),
   )
+
+  // Reconcile after reconnect or a worker update, including a signal that
+  // arrived while the initial queue was loading. Only the latest read wins.
+  useEffect(() => {
+    if (!source.moment || roomRefresh?.source !== source || load.status !== 'ready') return
+    const controller = new AbortController()
+    const requested = new Set(itemsRef.current)
+    void fetchQueue(
+      queueUrl(source, () => ''),
+      controller.signal,
+    )
+      .then((response) => {
+        if (controller.signal.aborted) return
+        const fresh: SearchResultItem[] = (
+          response.items as unknown as { post: FeedItem; savedAt: string; savers?: Saver[] }[]
+        ).map(({ post, savedAt, savers }) => ({
+          post: savers ? { ...post, savers } : post,
+          savedAt,
+          saved: false,
+          matched: [],
+        }))
+        const have = new Set(itemsRef.current.map(resultKey))
+        const extra = fresh.filter((item) => !have.has(resultKey(item)))
+        const updated = new Map(fresh.map((item) => [resultKey(item), item]))
+        // Preserve newer save events. A presence change or reaction cannot
+        // invalidate the fresh media on an otherwise untouched card.
+        const current = itemsRef.current.map((item) =>
+          requested.has(item) ? (updated.get(resultKey(item)) ?? item) : item,
+        )
+        if (!current.length) return
+        replaceItems(insertAfter(current, indexRef.current, extra))
+        if (extra.length) {
+          setArrivals((n) => n + extra.length)
+          if (waitingRef.current) goTo(indexRef.current + 1)
+        }
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [roomRefresh, source, load.status, goTo, replaceItems])
 
   /** "Wander": add posts near the moment that aren't in it. True if any were added. */
   const addWander = useCallback(async (): Promise<boolean> => {
@@ -1132,6 +1143,7 @@ export function TheaterV2({
     [source, videosOnly, replaceItems],
   )
 
+  const finishedWhileReacting = useRef<{ key: string; source: PlaySource } | null>(null)
   const blockingPanel = useRef(false)
   blockingPanel.current = panel === 'share' || panel === 'original'
   const next = useCallback(async () => {
@@ -1208,6 +1220,19 @@ export function TheaterV2({
     markSeen,
   ])
 
+  // A reaction can stay open beyond the end of a short clip. Resolve the
+  // next post against the latest queue exactly once after the picker closes.
+  useEffect(() => {
+    const held = finishedWhileReacting.current
+    if (!held) return
+    if (held.key !== currentKey || held.source !== source || !isVideo || video.playing) {
+      finishedWhileReacting.current = null
+    } else if (!reactOpen && !blockingPanel.current) {
+      finishedWhileReacting.current = null
+      void next()
+    }
+  }, [currentKey, source, isVideo, video.playing, reactOpen, panel, next])
+
   const prev = useCallback(() => {
     if (isVideo && video.progress > 0.1) return stage.seek(0)
     const i = prevIndex(items, index, { videosOnly })
@@ -1267,7 +1292,7 @@ export function TheaterV2({
   // A long post is read like an article: no timer, the bar shows how far down you are.
   const timed = !!current && !isVideo && kind !== 'article' && !longPost
   const dwell = useDwell({
-    active: timed && !ended && !caughtUp && panel === null,
+    active: timed && !ended && !caughtUp && !reactOpen && panel === null,
     seconds: current ? dwellSeconds(current) : 6,
     paused: timedPaused,
     resetKey: currentKey,
@@ -1590,9 +1615,9 @@ export function TheaterV2({
     if (send.supported) {
       const wasPlaying = isVideo && playingRef.current
       if (wasPlaying) stage.pause()
-      const ok = await send.send()
-      if (wasPlaying) stage.resume()
-      if (!ok && send.primed) flash('Ready. Tap Download again to save it.')
+      const at = currentKeyRef.current
+      await send.send()
+      if (wasPlaying && currentKeyRef.current === at) stage.resume()
       return
     }
     let text = postBody(current.post)
@@ -1874,11 +1899,28 @@ export function TheaterV2({
     return () => observer.disconnect()
   }, [wide, source.moment, load.status])
 
+  const phoneOffer =
+    load.status === 'ready' &&
+    me?.user &&
+    !wide &&
+    source.feed &&
+    !panel &&
+    !source.moment &&
+    !toast ? (
+      <PhoneOffer
+        key={me.user.id}
+        compact
+        inline={!current}
+        account={me.user.id}
+        config={phoneOptionsFor(me)}
+      />
+    ) : null
   if (load.status === 'ready' && !current && source.feed === 'new' && caughtUp) {
     // Opened New with nothing left you haven't seen.
     return (
       <div className="flex min-h-dvh flex-col bg-nx-stage font-nx-sans text-nx-cream">
         <NxHeader current={navHere} />
+        {phoneOffer}
         <main className="flex flex-1 flex-col pb-20 md:pb-0">
           <CaughtUpStage
             className="flex-1"
@@ -1901,6 +1943,7 @@ export function TheaterV2({
     return (
       <div className="flex min-h-dvh flex-col bg-nx-stage font-nx-sans text-nx-cream">
         <NxHeader current={navHere} />
+        {phoneOffer}
         <main className="flex flex-1 flex-col items-center justify-center gap-5 px-6 pb-24 text-center">
           {load.status === 'loading' ? (
             <AdhxLoader label="Lining them up…" />
@@ -1961,6 +2004,8 @@ export function TheaterV2({
   const words = postWords(current.post)
   const overlay = kind === 'post' || kind === 'article'
   const textOnly = !send.supported
+  const fileLabel =
+    send.mode === 'share' ? (kind === 'photo' ? 'Send photo' : 'Send video') : 'Download'
 
   // Where the post came from: the byline's network line opens the original.
   const originalUrl = sourceUrl(
@@ -2221,6 +2266,7 @@ export function TheaterV2({
               on ? 'text-nx-accent' : 'text-nx-ink',
             )
           : cn('bg-black/45 backdrop-blur-md', on ? 'text-nx-accent' : 'text-nx-ink'),
+      !wide && '[@media(max-height:660px)]:h-11 [@media(max-height:660px)]:w-11',
       ring && 'ring-2 ring-inset ring-nx-accent',
     )
   const railItem = (button: ReactNode, label: string) =>
@@ -2321,8 +2367,8 @@ export function TheaterV2({
                   covers={items}
                 />
               </div>
-              {/* Only where the room is wide enough to keep clear of the rail. */}
-              <div className="absolute right-6 top-1/2 z-10 hidden -translate-y-1/2 flex-col gap-2.5 xl:flex">
+              {/* The panel reserves its left gutter. The right belongs to Post actions. */}
+              <div className="absolute left-6 top-1/2 z-10 hidden -translate-y-1/2 flex-col gap-2.5 xl:flex">
                 <button
                   type="button"
                   aria-label="Previous"
@@ -2450,7 +2496,8 @@ export function TheaterV2({
                       muted={muted}
                       onRequestUnmute={() => setMuted(false)}
                       onEnded={() => {
-                        if (!blockingPanel.current) void next()
+                        if (reactOpen) finishedWhileReacting.current = { key: currentKey, source }
+                        else if (!blockingPanel.current) void next()
                       }}
                       photoCaption={false}
                       repeat={repeat === 'one'}
@@ -2950,7 +2997,7 @@ export function TheaterV2({
                     ? 'w-[60px] items-center gap-3.5 pb-3.5'
                     : wide
                       ? 'gap-3.5 pb-2'
-                      : 'absolute bottom-[34px] right-3 max-h-[calc(100%-150px)] gap-3 overflow-y-auto overscroll-contain [scrollbar-width:none]',
+                      : 'absolute bottom-[34px] right-3 max-h-[calc(100%-150px)] gap-3 overflow-y-auto overscroll-contain [scrollbar-width:none] [@media(max-height:660px)]:gap-1.5',
                 )}
               >
                 {current &&
@@ -3022,9 +3069,10 @@ export function TheaterV2({
                           : kind === 'article'
                             ? 'Copy the article'
                             : 'Copy the text'
-                        : 'Download'
+                        : fileLabel
                     }
-                    title={textOnly ? 'Copy the text' : 'Download'}
+                    title={textOnly ? 'Copy the text' : fileLabel}
+                    disabled={send.sending}
                     onClick={() => void downloadIt()}
                     className={railStyle()}
                   >
@@ -3045,7 +3093,7 @@ export function TheaterV2({
                       />
                     )}
                   </button>,
-                  textOnly ? 'Copy' : 'Download',
+                  textOnly ? 'Copy' : send.sending ? 'Preparing…' : fileLabel,
                 )}
                 {railItem(
                   // The network's own mark: who posted it and everything they wrote.
@@ -3400,6 +3448,9 @@ export function TheaterV2({
           <ShareSheet
             anchor={wide ? moreAnchor : null}
             url={publicUrl()}
+            file={send.supported ? { ...send, label: fileLabel } : undefined}
+            membersOnly={!!me?.friendGateway}
+            original={originalUrl}
             post={
               member ? { platform: current.post.platform ?? 'twitter', id: current.post.id } : null
             }
@@ -3508,6 +3559,7 @@ export function TheaterV2({
         </div>
         <AccountMenu className="pointer-events-auto" avatarOnPhones={false} />
       </header>
+      {phoneOffer}
       <BottomNav current={navHere} />
     </>
   )

@@ -11,6 +11,7 @@ struct PairResult: Decodable {
 struct MeResult: Decodable {
     let username: String?
     let name: String?
+    var privateDefault: Bool? = nil
     /// Your picture; older servers don't send it.
     let avatarUrl: String?
     /// upload · gob · x · generated (newer servers).
@@ -144,14 +145,18 @@ struct WhyReason: Decodable, Hashable {
     /// `like`: the post of yours it's most like, for the thumbnail.
     let post: ReasonPost?
 
-    init(kind: String? = nil, text: String, username: String? = nil, post: ReasonPost? = nil) {
+    /// A note sent to this recipient, independent of the sender's public save.
+    let note: String?
+
+    init(kind: String? = nil, text: String, username: String? = nil, post: ReasonPost? = nil, note: String? = nil) {
         self.kind = kind
         self.text = text
         self.username = username
         self.post = post
+        self.note = kind == "sent" && username?.isEmpty == false ? Saver.clean(note) : nil
     }
 
-    private enum Keys: String, CodingKey { case kind, text, username, post }
+    private enum Keys: String, CodingKey { case kind, text, username, post, note }
 
     /// An object with `text`, or just a line.
     init(from decoder: Decoder) throws {
@@ -162,7 +167,8 @@ struct WhyReason: Decodable, Hashable {
             self.init(kind: (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? nil,
                       text: try c.decode(String.self, forKey: .text),
                       username: (try? c.decodeIfPresent(String.self, forKey: .username)) ?? nil,
-                      post: (try? c.decodeIfPresent(ReasonPost.self, forKey: .post)) ?? nil)
+                      post: (try? c.decodeIfPresent(ReasonPost.self, forKey: .post)) ?? nil,
+                      note: try? c.decode(String.self, forKey: .note))
         }
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "empty reason"))
@@ -402,6 +408,15 @@ private struct ErrorBody: Decodable {
 
 // MARK: - Client
 
+/// A redirect must never carry a pairing code, verifier, upload or key.
+final class NoAPIRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 /// Talks to one ADHX server with one phone key.
 struct ADHXClient {
     let server: URL
@@ -423,7 +438,9 @@ struct ADHXClient {
         config.timeoutIntervalForResource = searchTimeout + 5
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: config)
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: NoAPIRedirect(), delegateQueue: nil)
     }()
 
     func pair(code: String, name: String) async throws -> PairResult {

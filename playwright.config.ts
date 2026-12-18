@@ -51,6 +51,10 @@ export default defineConfig({
     url: `${E2E_ORIGIN}/api/health`,
     reuseExistingServer: false,
     timeout: 180_000,
-    env: e2eProcessEnv(),
+    env: Object.fromEntries(
+      Object.entries(e2eProcessEnv()).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined,
+      ),
+    ),
   },
 })

@@ -23,7 +23,10 @@ interface Phone {
  * Settings → Phone app: install ADHX Share, scan a one-time code to connect
  * it, and see or remove the phones that can save here.
  */
-export function PhoneAppCard() {
+export function PhoneAppCard({
+  gateway = false,
+  children,
+}: { gateway?: boolean; children?: React.ReactNode } = {}) {
   const [phones, setPhones] = useState<Phone[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [connected, setConnected] = useState<string | null>(null)
@@ -37,7 +40,12 @@ export function PhoneAppCard() {
   const load = useCallback(async (signal?: AbortSignal): Promise<Phone[] | null> => {
     const id = ++generation.current
     try {
-      const res = await fetch('/api/app/phones', { cache: 'no-store', signal })
+      const res = await fetch('/api/app/phones', {
+        cache: 'no-store',
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+          : AbortSignal.timeout(10000),
+      })
       if (!res.ok) throw new Error()
       const data = await res.json()
       if (signal?.aborted || generation.current !== id) return null
@@ -52,6 +60,15 @@ export function PhoneAppCard() {
       return null
     }
   }, [])
+
+  useEffect(() => {
+    if (!gateway) return
+    const refresh = () => {
+      if (!document.hidden) void load(AbortSignal.timeout(10000))
+    }
+    document.addEventListener('visibilitychange', refresh)
+    return () => document.removeEventListener('visibilitychange', refresh)
+  }, [gateway, load])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -119,10 +136,15 @@ export function PhoneAppCard() {
   async function remove(phone: Phone) {
     if (!window.confirm(`Remove “${phone.name}”? It won’t be able to save here any more.`)) return
     setError(null)
-    const res = await fetch(`/api/app/phones/${encodeURIComponent(phone.id)}`, {
-      method: 'DELETE',
-    })
-    if (!res.ok) setError('Couldn’t remove that phone. Try again.')
+    try {
+      const res = await fetch(`/api/app/phones/${encodeURIComponent(phone.id)}`, {
+        method: 'DELETE',
+        signal: AbortSignal.timeout(10000),
+      })
+      if (!res.ok) throw new Error()
+    } catch {
+      setError('Couldn’t remove that phone. Try again.')
+    }
     await load()
   }
 
@@ -130,56 +152,59 @@ export function PhoneAppCard() {
     <SettingsCard
       id="phone-app"
       title="Phone app"
-      sub="Share posts to your ADHX from X, TikTok, YouTube and every other app, straight from the share menu."
+      sub="Save a post from X, TikTok or YouTube with Share → ADHX."
     >
-      <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
-        <ol className="m-0 flex min-w-0 flex-1 list-none flex-col gap-4 p-0">
-          <li className="flex items-start gap-3">
-            <Step n={1} />
-            <div className="flex flex-col gap-2">
-              <span className="text-[15px] font-bold">Install the app</span>
-              <div className="flex flex-wrap gap-2">
-                <a
-                  href={APP_DOWNLOADS.ios.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={SECONDARY}
-                >
-                  {APP_DOWNLOADS.ios.label}
-                </a>
-                <a
-                  href={APP_DOWNLOADS.android.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={SECONDARY}
-                >
-                  {APP_DOWNLOADS.android.label}
-                </a>
+      {children}
+      {!gateway && (
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+          <ol className="m-0 flex min-w-0 flex-1 list-none flex-col gap-4 p-0">
+            <li className="flex items-start gap-3">
+              <Step n={1} />
+              <div className="flex flex-col gap-2">
+                <span className="text-[15px] font-bold">Install the app</span>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href={APP_DOWNLOADS.ios.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={SECONDARY}
+                  >
+                    {APP_DOWNLOADS.ios.label}
+                  </a>
+                  <a
+                    href={APP_DOWNLOADS.android.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={SECONDARY}
+                  >
+                    {APP_DOWNLOADS.android.label}
+                  </a>
+                </div>
               </div>
-            </div>
-          </li>
-          <li className="flex items-start gap-3">
-            <Step n={2} />
-            <div className="flex flex-col gap-1">
-              <span className="text-[15px] font-bold">
-                <span className="md:hidden">
-                  Open it here with Connect this phone, or scan the code
+            </li>
+            <li className="flex items-start gap-3">
+              <Step n={2} />
+              <div className="flex flex-col gap-1">
+                <span className="text-[15px] font-bold">
+                  <span className="md:hidden">
+                    Open it here with Connect this phone, or scan the code
+                  </span>
+                  <span className="hidden md:inline">Open it and scan this code</span>
                 </span>
-                <span className="hidden md:inline">Open it and scan this code</span>
-              </span>
-              <span className="text-[13px] leading-relaxed text-nx-ink/65">
-                The code connects the app to this ADHX. It works once, for 10 minutes.
-              </span>
-              {localOnly && <LocalOnlyWarning />}
-            </div>
-          </li>
-        </ol>
+                <span className="text-[13px] leading-relaxed text-nx-ink/65">
+                  The code connects the app to this ADHX. It works once, for 10 minutes.
+                </span>
+                {localOnly && <LocalOnlyWarning />}
+              </div>
+            </li>
+          </ol>
 
-        <PairCodeBox
-          state={{ ...pair, busy: pair.busy || preparing }}
-          onShow={() => void showCode()}
-        />
-      </div>
+          <PairCodeBox
+            state={{ ...pair, busy: pair.busy || preparing }}
+            onShow={() => void showCode()}
+          />
+        </div>
+      )}
 
       {connected && (
         <div

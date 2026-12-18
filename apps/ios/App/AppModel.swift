@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var pairing = false
     @Published var pairError: String?
+    @Published private(set) var joinServer = BrowserConnection.configured
     @Published private(set) var sending = false
     /// Just paired: "Connected to …" shows once over Home.
     @Published var welcome = false
@@ -26,6 +27,8 @@ final class AppModel: ObservableObject {
     @Published var removedNote: String?
 
     private var pollTask: Task<Void, Never>?
+    private var retryAfter: ContinuousClock.Instant?
+    private var retryConnection: String?
 
     init() {
         #if DEBUG
@@ -35,9 +38,11 @@ final class AppModel: ObservableObject {
 
     /// Re-reads what the Share Extension may have written.
     func reload() {
+        let current = Store.connectionId
+        if current != connectionId { PlaybackSession.end(connectionId) }
         isConnected = Store.isConnected
         server = Store.server
-        connectionId = Store.connectionId
+        connectionId = current
         username = Store.username
         records = History.all()
         waiting = OfflineQueue.count
@@ -45,7 +50,49 @@ final class AppModel: ObservableObject {
 
     // MARK: Pairing
 
+    // Open the ordinary default browser, where the invitation was accepted.
+    // An isolated in-app browser may not have that membership. Forget the
+    // attempt after a few minutes, on another start or on any pairing change.
+    private var browser: BrowserConnection?
+
+    func connectFromBrowser() async {
+        guard !isConnected, !pairing, let server = joinServer else { return }
+        let attempt = BrowserConnection(server: server)
+        browser = attempt
+        pairError = nil
+        if !(await UIApplication.shared.open(attempt.start)), browser?.state == attempt.state {
+            browser = nil
+            pairError = "Couldn’t open your browser. Try again."
+        }
+    }
+
+    private func finishBrowserConnection(_ url: URL) {
+        guard !pairing, !isConnected else { return }
+        guard let attempt = browser, let code = attempt.code(from: url) else {
+            pairError = "Try Connect this phone again, then confirm your name."
+            return
+        }
+        browser = nil
+        pairing = true
+        pairError = nil
+        Task {
+            defer { pairing = false }
+            do {
+                let result: PairResult = try await ADHXClient(server: attempt.server, key: nil)
+                    .send("POST", "/api/app/connect/exchange", body: [
+                        "client": "ios", "code": code, "state": attempt.state, "verifier": attempt.verifier
+                    ])
+                await connected(server: attempt.server, result: result)
+            } catch let error as APIError {
+                pairError = error.message
+            } catch {
+                pairError = "Check your connection and try again."
+            }
+        }
+    }
+
     func pair(server: URL, code rawCode: String) async {
+        guard !pairing else { return }
         let code = Links.normalizedCode(rawCode)
         guard code.count == 8 else {
             pairError = "The code is 8 letters and numbers, like ABCD-EFGH."
@@ -69,9 +116,15 @@ final class AppModel: ObservableObject {
 
     /// Stores the key (pairing and email sign-in alike) and says hello.
     private func connected(server: URL, result: PairResult) async {
+        browser = nil
         PostReactionsModel.forget()
         PostPeopleModel.forget()
+        AuthImageLoader.shared.clear()
         Store.connect(server: server, result: result)
+        guard let current = Store.captureConnection(), current.client.key == result.key, current.client.server == server else {
+            pairError = "This phone couldn’t store the connection. Unlock it and try again."
+            return
+        }
         removedNote = nil
         YourFace.shared.reload()
         welcome = true
@@ -86,6 +139,7 @@ final class AppModel: ObservableObject {
     /// Asks your ADHX to email a 6-digit code. It always says yes (it never
     /// says whether there's an account), so errors here are about reaching it.
     func requestCode(server: URL, email: String) async -> Bool {
+        guard !pairing else { return false }
         pairing = true
         pairError = nil
         defer { pairing = false }
@@ -107,6 +161,7 @@ final class AppModel: ObservableObject {
 
     /// The code from the email: connects this phone like pairing does.
     func verifyCode(server: URL, email: String, code: String) async {
+        guard !pairing else { return }
         guard SignInWords.code(code).count == 6 else {
             pairError = "The code is 6 numbers."
             return
@@ -136,6 +191,18 @@ final class AppModel: ObservableObject {
 
     /// `adhx://pair?server=…&code=…` from the system camera or a scanned code.
     func handle(url: URL) {
+        guard !pairing else { return }
+        if url.scheme == BrowserConnection.scheme, url.host == "connected" {
+            finishBrowserConnection(url)
+            return
+        }
+        if let host = BrowserConnection.invitation(url) {
+            browser = nil
+            guard !isConnected else { return }
+            joinServer = host
+            pairError = nil
+            return
+        }
         if let post = Links.postRef(from: url) {
             open(post)
             return
@@ -159,6 +226,7 @@ final class AppModel: ObservableObject {
             let me = try await client.me()
             guard captured.isCurrent else { return }
             if let phone = me.name { Store.phoneName = phone }
+            if let choice = me.privateDefault { Prefs.seedPrivacy(choice) }
             YourFace.shared.update(me)
             connection = .connected
             reload()
@@ -175,6 +243,12 @@ final class AppModel: ObservableObject {
         guard let captured = Store.captureConnection() else { return }
         let outcome = await Flusher.shared.flush()
         guard captured.isCurrent else { return }
+        if case .stillOffline = outcome {
+            retryConnection = captured.id
+            retryAfter = .now.advanced(by: .seconds(15))
+        } else {
+            retryAfter = nil
+        }
         if case .badKey = outcome {
             Store.ifCurrent(captured.id) { disconnect() }
             return
@@ -185,9 +259,13 @@ final class AppModel: ObservableObject {
     }
 
     func sendWaitingNow() async {
+        guard !sending, let captured = Store.captureConnection() else { return }
         sending = true
         defer { sending = false }
         await refresh()
+        // Settings covers Home, so its periodic connection check is suspended.
+        guard captured.isCurrent else { return }
+        await checkConnection(quietly: true)
     }
 
     /// Polls statuses while something is still being kept and the app is open.
@@ -205,7 +283,11 @@ final class AppModel: ObservableObject {
                     await self.checkConnection(quietly: true)
                 }
                 self.reload()
-                let busy = self.records.contains { $0.needsStatus || $0.stage == .saving }
+                let busy = self.records.contains {
+                    $0.needsStatus || $0.stage == .saving || $0.publishPending == true || $0.pendingNote != nil
+                }
+                if self.connection == .unreachable && tick % 3 != 0 { continue }
+                if self.retryConnection == self.connectionId, let retry = self.retryAfter, retry > .now { continue }
                 if busy || self.waiting > 0 { await self.refresh() }
             }
         }
@@ -247,6 +329,8 @@ final class AppModel: ObservableObject {
     }
 
     func disconnect() {
+        Task { await RecentVideo.shared.clear() }
+        browser = nil
         PostReactionsModel.forget()
         PostPeopleModel.forget()
         Store.disconnect()

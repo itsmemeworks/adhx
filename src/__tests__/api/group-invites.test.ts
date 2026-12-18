@@ -151,6 +151,9 @@ describe('group links', () => {
       expect(res.headers.get('location')).toBe(`${BASE}/invite/waiting`)
       expect(user(name)?.approval).toBe('pending')
     }
+    const { privateByDefault } = await import('@/lib/bookmarks/privacy')
+    expect(privateByDefault(user('cleo')!.id)).toBe(true)
+    expect(privateByDefault(ADMIN)).toBe(false)
     expect(link(body.id)).toMatchObject({ uses: 3, usedAt: null })
 
     const joins = testInstance.db

@@ -12,6 +12,42 @@ import org.junit.Test
 
 class PostReactionsTest {
     @Test
+    fun failureAndRetryStayWithTheirPostAndConnection() {
+        val drafts = PostReactionDrafts()
+        drafts.edit("a", " first ")
+        assertTrue(drafts.begin("a"))
+        assertFalse(drafts.begin("a"))
+        drafts.edit("b", "second")
+        assertTrue(drafts.finish("a", "first", sent = false))
+        assertEquals(POST_REACT_FAILED, drafts.error("a"))
+        assertNull(drafts.error("b"))
+        assertFalse(drafts.sending("b"))
+        assertTrue(drafts.begin("a"))
+        assertTrue(drafts.finish("a", "first", sent = true))
+        assertEquals("", drafts.words("a"))
+        assertNull(drafts.error("a"))
+        assertEquals("second", drafts.words("b"))
+        assertEquals("", PostReactionDrafts().words("b"))
+    }
+
+    @Test
+    fun lateResponsesAndEmojiDoNotEraseEdits() {
+        val drafts = PostReactionDrafts()
+        drafts.edit("a", "old")
+        assertTrue(drafts.begin("a"))
+        drafts.edit("a", "new")
+        assertFalse(drafts.finish("a", "old", sent = true))
+        assertFalse(drafts.sending("a"))
+        assertTrue(drafts.begin("a"))
+        drafts.edit("a", "latest")
+        assertFalse(drafts.finish("a", "new", sent = false))
+        assertNull(drafts.error("a"))
+        assertTrue(drafts.begin("a"))
+        assertTrue(drafts.finish("a", null, sent = true))
+        assertEquals("latest", drafts.words("a"))
+    }
+
+    @Test
     fun keptReactionsDecodeAsTheContractSendsThem() {
         val page = AdhxApi.json.decodeFromString(
             PostReactionsResponse.serializer(),

@@ -574,12 +574,18 @@ export function PrivateRow({
  */
 export function ShareSheet({
   url,
+  file,
+  original,
+  membersOnly = false,
   post = null,
   waiting = false,
   onClose,
   anchor = null,
 }: {
   url: string
+  file?: import('@/components/theater/useSendFile').SendFile & { label: string }
+  original?: string | null
+  membersOnly?: boolean
   /** Members only: the post, for "Or straight to your people". */
   post?: { platform: string; id: string } | null
   /** Whether playback is held while this is open (says so). */
@@ -610,6 +616,36 @@ export function ShareSheet({
       {/* Its own 10 px inset beside the rail: 22 − 8 − 10 − 1 leaves the 8 px floor. */}
       <div className="flex flex-col gap-3 md:p-2.5 md:[--nx-nest:8px]">
         <span className="text-[15px] font-bold">Share this post</span>
+        {file && (
+          <>
+            <button
+              type="button"
+              disabled={file.sending}
+              onClick={() => void file.send()}
+              className="min-h-12 rounded-[var(--nx-nest)] bg-nx-accent px-4 text-base font-extrabold text-black disabled:opacity-70"
+            >
+              {file.sending ? 'Preparing file…' : file.label}
+            </button>
+            {(file.primed || file.error || file.notice) && (
+              <span role="status" className="text-sm text-nx-ink-soft">
+                {file.error || file.notice || 'File ready. Tap Send again.'}
+              </span>
+            )}
+            {file.mode === 'share' && file.error && (
+              <button
+                type="button"
+                className="min-h-11 text-[15px] font-bold"
+                disabled={file.sending}
+                onClick={() => void file.download()}
+              >
+                Download full file
+              </button>
+            )}
+          </>
+        )}
+        <span className="text-sm text-nx-ink-soft">
+          {membersOnly ? 'ADHX link · For approved members' : 'ADHX link'}
+        </span>
         <label className="sr-only" htmlFor="nx-share-link">
           Link to this post
         </label>
@@ -619,12 +655,12 @@ export function ShareSheet({
           readOnly
           value={url}
           onFocus={(e) => e.currentTarget.select()}
-          className="h-11 w-full rounded-[var(--nx-nest)] bg-white/[0.08] px-3 text-[13px] text-nx-ink/85 outline-none focus:ring-2 focus:ring-nx-accent"
+          className="h-11 w-full rounded-[var(--nx-nest)] bg-white/[0.08] px-3 text-base text-nx-ink/85 outline-none focus:ring-2 focus:ring-nx-accent"
         />
         <button
           type="button"
           onClick={() => void copy()}
-          className="flex h-11 items-center justify-center gap-2 rounded-[var(--nx-nest)] bg-nx-accent text-[15px] font-extrabold text-black"
+          className="flex h-11 items-center justify-center gap-2 rounded-[var(--nx-nest)] bg-nx-plate text-[15px] font-extrabold text-nx-ink"
         >
           {copied === 'yes' && <Check aria-hidden className="h-4 w-4" />}
           <span>{copied === 'yes' ? 'Link copied' : 'Copy link'}</span>
@@ -635,7 +671,16 @@ export function ShareSheet({
             onClick={() => void navigator.share({ url }).catch(() => {})}
             className="h-11 rounded-[var(--nx-nest)] border border-white/25 text-[15px] font-bold text-nx-ink"
           >
-            More ways to share…
+            Share link
+          </button>
+        )}
+        {canShare && original && (
+          <button
+            type="button"
+            className="min-h-11 text-[15px] font-bold text-nx-ink"
+            onClick={() => void navigator.share({ url: original }).catch(() => {})}
+          >
+            Share original link
           </button>
         )}
         {copied === 'blocked' && (

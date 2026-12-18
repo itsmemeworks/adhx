@@ -4,13 +4,11 @@ import SwiftUI
 struct PlayerExtras {
     /// Shows the feed's why chip, and "Why this one" in More.
     var onWhy: ((PhonePost) -> Void)?
-    /// Room under the caption for something the screen puts there (Live's reactions).
-    var bottomInset: CGFloat = 0
     /// Where short messages sit, under whatever bar the screen has on top.
     var toastTop: CGFloat = 64
     /// A last page after the posts (New's "You're all caught up").
     var endPage: AnyView?
-    /// Live: a React button at the top of the rail, lit while its picker is open.
+    /// Live supplies its own reaction composer.
     var react: ReactButton?
     /// Live: the moment's name, on a chip over the byline ("In Babies vs objects").
     var inMoment: String?
@@ -28,7 +26,7 @@ struct PlayerExtras {
 
     struct ReactButton {
         var isOpen: Bool
-        var toggle: () -> Void
+        var open: () -> Void
     }
 }
 
@@ -56,9 +54,9 @@ struct PlayerView: View {
     /// React on any post (Live brings its own room).
     @StateObject private var reactions = PostReactionsModel()
     @State private var picking = false
-    @State private var words = ""
+    // A retry belongs to the post it was written about, even after a swipe.
+    @State private var drafts = ReactionDrafts()
     @State private var reacting = false
-    @State private var reactNote: String?
     @FocusState private var typing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A friend's channel, opened from the faces on a post.
@@ -66,6 +64,8 @@ struct PlayerView: View {
     /// The post whose file is being sent.
     @State private var sending: PhonePost?
     @State private var current: String?
+    @State private var positioned = false
+    @State private var initialKey: String?
     @State private var toast: String?
     @State private var toastTask: Task<Void, Never>?
     /// Turned sideways: just the media, whole, nothing over it.
@@ -76,8 +76,6 @@ struct PlayerView: View {
     @State private var covered = false
     /// `extras.startRepeating` has been applied.
     @State private var startedRepeating = false
-    /// The video ended while you were reacting or sending: it moves on when you're done.
-    @State private var endedWhileHeld = false
     @Environment(\.scenePhase) private var scenePhase
 
     init(posts: [PhonePost], server: URL, clean: Binding<Bool>,
@@ -91,18 +89,27 @@ struct PlayerView: View {
         _scrubbing = scrubbing
         _jumpTo = jumpTo
         self.onShow = onShow
-        _current = State(initialValue: start ?? posts.first?.key)
+        let key = PlayerSelection.start(in: posts, requested: start, end: extras.endPage == nil ? nil : Self.endKey)
+        _initialKey = State(initialValue: key)
+        _current = State(initialValue: key)
     }
 
     /// Live passes its own React button; everywhere else the player has one.
     private var ownReact: Bool { extras.react == nil }
 
+    private var source: PlayerSelection.Source? {
+        PlayerSelection.source(in: posts, current: current)
+    }
+
+    private var presentation: PlayerPresentation {
+        PlayerPresentation(reacting: extras.react?.isOpen ?? picking, sharing: sending != nil)
+    }
+
     /// What the pages get: the player's React button when the screen has none.
     private var pageExtras: PlayerExtras {
         guard ownReact else { return extras }
         var page = extras
-        page.react = .init(isOpen: picking, toggle: togglePicker)
-        if picking { page.bottomInset += 146 }
+        page.react = .init(isOpen: picking, open: { picking = true })
         return page
     }
 
@@ -113,14 +120,20 @@ struct PlayerView: View {
                 FloatingReactions(reactions: reactions.floating, server: server)
                     .padding(.top, 200)
                     .padding(.trailing, 80)
-                    .frame(height: 500, alignment: .top)
+                    .frame(maxHeight: 500, alignment: .top)
                     .allowsHitTesting(false)
-                if picking && !clean {
+                if picking && !clean, let key = current {
                     VStack {
                         Spacer()
-                        ReactPicker(words: $words, typing: $typing, sending: reacting, note: reactNote,
+                        ReactPicker(words: draft(for: key), typing: $typing, sending: reacting,
+                                    retrying: drafts.retrying(key), note: drafts.failure(key),
                                     hint: "Up to \(LiveSay.maxText) characters. People who can see this post see it when they watch it.",
-                                    onEmoji: { react(.emoji($0)) }, onWords: reactWords)
+                                    close: {
+                                        typing = false
+                                        picking = false
+                                    },
+                                    onEmoji: { react(.emoji($0), on: key) }, onWords: { reactWords(on: key) })
+                            .id(key)
                             .padding(.horizontal, 12)
                             .padding(.bottom, typing ? 8 : 30)
                     }
@@ -156,7 +169,7 @@ struct PlayerView: View {
         .preference(key: PlayerToastUp.self, value: toast != nil && !clean)
         // Landscape is only for watching (OrientationGate).
         .mayTurnToWatch()
-        .uprightWhile(friend != nil || sending != nil || picking)
+        .uprightWhile(friend != nil || presentation.held)
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { turned in
             guard turned != landscape else { return }
             landscape = turned
@@ -171,15 +184,33 @@ struct PlayerView: View {
     }
 
     private var pager: some View {
+        ScrollViewReader { reader in
+            pages
+                .onGeometryChange(for: Bool.self) { $0.size.height > 0 && $0.size.width > 0 } action: { ready in
+                    guard ready, !positioned else { return }
+                    positioned = true
+                    // Paging can ignore a nonfirst initial id while presenting the player.
+                    guard let initialKey, initialKey != posts.first?.key else { return }
+                    current = initialKey
+                    reader.scrollTo(initialKey, anchor: .top)
+                }
+        }
+    }
+
+    private var pages: some View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(posts, id: \.key) { post in
                     PostPage(post: post, server: server, onScreen: post.key == current,
                              playback: playback, clean: $clean, extras: pageExtras, say: say,
-                             openFriend: { friend = $0 }, send: { sending = $0 },
+                             openFriend: { friend = $0 }, send: { post in
+                                 if let selected = PlayerSelection.share(post, current: current) { sending = selected }
+                             },
                              advance: { next() }, hasNext: hasNext(after: post),
                              reply: replier(post), answer: answer(post),
-                             held: sending != nil || pageExtras.react?.isOpen == true, landscape: landscape)
+                             presentation: presentation, landscape: landscape)
+                        .allowsHitTesting(post.key == current)
+                        .accessibilityHidden(post.key != current)
                         .containerRelativeFrame([.horizontal, .vertical])
                         .id(post.key)
                 }
@@ -192,19 +223,34 @@ struct PlayerView: View {
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $current)
+        .scrollPosition(id: Binding(get: { current }, set: { key in
+            // Ignore the first layout's transient page zero and gaps between pages.
+            if positioned, let key { current = key }
+        }))
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
         .background(Theme.stage.ignoresSafeArea())
-        .onChange(of: current, initial: true) { _, key in showCurrent(key) }
+        .onChange(of: current, initial: true) { _, key in
+            picking = false
+            typing = false
+            showCurrent(key)
+        }
         .onChange(of: posts.map(\.key)) { _, keys in
             // A reload that no longer has the post on screen starts at the top.
             if let current, current != Self.endKey, !keys.contains(current) { self.current = keys.first }
             showCurrent(self.current)
         }
+        // Media readiness is independent of selection. Keep the composer,
+        // queue position and seen state when a text card becomes playable.
+        .onChange(of: source, initial: true) { _, file in
+            if file == nil || (scenePhase == .active && !covered) { play(file) }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                if !covered { playback.resume() }
+                if !covered {
+                    play(source)
+                    playback.resume()
+                }
             } else if !playback.keepsPlayingOutside {
                 playback.stop()
             }
@@ -216,16 +262,14 @@ struct PlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .adhxOpenedPostClosed)) { _ in
             // Back on this one: paused where it was, a tap plays it.
             covered = false
+            // A worker may have finished under the overlay. Prepare the
+            // current source too, keeping the returning player paused.
+            if scenePhase == .active { play(source, autoplay: false) }
         }
-        .onAppear {
-            playback.onEnded = {
-                if sending != nil || picking { endedWhileHeld = true } else { next() }
-            }
-        }
-        .onChange(of: sending == nil && !picking) { _, free in
-            guard free, endedWhileHeld else { return }
-            endedWhileHeld = false
-            next()
+        // Use the latest queue and Live picker state, including posts that
+        // arrived after this player appeared. A swipe invalidates the finish.
+        .onChange(of: presentation.advanceAfter(finished: playback.finishedPost, current: current)) { _, key in
+            if key != nil { next() }
         }
         .onAppear {
             // Once: coming back from a friend's channel mustn't switch it on again.
@@ -242,27 +286,20 @@ struct PlayerView: View {
         .onDisappear { playback.stop() }
     }
 
+    private func play(_ file: PlayerSelection.Source?, autoplay: Bool = true) {
+        playback.show(ADHXClient.resolve(file?.address, against: server), key: file?.key, autoplay: autoplay)
+    }
+
     private func showCurrent(_ key: String?) {
-        endedWhileHeld = false
         if ownReact {
-            picking = false
-            typing = false
-            reactNote = nil
             let post = key.flatMap { key in posts.first { $0.key == key } }
             reactions.arrive(post?.ref, notes: post.map(Self.notes) ?? [], again: extras.replayReactions)
         }
         if key == Self.endKey {
-            playback.show(nil)
             onShow(posts.count)
-            return
+        } else if let key, let index = posts.firstIndex(where: { $0.key == key }) {
+            onShow(index)
         }
-        guard let key, let index = posts.firstIndex(where: { $0.key == key }) else {
-            playback.show(nil)
-            return
-        }
-        onShow(index)
-        let post = posts[index]
-        playback.show(post.plays ? ADHXClient.resolve(post.media.first?.url, against: server) : nil, key: post.key)
     }
 
     /// A video ended with Repeat off (or a photo's time ran out): on to the next save.
@@ -273,16 +310,14 @@ struct PlayerView: View {
         withAnimation(.easeInOut(duration: 0.35)) { self.current = next }
     }
 
-    private func togglePicker() {
-        picking.toggle()
-        if !picking { typing = false }
-        reactNote = nil
+    private func draft(for key: String) -> Binding<String> {
+        Binding(get: { drafts[key] }, set: { drafts.edit($0, for: key, current: current) })
     }
 
-    private func reactWords() {
-        let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func reactWords(on key: String) {
+        let text = drafts.text(key)
         guard !text.isEmpty else { return }
-        react(.text(text))
+        react(.text(text), on: key)
     }
 
     /// The savers' notes float up first, like anything else said on it
@@ -316,22 +351,21 @@ struct PlayerView: View {
     }
 
     /// Floats at once with your face; kept for whoever watches it next.
-    private func react(_ say: LiveSay) {
-        guard !reacting, let current, let post = posts.first(where: { $0.key == current }) else { return }
+    private func react(_ say: LiveSay, on key: String) {
+        guard !reacting, current == key, let post = posts.first(where: { $0.key == key }) else { return }
         reacting = true
-        reactNote = nil
+        drafts.begin(key)
         let you = YourFace.shared.you(from: post.savers.first(where: \.isYou))
         Task {
             let sent = await reactions.react(say, you: you, to: post.ref)
             reacting = false
+            guard drafts.finish(say, on: key, sent: sent), current == key else { return }
             if sent {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                if case .text(let text) = say, words.trimmingCharacters(in: .whitespacesAndNewlines) == text { words = "" }
                 typing = false
                 picking = false
             } else {
-                reactNote = "Couldn’t send that. Try again."
-                UIAccessibility.post(notification: .announcement, argument: reactNote)
+                UIAccessibility.post(notification: .announcement, argument: drafts.failure(key))
             }
         }
     }
@@ -364,12 +398,11 @@ private struct PostPage: View {
     var advance: () -> Void = {}
     /// Something plays after this one (else a post that can't play just stays).
     var hasNext = true
-    /// Sends a reply to whoever sent this post (a reaction on it).
+    /// Reacts on a sent post. Anyone who can see the post can see the reaction.
     var reply: ((LiveSay) async -> Bool)? = nil
-    /// The newest answer from someone else on this post, for "Pete replied · 2m".
+    /// The newest answer from someone else on this post, for "Pete reacted · 2m".
     var answer: LiveReactionEvent? = nil
-    /// Something over the player (the send sheet, Live's picker): photos wait.
-    var held = false
+    let presentation: PlayerPresentation
     /// Turned sideways: the media whole, and taps only pause.
     var landscape = false
     @Environment(\.openURL) private var openURL
@@ -391,7 +424,8 @@ private struct PostPage: View {
     @State private var photoPaused = false
     /// The original post: who posted it, their words in full, and the way there.
     @State private var original = false
-    /// "Reply to Ana" is up.
+    /// the reaction sheet is up.
+    @Environment(\.dynamicTypeSize) private var reactionTextSize
     @State private var replying = false
     @State private var replyHold = PlaybackHold()
     /// The face was tapped: the bottom row shows who's on this one.
@@ -416,14 +450,14 @@ private struct PostPage: View {
                                                .init(color: .black.opacity(0.55), location: 0.35),
                                                .init(color: .black.opacity(0.92), location: 1)],
                                        startPoint: .top, endPoint: .bottom)
-                            .frame(height: 420 + extras.bottomInset)
+                            .frame(height: 420)
                     }
                     .allowsHitTesting(false)
                 }
-                if !scrubbing {
+                if !scrubbing && presentation.showControls {
                     caption
                         // Above the bottom row (44 tall, 30 up: clear of the home bar).
-                        .padding(.bottom, 92 + extras.bottomInset)
+                        .padding(.bottom, 92)
                         .transition(.opacity)
                 }
                 if scrubbing, let at = playback.scrubTime {
@@ -437,9 +471,11 @@ private struct PostPage: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
                 }
-                bottomRow
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 30)
+                if presentation.showControls {
+                    bottomRow
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 30)
+                }
             } else if (post.kind == "video" || post.kind == "photo") && onScreen {
                 ProgressLine(fraction: post.kind == "photo" ? photoFraction
                                 : playback.duration > 0 ? playback.time / playback.duration : 0,
@@ -466,13 +502,13 @@ private struct PostPage: View {
         .sheet(isPresented: $replying) {
             if let sender = WhyChip.face(post), let reply {
                 ReplySheet(sender: sender, server: server,
-                           note: post.savers.first { $0.username == sender.username }?.note,
+                           note: post.whyReasons.first { $0.kind == "sent" && $0.username == sender.username }?.note,
                            send: { what in
                                let sent = await reply(what)
-                               if sent { replying = false; say("Sent to \(sender.displayName)") }
+                               if sent { replying = false; say("Reaction posted") }
                                return sent
                            })
-                    .presentationDetents([.height(340)])
+                    .presentationDetents(reactionTextSize.isAccessibilitySize ? [.large] : [.height(385), .large])
                     .presentationDragIndicator(.visible)
                     .frostedSheet()
             }
@@ -574,14 +610,14 @@ private struct PostPage: View {
 
     /// Hold the picture: everything but the media goes; a tap brings it back.
     private func hideChrome() {
-        guard !clean else { return }
+        guard !clean, presentation.showControls else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         clean = true
     }
 
     /// The photo timer runs while this photo is on screen and nothing is over it.
     private var photoTimerKey: String {
-        let running = onScreen && !photoPaused && !held && !more && !savedSheet && sharing == nil && !replying
+        let running = onScreen && !photoPaused && !presentation.held && !more && !savedSheet && sharing == nil && !replying
         // Repeat switched on after the last post's time ran out starts it again.
         return "\(running)-\(photo)-\(playback.repeatOne)"
     }
@@ -589,7 +625,7 @@ private struct PostPage: View {
     /// Photos move on by themselves, `PhotoTimer.seconds` each: the next photo
     /// in an album, then the next post.
     private func runPhotoTimer() async {
-        guard onScreen, !photoPaused, !held, !more, !savedSheet, sharing == nil, !replying else { return }
+        guard onScreen, !photoPaused, !presentation.held, !more, !savedSheet, sharing == nil, !replying else { return }
         let step = 0.1
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
@@ -670,17 +706,25 @@ private struct PostPage: View {
         .padding(.trailing, 12)
     }
 
-    /// Round frosted buttons, 52 across: React, Save, Share, the network, More.
+    /// Sound stays directly on the video, alongside React, Save, Share and More.
     private var rail: some View {
-        VStack(spacing: extras.railSpacing) {
+        VStack(spacing: post.plays ? min(6, extras.railSpacing) : extras.railSpacing) {
+            if post.plays && onScreen {
+                RailButton(accessibility: playback.muted ? "Turn sound on for every video" : "Turn sound off") {
+                    playback.setSound(playback.muted)
+                    say(playback.muted ? "Sound off" : "Sound on for every video")
+                } icon: {
+                    Image(systemName: playback.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 19, weight: .regular))
+                }
+            }
             if let react = extras.react, onScreen {
-                RailButton(on: react.isOpen, accessibility: react.isOpen ? "Close reactions" : "React") {
-                    react.toggle()
+                RailButton(accessibility: "React") {
+                    react.open()
                 } icon: {
                     Image(systemName: "face.smiling")
                         .font(.system(size: 22, weight: .regular))
                 }
-                .accessibilityAddTraits(react.isOpen ? .isSelected : [])
             }
             if privacy.isSaved(post) || post.sourceUrl != nil {
                 let saved = privacy.isSaved(post)
@@ -854,7 +898,7 @@ private struct MoreSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 if let poster = ADHXClient.resolve(post.posterUrl, against: server) {
-                    AsyncImage(url: poster) { phase in
+                    MediaImage(url: poster) { phase in
                         if let image = phase.image { image.resizable().scaledToFill() } else { Theme.placeholder }
                     }
                     .frame(width: 40, height: 64)
@@ -1399,7 +1443,7 @@ private struct Poster: View {
         // the whole page past the screen and push the caption off it.
         Theme.stage
             .overlay {
-                AsyncImage(url: url) { phase in
+                MediaImage(url: url) { phase in
                     if let image = phase.image {
                         image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
                     } else {
@@ -1436,7 +1480,7 @@ private struct Album: View {
     }
 
     private func photo(_ url: URL) -> some View {
-        AsyncImage(url: url) { phase in
+        MediaImage(url: url) { phase in
             if let image = phase.image {
                 image.resizable().scaledToFit()
             } else if phase.error != nil {
@@ -1809,7 +1853,7 @@ private struct OriginalSheet: View {
     private var avatar: some View {
         Group {
             if let url = avatarURL {
-                AsyncImage(url: url) { phase in
+                MediaImage(url: url) { phase in
                     if let image = phase.image { image.resizable().scaledToFill() } else { mark }
                 }
             } else {

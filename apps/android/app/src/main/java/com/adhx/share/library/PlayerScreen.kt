@@ -127,7 +127,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.adhx.share.net.ServerAuthInterceptor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -288,8 +289,8 @@ fun PlayerScreen(
     var queueOpen by remember { mutableStateOf(false) }
     val watched = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     var queueJump by remember { mutableStateOf<String?>(null) }
-    // A post you were sent can be answered; answers from others show as "Pete replied · 2m".
-    var replyTo by remember { mutableStateOf<PhonePost?>(null) }
+    // Reactions to sent posts are visible to everyone who can see the post.
+    var replyTo by remember(credential?.server, credential?.key) { mutableStateOf<PhonePost?>(null) }
     val answers = remember { androidx.compose.runtime.mutableStateMapOf<String, LiveReaction>() }
     // The post whose "who's on it" row is open, and what /api/app/who said for each post.
     var whoOpen by remember { mutableStateOf<String?>(null) }
@@ -301,10 +302,8 @@ fun PlayerScreen(
     var sendingPost by remember { mutableStateOf<PhonePost?>(null) }
     // Outside Live, the player has its own React: the post whose picker is open, what's typed, and how sending went.
     val ownReact = onReact == null
-    var picking by remember { mutableStateOf<PhonePost?>(null) }
-    var reactWords by rememberSaveable { mutableStateOf("") }
-    var reactSending by remember { mutableStateOf(false) }
-    var reactError by remember { mutableStateOf<String?>(null) }
+    var picking by remember(credential?.server, credential?.key) { mutableStateOf<PhonePost?>(null) }
+    val drafts = remember(credential?.server, credential?.key) { PostReactionDrafts() }
     val floats = remember { PostFloats() }
     val reactingNow = reacting || picking != null
     // Where the scrub line is being dragged to (0–1), or null: the controls fade out meanwhile.
@@ -453,26 +452,24 @@ fun PlayerScreen(
     // Yours floats at once with your face, then it's kept on the post; if it
     // doesn't go, it's taken back and the picker says so.
     fun sendReaction(post: PhonePost, emoji: String?, text: String?) {
-        if (reactSending) return
+        if (picking?.key != post.key || posts.getOrNull(pager.settledPage)?.key != post.key) return
+        if (!drafts.begin(post.key)) return
         val connection = ConnectionStore.get(context).current()
-        if (connection == null) {
-            reactError = POST_REACT_FAILED
+        if (connection == null || !connection.sameCredential(credential)) {
+            drafts.finish(post.key, text, sent = false)
             return
         }
         val me = Saver(username = connection.username ?: "you", name = Copy.YOU, avatarUrl = connection.avatarUrl, isYou = true)
         val id = floats.add(emoji, text, me)
-        reactSending = true
-        reactError = null
         scope.launch {
             val sent = AdhxApi(connection).reactToPost(post.platform, post.id, emoji = emoji, text = text) is ApiResult.Ok
-            reactSending = false
-            if (sent) {
-                if (text != null) reactWords = ""
-                picking = null
-            } else {
+            if (!connection.sameCredential(ConnectionStore.get(context).current())) {
                 floats.remove(id)
-                reactError = POST_REACT_FAILED
+                return@launch
             }
+            if (!sent) floats.remove(id)
+            val matches = drafts.finish(post.key, text, sent)
+            if (sent && matches && picking?.key == post.key) picking = null
         }
     }
 
@@ -614,8 +611,9 @@ fun PlayerScreen(
         if (ended > 0 && !repeat && !overVideo) following()?.let { goTo(it) }
     }
     // The picker belongs to the post it was opened on: moving off that post closes it.
-    LaunchedEffect(pager.settledPage) {
-        if (picking != null && picking?.key != posts.getOrNull(pager.settledPage)?.key) picking = null
+    LaunchedEffect(current?.key) {
+        if (picking?.key != current?.key) picking = null
+        if (replyTo?.key != current?.key) replyTo = null
     }
     LaunchedEffect(overVideo) {
         if (!overVideo && !repeat && player?.playbackState == Player.STATE_ENDED) following()?.let { goTo(it) }
@@ -789,8 +787,7 @@ fun PlayerScreen(
                 onCount = { if (onUpNext != null) onUpNext() else queueOpen = true },
                 // Live's React (its room), or the player's own on every other post.
                 onReact = onReact?.let { react -> { react(post) } } ?: {
-                    reactError = null
-                    picking = if (picking == null) post else null
+                    if (current?.key == post.key) picking = if (picking == null) post else null
                 },
                 reacting = reactingNow,
                 onKeep = if (post.yours || post.sourceUrl.isNullOrBlank()) null else {
@@ -810,6 +807,11 @@ fun PlayerScreen(
                 onShare = {
                     // Every post goes through the send sheet: files or words, and straight to your people.
                     sendingPost = post
+                },
+                muted = muted,
+                onSound = {
+                    prefs.soundOn = muted
+                    notice = Notice(if (muted) "Sound on for every video" else "Sound off")
                 },
                 onSeek = { ms -> player?.seekTo(ms) },
             )
@@ -910,10 +912,11 @@ fun PlayerScreen(
         if (!inPip) {
             picking?.let { post ->
                 ReactPicker(
-                    words = reactWords,
-                    onWordsChange = { reactWords = it },
-                    sending = reactSending,
-                    error = reactError,
+                    words = drafts.words(post.key),
+                    onWordsChange = { drafts.edit(post.key, it) },
+                    sending = drafts.sending(post.key),
+                    error = drafts.error(post.key),
+                    audience = Copy.POST_REACTION_AUDIENCE,
                     onEmoji = { sendReaction(post, it, null) },
                     onText = { sendReaction(post, null, it) },
                     onDismiss = { picking = null },
@@ -941,19 +944,21 @@ fun PlayerScreen(
                     ReplySheet(
                         sender = sender,
                         server = server,
-                        note = post.savers.firstOrNull { it.username == sender.username }?.note,
+                        note = post.whyReasons.firstOrNull { it.kind == WhyKind.SENT && it.username == sender.username }?.note,
                         send = { emoji, text ->
                             val connection = ConnectionStore.get(context).current()
-                            val sent = connection != null &&
-                                AdhxApi(connection).reactToPost(post.platform, post.id, emoji = emoji, text = text) is ApiResult.Ok
-                            if (sent && connection != null) {
+                            val sent = connection != null && connection.sameCredential(credential) &&
+                                posts.getOrNull(pager.settledPage)?.key == post.key &&
+                                AdhxApi(connection).reactToPost(post.platform, post.id, emoji = emoji, text = text) is ApiResult.Ok &&
+                                connection.sameCredential(ConnectionStore.get(context).current())
+                            if (sent && connection != null && replyTo?.key == post.key) {
                                 val me = Saver(username = connection.username ?: "you", name = Copy.YOU, avatarUrl = connection.avatarUrl, isYou = true)
                                 floats.add(emoji, text, me)
-                                notice = Notice("Sent to ${sender.label}")
+                                notice = Notice("Reaction posted")
                             }
                             sent
                         },
-                        onDismiss = { replyTo = null },
+                        onDismiss = { if (replyTo?.key == post.key) replyTo = null },
                     )
                 }
             }
@@ -1022,9 +1027,8 @@ fun PlayerScreen(
 @OptIn(UnstableApi::class)
 private fun buildPlayer(context: Context): ExoPlayer {
     // The server can hold a request while it fetches the file from the network.
-    val http = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(30_000)
-        .setReadTimeoutMs(30_000)
+    val store = ConnectionStore.get(context)
+    val http = OkHttpDataSource.Factory(ServerAuthInterceptor.mediaClient { store.current() })
     val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
     return ExoPlayer.Builder(context)
         .setMediaSourceFactory(source)
@@ -1127,6 +1131,8 @@ private fun PostPage(
     onKeep: (() -> Unit)?,
     keeping: Boolean,
     onShare: () -> Unit,
+    muted: Boolean,
+    onSound: () -> Unit,
     onSeek: (Long) -> Unit,
 ) {
     val photos = remember(post.key, server) {
@@ -1256,6 +1262,8 @@ private fun PostPage(
                 onKeep = onKeep,
                 keeping = keeping,
                 onShare = onShare,
+                muted = muted.takeIf { plays && onScreen },
+                onSound = onSound,
                 onMore = onMore,
                 onOriginal = onOriginal,
                 onReact = onReact,
@@ -1593,6 +1601,8 @@ private fun ActionColumn(
     onKeep: (() -> Unit)?,
     keeping: Boolean,
     onShare: () -> Unit,
+    muted: Boolean?,
+    onSound: () -> Unit,
     onMore: () -> Unit,
     onOriginal: () -> Unit,
     onReact: (() -> Unit)?,
@@ -1601,9 +1611,17 @@ private fun ActionColumn(
 ) {
     Column(
         modifier.width(52.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (muted != null) 6.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (muted != null) {
+            ActionButton(
+                description = if (muted) "Turn sound on for every video" else "Turn sound off",
+                onClick = onSound,
+            ) {
+                ActionIcon(painterResource(if (muted) R.drawable.ic_sound_off else R.drawable.ic_sound_on))
+            }
+        }
         if (onReact != null) {
             ActionButton(
                 description = if (reacting) Copy.CLOSE_REACT else Copy.REACT,

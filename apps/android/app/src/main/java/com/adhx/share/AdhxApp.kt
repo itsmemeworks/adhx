@@ -28,7 +28,8 @@ class AdhxApp : Application(), SingletonImageLoader.Factory {
                             .connectTimeout(30, TimeUnit.SECONDS)
                             .readTimeout(30, TimeUnit.SECONDS)
                             .callTimeout(45, TimeUnit.SECONDS)
-                            .addInterceptor(ServerAuthInterceptor { store.current() })
+                            .followSslRedirects(false)
+                            .addNetworkInterceptor(ServerAuthInterceptor { store.current() })
                             .build()
                     },
                     cacheStrategy = { CacheControlCacheStrategy() },

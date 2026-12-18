@@ -39,6 +39,16 @@ describe('fetchTweetData', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
+  it('resolves missing clip types against the exact video list, preserving album order', async () => {
+    const video = { url: 'https://video.twimg.com/a.mp4', width: 720, height: 1280 }
+    const gif = { url: 'https://video.twimg.com/b.mp4', type: 'animated_gif' }
+    const other = { url: 'https://elsewhere.example/a.mp4', type: 'photo' }
+    const media = { videos: [video, gif], all: [other, { url: video.url }, gif] }
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ tweet: { media } }) })
+    const response = await fetchTweetData('testuser', '123')
+    expect(response?.tweet?.media?.all).toEqual([other, { ...video, type: 'video' }, gif])
+  })
+
   it('rejects an invalid tweetId without making a request', async () => {
     const result = await fetchTweetData('user', 'not-a-number')
     expect(result).toBeNull()

@@ -51,6 +51,13 @@ class AdhxApi(private val server: String, private val key: String?) {
         return openLiveChanges(authed(address).header("Accept", "text/event-stream").get().build())
     }
 
+    suspend fun exchange(code: String, state: String, verifier: String): ApiResult<PairResponse> {
+        val url = url("api/app/connect/exchange") ?: return badAddress
+        val body = json.encodeToString(ExchangeRequest.serializer(), ExchangeRequest(code, state, verifier, "android"))
+        val request = Request.Builder().url(url).post(body.toRequestBody(JSON)).build()
+        return send(request, PairResponse.serializer())
+    }
+
     suspend fun pair(code: String, name: String?): ApiResult<PairResponse> {
         val url = url("api/app/pair") ?: return badAddress
         val body = json.encodeToString(PairRequest.serializer(), PairRequest(code, name))
@@ -635,6 +642,9 @@ class AdhxApi(private val server: String, private val key: String?) {
         }
 
         private val client: OkHttpClient = OkHttpClient.Builder()
+            // Do not replay codes, verifier, phone key or uploads to a redirect.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)

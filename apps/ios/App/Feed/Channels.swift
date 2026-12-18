@@ -300,6 +300,7 @@ struct SectionTitle: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(Theme.serif(size))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
             if let detail {
@@ -349,7 +350,7 @@ struct CoverImage: View {
         Theme.placeholder
             .overlay {
                 if let url {
-                    AsyncImage(url: url) { phase in
+                    MediaImage(url: url) { phase in
                         if let image = phase.image { image.resizable().scaledToFill() } else { Theme.placeholder }
                     }
                 }

@@ -309,13 +309,24 @@ export function scoreCandidate(
       const n = s.name?.trim() || s.username
       if (!names.includes(n)) names.push(n)
     }
-    const note = senders.find((s) => s.note)?.note
+    const note = senders[0].note
     reasons.push({
       kind: 'sent',
       text: sentLine(names),
       username: senders[0].username,
       ...(note ? { note } : {}),
     })
+    // A second sender may have written the only note. Never put it on the
+    // headline sender's face or saver, even when their display names match.
+    for (const sender of senders.slice(1)) {
+      if (sender.note)
+        reasons.push({
+          kind: 'sent',
+          text: sentLine([sender.name?.trim() || sender.username]),
+          username: sender.username,
+          note: sender.note,
+        })
+    }
   }
   if (voices >= 2) {
     const names = [...(mine ? ['You'] : []), ...people.map(nameOf)]

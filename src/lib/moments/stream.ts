@@ -6,6 +6,7 @@ import { subscribe, watchingCount, type MomentEvent } from './engine'
 import { eventForViewer, reactionForViewer } from './people'
 import { joinWatch, onReaction, renewWatch, holdWebWatch } from './presence'
 import { onLiveChange } from './changes'
+import { onInboxChange } from '@/lib/sends/changes'
 
 /**
  * The live "Right now" stream (Server-Sent Events) for one subscriber, shared
@@ -33,6 +34,8 @@ export interface MomentStreamOptions {
   map?: (event: MomentEvent) => { type: string }
   /** Payload-free invalidations: the phone reconciles its authoritative REST state. */
   notify?: boolean
+  /** Recipient only, without joining Live or subscribing to its events. */
+  inbox?: boolean
 }
 
 /** Whether an event is about this moment. */
@@ -59,6 +62,7 @@ export function momentStreamResponse({
   only,
   map,
   notify = false,
+  inbox = false,
 }: MomentStreamOptions): Response {
   const encoder = new TextEncoder()
   let cleanup = () => {}
@@ -201,14 +205,17 @@ export function momentStreamResponse({
         }
         const onAbort = () => cleanup()
         // subscribe() emits synchronously; cleanup must already be installed.
+        const refresh = () => {
+          if (authorized()) write('event: refresh\ndata: {}\n\n')
+        }
         if (authorized()) {
-          unsubscribe = subscribe(onEvent, watch)
+          unsubscribe = inbox
+            ? onInboxChange(viewerId, refresh)
+            : subscribe(onEvent, watch, notify || !only ? refresh : undefined)
           if (closed) unsubscribe()
-          if (notify && !closed) {
+          if (notify && !inbox && !closed) {
             try {
-              stopChanges = onLiveChange(() => {
-                if (authorized()) write('event: refresh\ndata: {}\n\n')
-              })
+              stopChanges = onLiveChange(refresh)
             } catch (error) {
               captureException(error, { endpoint: 'moments.changes.subscribe' })
               cleanup()

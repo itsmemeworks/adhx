@@ -48,8 +48,12 @@ struct LibraryHome: View {
     /// Up next, the lineup in its three parts, is up.
     @State private var showingUpNext = false
 
-    /// The player is showing, so its "On their way" pill asks every 5 s.
+    /// Keep streams and the small processing summary limited to visible Home.
     private var watchingDoing: Bool { onScreen && scenePhase == .active && tab == .new }
+
+    private var watchingInbox: Bool {
+        watchingDoing && !model.welcome && feed.inbox != nil && !feed.unsupported
+    }
 
     /// The player has its send sheet up.
     @State private var playerSheet = false
@@ -123,6 +127,13 @@ struct LibraryHome: View {
         }
         .onChange(of: watchingDoing, initial: true) { _, watching in
             if watching { doing.watch("player") } else { doing.unwatch("player") }
+        }
+        .task(id: watchingInbox) {
+            guard watchingInbox, let connection = Store.captureConnection() else { return }
+            await LiveUpdates.follow(client: InboxChanges(client: connection.client),
+                                     fallback: 20_000_000_000, refreshImmediately: false,
+                                     active: { connection.isCurrent },
+                                     refresh: { await feed.checkInbox() })
         }
         .onChange(of: tab) { old, new in
             if old == .new { feed.pause() }
@@ -227,6 +238,10 @@ struct LibraryHome: View {
                 // saves still play (a new ADHX starts with just you).
                 VStack(alignment: .leading, spacing: 0) {
                     EmptyNote(title: "Nothing new yet.", message: "Save something for your people to find.")
+                    Button("Check again") { Task { await feed.checkAgain() } }
+                        .buttonStyle(PillButtonStyle(kind: .outline, height: 44, fullWidth: false))
+                        .padding(.horizontal, 20)
+                        .disabled(feed.loading)
                     Button("Play my saves") { Task { await feed.setMode(.mine) } }
                         .buttonStyle(PillButtonStyle(kind: .outline, height: 44, fullWidth: false))
                         .padding(.horizontal, 20)
@@ -256,6 +271,7 @@ struct LibraryHome: View {
                                                 })) { index in
                     feed.shown(index)
                 }
+                .id(feed.presentation)
             }
         }
     }
@@ -264,7 +280,10 @@ struct LibraryHome: View {
         CaughtUpView(people: feed.sessionPeople, watched: feed.items.count, server: server,
                      browseChannels: { switchTab(.channels) },
                      seeLive: { switchTab(.live) },
-                     watchAgain: { Task { await feed.setMode(.everyone) } },
+                     watchAgain: {
+                         Task { jumpTo = await feed.replay() }
+                     },
+                     checkAgain: { Task { await feed.checkAgain() } }, checking: feed.loading,
                      topInset: topInset,
                      hidden: feed.hidden,
                      showHidden: { Task { await feed.setTypes(feed.types.union(feed.hidden.keys)) } },
@@ -284,7 +303,17 @@ struct LibraryHome: View {
     /// Under the bar on New: saves on their way (and, without the feed, new saves).
     @ViewBuilder
     private var newPills: some View {
-        if feed.unsupported {
+        if feed.hasDelivery {
+            Button { Task { await feed.openDelivery() } } label: {
+                Label("Sent to you · Watch", systemImage: "paperplane.fill")
+                    .font(Theme.sans(14, .heavy))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(Capsule().fill(Theme.accent))
+            }
+            .disabled(feed.loading)
+        } else if feed.unsupported {
             if library.newAtTop > 0 && !onFirst {
                 Button {
                     jumpTo = library.saves.first?.key

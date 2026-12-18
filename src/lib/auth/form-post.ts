@@ -21,11 +21,17 @@ export async function readSmallForm(
   request: NextRequest,
   maxBytes = 1024,
 ): Promise<URLSearchParams | null> {
-  if (
-    request.headers.get('content-type')?.split(';')[0].trim() !==
-      'application/x-www-form-urlencoded' ||
-    !request.body
-  )
+  const body = await readSmallBody(request, 'application/x-www-form-urlencoded', maxBytes)
+  return body === null ? null : new URLSearchParams(body)
+}
+
+/** Bound actual bytes, including a chunked request without a length. */
+export async function readSmallBody(
+  request: Request,
+  type: string,
+  maxBytes: number,
+): Promise<string | null> {
+  if (request.headers.get('content-type')?.split(';')[0].trim() !== type || !request.body)
     return null
   const reader = request.body.getReader()
   const decoder = new TextDecoder()
@@ -42,7 +48,7 @@ export async function readSmallForm(
       }
       body += decoder.decode(value, { stream: true })
     }
-    return new URLSearchParams(body + decoder.decode())
+    return body + decoder.decode()
   } finally {
     reader.releaseLock()
   }

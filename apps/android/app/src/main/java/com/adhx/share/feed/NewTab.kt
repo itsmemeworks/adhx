@@ -416,7 +416,7 @@ private fun WhySheet(
                             Icon(whyIcon(reason.kind), contentDescription = null, tint = if (i == 0) Color.Black else AdhxColors.Ink, modifier = Modifier.size(20.dp))
                         }
                         Text(
-                            reason.text,
+                            reason.note?.let { "${reason.text}\nFrom @${reason.username} to you · $it" } ?: reason.text,
                             fontSize = 16.sp,
                             lineHeight = 21.sp,
                             fontWeight = FontWeight.SemiBold,

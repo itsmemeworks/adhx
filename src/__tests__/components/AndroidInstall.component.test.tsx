@@ -24,6 +24,7 @@ function setStandalone(value: boolean) {
 }
 
 beforeEach(() => {
+  delete window.adhxInstall
   mockPlatform = 'android'
   setStandalone(false)
 })
@@ -56,10 +57,10 @@ describe('AndroidSettingsCard', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('confirms install when already standalone', () => {
+  it('avoids claiming share registration from standalone mode alone', () => {
     setStandalone(true)
     render(<AndroidSettingsCard />)
-    expect(screen.getByText(/Installed. From any app: Share → ADHX./)).toBeInTheDocument()
+    expect(screen.getByText(/Try Share → ADHX from a post./)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'How' })).not.toBeInTheDocument()
   })
 

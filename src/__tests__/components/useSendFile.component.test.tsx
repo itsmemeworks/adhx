@@ -75,6 +75,51 @@ function mockFetchResolvingVideo() {
 }
 
 describe('useSendFile', () => {
+  it('does not reuse the previous account’s copy of the same video', async () => {
+    const fetcher = mockFetchResolvingVideo()
+    vi.stubGlobal('fetch', fetcher)
+    const { useSendFile } = await import('@/components/theater/useSendFile')
+    const h = renderHook(({ account }) => useSendFile(videoItem(), { account }), {
+      initialProps: { account: 'first' },
+    })
+    await advance(2000)
+    expect(h.result.current.ready).toBe(true)
+    h.rerender({ account: 'next' })
+    expect(h.result.current.ready).toBe(false)
+    await advance(2000)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops a late download after an account switch and ignores a second tap', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    let finish!: (r: Response) => void
+    const fetcher = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve
+        }),
+    )
+    vi.stubGlobal('fetch', fetcher)
+    const { useSendFile } = await import('@/components/theater/useSendFile')
+    const h = renderHook(({ account }) => useSendFile(videoItem(), { account }), {
+      initialProps: { account: 'first' },
+    })
+    let sent!: Promise<boolean>
+    await act(async () => {
+      sent = Promise.resolve(h.result.current.download())
+      expect(await h.result.current.download()).toBe(false)
+    })
+    h.rerender({ account: 'next' })
+    await act(async () => {
+      finish(new Response('bytes', { headers: { 'Content-Type': 'video/mp4' } }))
+      expect(await sent).toBe(false)
+    })
+    expect(click).not.toHaveBeenCalled()
+    expect(h.result.current.error).toBeNull()
+    expect(fetcher).toHaveBeenCalledOnce()
+    click.mockRestore()
+  })
+
   it('lets a chosen download finish, then prefetches the current video', async () => {
     vi.stubGlobal(
       'URL',
@@ -597,7 +642,7 @@ describe('useSendFile — an early tap waits for the file instead of sharing a l
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('still falls back to a link share when the file genuinely cannot be fetched', async () => {
+  it('offers a separate link option without silently switching to a URL when the file fails', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (String(url).includes('/api/activity/share')) return new Response(null, { status: 204 })
       return new Response('nope', { status: 500 })
@@ -613,10 +658,9 @@ describe('useSendFile — an early tap waits for the file instead of sharing a l
       await result.current.send()
     })
 
-    // A dead proxy must not leave the tap dead — the link is the honest
-    // fallback when there is no file to be had.
     expect(fileShares(share)).toHaveLength(0)
-    expect(linkShares(share)).toHaveLength(1)
+    expect(linkShares(share)).toHaveLength(0)
+    expect(result.current.error).toContain('Share link')
     expect(result.current.sending).toBe(false)
   })
 })

@@ -12,6 +12,8 @@ import com.adhx.share.data.HistoryStore
 import com.adhx.share.data.HistoryWriteException
 import com.adhx.share.data.ShareState
 import com.adhx.share.data.SettingsPrefs
+import com.adhx.share.BuildConfig
+import com.adhx.share.links.BrowserConnection
 import com.adhx.share.links.Links
 import com.adhx.share.net.AdhxApi
 import com.adhx.share.net.ApiResult
@@ -69,6 +71,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _connect = MutableStateFlow(ConnectUi())
     val connect: StateFlow<ConnectUi> = _connect.asStateFlow()
 
+    private val pinned = BrowserConnection.configured(BuildConfig.JOIN_HOST)
+    private val _joinServer = MutableStateFlow(pinned)
+    val joinServer = _joinServer.asStateFlow()
+    private var active: BrowserConnection? = null
+
+    fun chooseBrowser(link: String) {
+        if (store.current() != null || _connect.value.busy || _email.value.busy) return
+        val server = BrowserConnection.invitation(link, pinned) ?: return
+        active = null
+        _joinServer.value = server
+        _connect.value = ConnectUi()
+    }
+
+    fun startBrowser(): String? {
+        if (store.current() != null || _connect.value.busy || _email.value.busy) return null
+        val attempt = BrowserConnection.begin(_joinServer.value ?: return null) ?: return null
+        active = attempt
+        _connect.value = ConnectUi()
+        return attempt.start
+    }
+
+    fun cancelBrowser() {
+        active = null
+    }
+
+    fun browserResult(link: String) {
+        if (store.current() != null || _connect.value.busy || _email.value.busy) return
+        val attempt = active
+        val exchange = attempt?.accept(link)
+        if (attempt == null || exchange == null) {
+            showError("Try Connect this phone again from the app.")
+            return
+        }
+        active = null
+        _connect.value = ConnectUi(busy = true)
+        viewModelScope.launch {
+            val result = AdhxApi(attempt.server, null).exchange(exchange.code, exchange.state, exchange.verifier)
+            when (result) {
+                is ApiResult.Ok -> {
+                    val issue = connectWith(attempt.server, result.value, "Android")
+                    if (issue == null) _connect.value = ConnectUi() else showError(issue)
+                }
+                is ApiResult.Failed -> showError(result.message ?: "Tap Connect this phone to try again.")
+                is ApiResult.Offline -> showError("Check your connection and try again.")
+            }
+        }
+    }
+
     private val _reach = MutableStateFlow(Reach.Checking)
     val reach: StateFlow<Reach> = _reach.asStateFlow()
 
@@ -94,6 +144,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A QR code's contents or an opened adhx:// link. */
     fun pairFromLink(text: String) {
+        if (_connect.value.busy || _email.value.busy) return
         val link = PairLink.parse(text)
         if (link == null) {
             showError("That’s not an ADHX code. Use the one in Settings → Phone app on your ADHX.")
@@ -140,6 +191,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * what to say.
      */
     private fun connectWith(server: String, value: PairResponse, name: String?): String? {
+        cancelBrowser()
         val next = Connection(
             server = server,
             key = value.key,
@@ -308,6 +360,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _reach.value = Reach.Connected
                     store.updateIdentity(connection, result.value.username, result.value.name, result.value.avatarUrl)
                     _avatarSource.value = result.value.avatarSource
+                    val prefs = SettingsPrefs.get(getApplication<Application>())
+                    if (prefs.privateDefault == null && result.value.privateDefault != null) {
+                        prefs.privateDefault = result.value.privateDefault
+                    }
                 }
                 is ApiResult.Failed -> {
                     if (result.status == 401 || result.code == "bad_key") {

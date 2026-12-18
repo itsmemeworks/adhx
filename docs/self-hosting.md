@@ -18,7 +18,7 @@ Invites (below) get people in. Sign-in links get them back in: on a new browser,
 
 The phone apps can sign in the same way, with a 6-digit code instead of a link (**Sign in with email** on the app's first screen). That needs real email delivery: with `EMAIL_LINKS_TO_ADMIN=1` the app says so and points people at the pairing code instead.
 
-People who joined by invite have no email until they add one in **Settings → You**. Until then their browser session is their only way in, so nudge them to add one.
+People who joined by invite have no email until they add one in **Settings → You**. Encourage them to add one while they still have an approved browser session so they can recover access on another device.
 
 ## Who can sign up
 
@@ -56,6 +56,22 @@ Use the exact lower-case HTTPS origin, without a path, credentials, query, fragm
 **This setting only formats links.** It does not create DNS, TLS, a tunnel, a login policy or a new trusted origin. A separate gateway must validate the browser's origin on writes and relay trusted same-origin requests to the private app. An ordinary proxy that forwards a second host unchanged can make **Join** fail.
 
 Test in a clean browser away from your network. Without an invitation, the homepage, a known shared file, a post preview and administration must all be closed. Previewing an invitation must leave its count unchanged. A pending group member must still be unable to read the feed. After approval, check seeking in a video and confirm a private-only save stays private. Check revocation with a disposable test account. Keep using your private address for administration.
+
+## Phone installation
+
+Start with an invitation that works in a regular browser. The web feed, paste and Android web share target work without an app store. Once a native build or Shortcut is ready, you can add these optional **runtime** environment variables to the server. Recreate the app with the same data volume and private configuration. Leave unavailable options empty.
+
+| Setting                     | Accepted destination                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------- |
+| `PHONE_IOS_INSTALL_URL`     | A TestFlight group link or the App Store listing for your app                         |
+| `PHONE_ANDROID_INSTALL_URL` | A Google Play testing opt-in, internal test link or Play listing                      |
+| `PHONE_SHORTCUT_URL`        | A reviewed iCloud Shortcut link that opens the share confirmation page on this server |
+
+Members see their platform's options in **Settings → Phone app**. A dismissible button in the mobile feed appears when there is something to install. Use HTTPS. Install links are public destinations. Keep invitations, session cookies, pairing codes and personal credentials out of them. The older `NEXT_PUBLIC_*` download settings are compiled into a custom web build and still supply the manual pairing section.
+
+For an iPhone Shortcut, receive URLs from the share sheet, URL-encode the first shared post link and open `https://app.example.org/share/receive#url=<encoded-link>` in the user's browser. Review the hostname, actions and permissions before offering a copy. Include no tokens. Opening the page alone cannot save a post. Suppress query strings in access logs, especially for the Android share target.
+
+A restricted gateway needs its own explicit, tested support for browser approval, phone requests, the share page and media. Preserve its membership checks and restrict credentials to that entrance. Strip caller-supplied trust headers at the edge. Keep phone sign-in disabled there until you have tested approval, expiry and phone removal. Never expose the entire origin to fix a missing route. See [the phone flow](specs/phone-app.md#connect-from-the-same-phone).
 
 ## Search engines
 
@@ -98,8 +114,8 @@ Many of these can also be changed later in **Admin → System → Settings**, wi
 | `TRUST_PROXY_IP_HEADERS=true`                | Use `X-Forwarded-For` for the visitor's address (for rate limits). Only when a proxy you run is the only way in.                                                                           |
 | `TYPESAFE_API_KEY`                           | Optional: refines search order and chooses names for automatic channels and moments, using search text and public post text.                                                               |
 | `TYPESAFE_CHANNEL_IMAGES=on`                 | Separate opt-in: experimental background channel naming, membership checks, repeat spacing and covers using public-post thumbnails. Default off.                                           |
-| `NEXT_PUBLIC_IOS_APP_URL`                    | Optional: your TestFlight invite link, shown in Settings → Phone app.                                                                                                                      |
-| `NEXT_PUBLIC_ANDROID_APP_URL`                | Optional: where people download the Android app. Default: the Android build guide in this repo.                                                                                            |
+| `NEXT_PUBLIC_IOS_APP_URL`                    | Build-time iPhone link for manual pairing. Use `PHONE_IOS_INSTALL_URL` for the mobile offer.                                                                                               |
+| `NEXT_PUBLIC_ANDROID_APP_URL`                | Build-time Android link for manual pairing. Use `PHONE_ANDROID_INSTALL_URL` for the mobile offer.                                                                                          |
 
 Every setting is in [`.env.example`](../.env.example).
 

@@ -17,6 +17,7 @@ final class Playback: ObservableObject {
     /// Sound or fit changed somewhere (another player, Settings): follow it.
     static let choicesChanged = Notification.Name("adhx.playback.choicesChanged")
     private var choicesWatch: NSObjectProtocol?
+    private var session: PlaybackSession?
     @Published private(set) var paused = false
     @Published private(set) var ready = false
     /// Retry keeps the post's identity but starts a new loading deadline.
@@ -36,17 +37,15 @@ final class Playback: ObservableObject {
     /// On: the video loops. Off (the default): the next save plays when it ends.
     /// Switched on after a video has run out (the last post), it plays again.
     @Published var repeatOne = false {
-        didSet { if repeatOne, atEnd { replay() } }
+        didSet { if repeatOne, finishedPost != nil { replay() } }
     }
-    /// Played to the end with nothing after it to move on to.
-    private var atEnd = false
+    /// Observe the post identity so the current pager decides when to advance.
+    @Published private(set) var finishedPost: String?
     /// Where it is and how long it is, in seconds (0 until known).
     @Published private(set) var time: Double = 0
     @Published private(set) var duration: Double = 0
     /// Where you're dragging the line to, in seconds (nil when not dragging).
     @Published var scrubTime: Double?
-    /// A video finished with Repeat off.
-    var onEnded: () -> Void = {}
     /// The post on screen (`platform:id`), for picking up where you left off.
     private let resumes = ResumeStore()
     private var postKey: String?
@@ -82,6 +81,14 @@ final class Playback: ObservableObject {
                 if self.muted == Prefs.soundOn { self.muted = !Prefs.soundOn }
                 if self.fitVideo != Prefs.fitVideo { self.fitVideo = Prefs.fitVideo }
             }
+        }
+        session = PlaybackSession(connection: Store.connectionId) { [weak self] in
+            guard let self else { return }
+            self.pip?.stopPictureInPicture()
+            self.player.pause()
+            self.player.currentItem?.cancelPendingSeeks()
+            self.player.currentItem?.asset.cancelLoading()
+            self.show(nil)
         }
         player.automaticallyWaitsToMinimizeStalling = true
         // Sound plays with the ring/silent switch off, like other video apps.
@@ -142,16 +149,25 @@ final class Playback: ObservableObject {
     var keepsPlayingOutside: Bool { inPip || (pipPossible && !paused && currentURL != nil) }
 
     func seek(to seconds: Double) {
+        finishedPost = nil
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
                     toleranceBefore: .zero, toleranceAfter: .zero)
         time = seconds
     }
 
+    deinit {
+        if let timeWatch { player.removeTimeObserver(timeWatch) }
+        for observer in [choicesWatch, endWatch, stallWatch].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
     /// Play this file, or stop when nothing on screen plays. `key` is the
     /// post's, so a long one you left part-way offers to pick up there.
-    func show(_ url: URL?, key: String? = nil) {
-        guard url != currentURL else {
-            if url != nil, !paused, resumeOffer == nil { player.play() }
+    func show(_ url: URL?, key: String? = nil, autoplay: Bool = true) {
+        guard url == nil || session?.active == true else { return }
+        guard url != currentURL || (url != nil && key != postKey) else {
+            if autoplay, url != nil, !paused, resumeOffer == nil { player.play() }
             return
         }
         leaveCurrent()
@@ -160,7 +176,7 @@ final class Playback: ObservableObject {
         watch.begin(postKey)
         resumeOffer = postKey.flatMap(resumes.spot(for:))
         currentURL = url
-        atEnd = false
+        finishedPost = nil
         problem = nil
         trouble = nil
         ready = false
@@ -174,30 +190,36 @@ final class Playback: ObservableObject {
             player.replaceCurrentItem(with: nil)
             return
         }
-        let item = AVPlayerItem(url: url)
+        let item: AVPlayerItem
+        if let client = Store.client(), let key = client.key,
+           let cookie = MediaAccess.playbackCookie(for: url, server: client.server, key: key) {
+            let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]])
+            item = AVPlayerItem(asset: asset)
+        } else {
+            item = AVPlayerItem(url: url)
+        }
         item.preferredForwardBufferDuration = 4
         statusWatch = item.observe(\.status) { [weak self] item, _ in
             Task { @MainActor in self?.itemChanged(item, url: url) }
         }
         endWatch = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self, weak item] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, let item, self.player.currentItem === item else { return }
                 self.watch.ended()
                 // Watched to the end: nothing to pick up next time.
                 if let key = self.postKey { self.resumes.forget(key) }
                 if self.repeatOne {
                     self.replay()
                 } else {
-                    self.atEnd = true
-                    self.onEnded()
+                    self.finishedPost = self.postKey
                 }
             }
         }
         player.replaceCurrentItem(with: item)
-        if resumeOffer != nil {
-            // Waits for Resume or Start over (board 14.2).
+        if !autoplay || resumeOffer != nil {
+            // Returning from another player or waiting for Resume or Start over.
             paused = true
             player.pause()
         } else {
@@ -259,14 +281,14 @@ final class Playback: ObservableObject {
 
     func togglePause() {
         guard currentURL != nil, resumeOffer == nil else { return }
-        if atEnd { return replay() }
+        if finishedPost != nil { return replay() }
         paused.toggle()
         if paused { player.pause() } else { player.play() }
     }
 
     /// From the top again.
     private func replay() {
-        atEnd = false
+        finishedPost = nil
         paused = false
         player.seek(to: .zero)
         player.play()
@@ -286,7 +308,7 @@ final class Playback: ObservableObject {
     }
 
     private func itemChanged(_ item: AVPlayerItem, url: URL) {
-        guard url == currentURL else { return }
+        guard url == currentURL, player.currentItem === item else { return }
         switch item.status {
         case .readyToPlay:
             ready = true
@@ -303,13 +325,11 @@ final class Playback: ObservableObject {
     /// 404 or 410 is gone (with the server's words when it says why);
     /// anything else, or no answer, is the connection.
     private func explain(_ url: URL) async {
-        var request = URLRequest(url: url, timeoutInterval: 10)
+        let client = Store.client()
+        var request = MediaAccess.request(url, server: client?.server, key: client?.key)
+        request.timeoutInterval = 10
         request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
-        // Why it's gone is for members: the key goes only to your own ADHX.
-        if let server = Store.server, AuthImageLoader.sameOrigin(url, server), let key = Store.key {
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await MediaAccess.session.data(for: request),
               let http = response as? HTTPURLResponse, [404, 410].contains(http.statusCode),
               url == currentURL
         else { return }

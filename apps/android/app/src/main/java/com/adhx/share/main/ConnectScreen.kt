@@ -76,23 +76,23 @@ import kotlinx.coroutines.delay
 
 private const val FOOTER = "The app only talks to your ADHX."
 
-/** The ways in: an emailed code, or a pairing code from your ADHX (scanned or typed). */
-private enum class ConnectMode { Email, Scan, Type }
+/** An approved browser, an emailed code or a pairing code. */
+private enum class ConnectMode { Browser, Email, Scan, Type }
 
 /**
- * Connect to your ADHX (Pair.dc.html): sign in with email (a 6-digit code,
- * no website needed), or the other way in, the pairing code from Settings →
- * Phone app on your ADHX, scanned or typed.
+ * Continue in the approved browser. Direct installations also support email
+ * and a scanned or typed pairing code from Settings → Phone app.
  */
 @Composable
-fun ConnectScreen(vm: MainViewModel) {
+fun ConnectScreen(vm: MainViewModel, connectInBrowser: () -> Unit) {
     val context = LocalContext.current
     val ui by vm.connect.collectAsStateWithLifecycle()
     val email by vm.email.collectAsStateWithLifecycle()
     val removed by vm.removedNotice.collectAsStateWithLifecycle()
     val removedNote by vm.removedNote.collectAsStateWithLifecycle()
     val storageError by vm.storageError.collectAsStateWithLifecycle()
-    var modeName by rememberSaveable { mutableStateOf(ConnectMode.Email.name) }
+    val server by vm.joinServer.collectAsStateWithLifecycle()
+    var modeName by rememberSaveable(server) { mutableStateOf(ConnectMode.Browser.name) }
     val mode = ConnectMode.valueOf(modeName)
     val typing = mode == ConnectMode.Type
 
@@ -117,9 +117,9 @@ fun ConnectScreen(vm: MainViewModel) {
         if (granted) scanLauncher.launch(scanOptions) else cameraPermission.launch(Manifest.permission.CAMERA)
     }
 
-    // Back goes from the code to the email, then from a pairing way back to email.
-    BackHandler(enabled = mode != ConnectMode.Email || email.step == SignInStep.Code) {
-        if (mode == ConnectMode.Email) vm.emailBack() else modeName = ConnectMode.Email.name
+    BackHandler(enabled = mode != ConnectMode.Browser) {
+        if (mode == ConnectMode.Email && email.step == SignInStep.Code) vm.emailBack()
+        else modeName = ConnectMode.Browser.name
     }
 
     Column(
@@ -139,9 +139,17 @@ fun ConnectScreen(vm: MainViewModel) {
         ) {
             AdhxBrand(markSize = 34.dp)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Connect to your ADHX", style = MaterialTheme.typography.displaySmall, color = AdhxColors.Ink)
+                Text(
+                    if (mode == ConnectMode.Browser) "Your saves, one tap away." else "Connect to your ADHX",
+                    style = MaterialTheme.typography.displaySmall, color = AdhxColors.Ink,
+                )
                 Text(
                     when (mode) {
+                        ConnectMode.Browser -> if (server == null) {
+                            "Open ADHX in your usual browser. Once you’re in, choose Settings → Phone app → Connect this phone."
+                        } else {
+                            "Open your invite in your usual browser first. Once you can see the feed, confirm your name to connect this phone."
+                        }
                         ConnectMode.Email -> if (email.step == SignInStep.Code) EmailSignIn.sentTo(email.email) else EmailSignIn.INTRO
                         ConnectMode.Type -> "The other way in: on your computer, open your ADHX and go to Settings → Phone app. Type its address and the code under the QR code."
                         ConnectMode.Scan -> "The other way in: on your computer, open your ADHX, go to Settings → Phone app and point the camera at the code."
@@ -167,6 +175,22 @@ fun ConnectScreen(vm: MainViewModel) {
                 )
             }
             when (mode) {
+                ConnectMode.Browser -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().background(AdhxColors.Surface, androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text("Share a post to ADHX", fontSize = 16.sp, color = AdhxColors.Ink)
+                        Text("Watch it later or send the video", fontSize = 16.sp, color = AdhxColors.Ink)
+                    }
+                    server?.let {
+                        Text(it.removePrefix("https://"), fontSize = 14.sp, textAlign = TextAlign.Center,
+                            color = AdhxColors.InkSoft, modifier = Modifier.fillMaxWidth())
+                        PrimaryButton("Connect this phone", connectInBrowser, enabled = !ui.busy, modifier = Modifier.fillMaxWidth())
+                    }
+                    StatusLine(busy = ui.busy, error = ui.error ?: storageError)
+                }
                 ConnectMode.Email -> {
                     if (email.step == SignInStep.Code) CodeForm(vm, email) else EmailForm(vm, email)
                     StatusLine(
@@ -195,6 +219,12 @@ fun ConnectScreen(vm: MainViewModel) {
         ) {
             // The other ways in.
             when (mode) {
+                ConnectMode.Browser -> OutlineButton(
+                    "Other ways to connect",
+                    onClick = { vm.cancelBrowser(); modeName = ConnectMode.Email.name },
+                    minHeight = 48.dp,
+                    enabled = !ui.busy,
+                )
                 ConnectMode.Email -> OutlineButton(
                     "Use a pairing code instead",
                     onClick = { modeName = ConnectMode.Scan.name },
@@ -214,6 +244,11 @@ fun ConnectScreen(vm: MainViewModel) {
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+            if (mode != ConnectMode.Browser) {
+                Text("Use your browser", color = AdhxColors.Ink, modifier = Modifier
+                    .clickable(enabled = !ui.busy && !email.busy) { modeName = ConnectMode.Browser.name }
+                    .padding(14.dp))
             }
             Text(FOOTER, fontSize = 12.sp, color = AdhxColors.InkFaint, textAlign = TextAlign.Center)
         }

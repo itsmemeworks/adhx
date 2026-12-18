@@ -7,9 +7,8 @@ import androidx.compose.runtime.setValue
 
 /**
  * Settings kept on this phone: "Just for me by default", "Sound on by
- * default" and the player's Fit video. There's no phone route for the account's own "Just for me by
- * default" yet, so the phone keeps its own: until it's touched here, saves
- * leave `private` out and the account's default on the server applies.
+ * default" and the player's Fit video. Privacy starts with the connected
+ * account's default. A sound choice belongs to the phone and survives pairing.
  */
 class SettingsPrefs private constructor(context: Context) {
     private val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -39,6 +38,7 @@ class SettingsPrefs private constructor(context: Context) {
      * the player's Sound switch: once you turn sound on, every video plays
      * with it until you turn it off.
      */
+    val hasSoundChoice: Boolean get() = prefs.contains(K_SOUND)
     var soundOn: Boolean
         get() = soundState
         set(value) {

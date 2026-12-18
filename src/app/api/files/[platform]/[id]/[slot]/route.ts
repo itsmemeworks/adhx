@@ -304,6 +304,9 @@ export async function GET(
     }
     if (request.nextUrl.searchParams.get('download') === '1') {
       const ext = kept.path.split('.').pop()
+      // Some streaming proxies remove Content-Length. This hint describes
+      // only the full kept file and is never a substitute for access checks.
+      if (!request.headers.has('range')) headers['X-ADHX-File-Bytes'] = String(size)
       headers['Content-Disposition'] =
         `attachment; filename="${platform}-${id.replace(/[^A-Za-z0-9_-]/g, '_')}-${slot}.${ext}"`
     }

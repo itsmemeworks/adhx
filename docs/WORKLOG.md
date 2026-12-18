@@ -6,6 +6,66 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-17 · Show finished files in an open Live room
+
+- Phone testing found a clip that played in search while an open room still showed text. A worker can finish without changing the post key or creating another save.
+- In review, Live checks the files on visible cards in batches, sends a refresh on its existing stream and lets the iPhone play a newly available source in place. Returning from another player keeps it paused.
+- Web and iPhone keep the reaction on the original post through playback end. Added worker, stream, privacy, long queue, playback and draft regressions. Verify the new archive on a paired phone before sharing.
+
+## 2026-12-17 · Keep iPhone reactions usable through a failed send
+
+- With the keyboard and Retry visible, the reaction panel could cover the middle of its close button. Give the panel its own close control and escape action beside the audience. Hide the covered player controls while typing.
+- Let the current pager decide when a finished video advances. Live and the regular player wait for reactions or sharing to close. A swipe and a replay both invalidate an old finish.
+- Let the floating reactions shrink on small screens. Added player state regressions and a device check for the keyboard, audience, Retry and centre tap.
+- Corrected the iPhone guide and acceptance checks. Reactions in Live stay on the post for viewers with access.
+
+## 2026-12-17 · iPhone recovery after a connection drops
+
+- A physical TestFlight run exposed a stale offline warning after a queued link succeeded. Refresh people and processing counts after retry. Keep the full list for the detail screen.
+- A returning phone could offer to watch the very post it had just loaded. Compare a late inbox response with the current lineup and stop the scheduled seen batch from cancelling its own network request.
+- Regression tests exercise simultaneous foreground responses, the real seen timer, count-only requests, replacement phone keys and stale errors. In review. Repeat offline recovery and background delivery on the next internal build before wider testing.
+
+## 2026-12-17 · Reaction audience and draft isolation
+
+- Check that reactions stay with their post in Live and the player on both phones. Keep the audience visible during a retry and distinguish Live viewers from later post viewers.
+- Give the iPhone reaction sheet room to open at accessibility sizes. The compact simulator showed that the first detent could hide the text field.
+- Added Android and Swift regressions for failed requests, edits and switching posts. In review.
+
+## 2026-12-17 · Phone verification on the CI toolchain
+
+- Make transfer reporting explicit on the main actor for Xcode 16.4. Exercise byte counts for a single file and multiple attachments.
+- Update the development dependency Vite to 8.3.7 for GHSA-p4f5-76q4-ffq7. All six lockfile audits passed locally. In review.
+
+## 2026-12-17 · Phone sharing and Home follow-up
+
+- Fix selection and replay after the phone trial. A failed reaction belongs to its post, and the composer explains who sees it. Show sender notes even without a matching saver.
+- Keep new iPhone saves private until Done, including offline delivery. Distinguish waiting links from server processing. Fetch counts on Home and full rows in details.
+- Signal new sends to their recipient. Reconcile on reconnect and offer a new post without interrupting playback. Keep web setup and sound controls reachable over the player.
+- Release active players on disconnect. Defer file transfers to an export choice. Revalidate one short-lived shared video and handle chunked progress, cancellation and cleanup. Added server, browser and native regression checks. In review pending the next physical beta trial.
+
+## 2026-12-16 · Verify the App Store Connect provider separately
+
+- The first hosted archive stopped before signing because Xcode Cloud returned a provider UUID in `CI_TEAM_ID`. Keep the ten-character signing team ID separate and require an exact provider match when Apple supplies a UUID.
+- Test both formats and reject missing, malformed and mismatched providers. In review. Recheck the archive and TestFlight processing on the new commit.
+
+## 2026-12-16 · Manual TestFlight archive
+
+- Add an opt-in Xcode Cloud hook for one reviewed branch and app. Use shared version settings so the app and Share Extension agree without modifying the project at build time.
+- Keep signing in Xcode Cloud. Reject mismatched Apple teams, bundle IDs, schemes, commits and unsafe hosts. Exercise the hook in native CI.
+- In review. See [manual setup](../apps/ios/README.md#manual-xcode-cloud-build). Check the processed build in TestFlight before testing. External distribution is separate.
+
+## 2026-12-16 · Phone welcome on small screens
+
+- Wrap member names below the faces on both phones. The list was clipped on small displays, including before the count of other members.
+- In review. Verified the approved-browser handoff, private save and cold restart on the Android emulator.
+
+## 2026-12-16 · Connect a phone from the feed
+
+- Add a same-phone browser handoff with explicit account confirmation, S256 proof and single-use codes. Keep email and QR pairing available for direct installs.
+- Offer configured store links, Chrome installation and an optional Shortcut. Confirm web shares before queueing. New group members start with private saves.
+- Remember the initial sound choice, check media access on restricted entrances and bound web file sharing. Exercise the mobile layout with a real local video.
+- In review. Stores, gateway enablement and distribution are separate operator steps. See [phone setup](install-phone-apps.md) and [private testing](releasing.md#private-phone-testing).
+
 ## 2026-12-16 — Invite friends and speed up the first visit
 
 - Put approval links first, distinguish immediate single invites, preserve the current account, and copy a message without invalidating an earlier share.

@@ -180,7 +180,19 @@ describe('kept media', () => {
       keep('youtube', 'cache', 'video-1', 'bytes', 'video/mp4')
       const first = await get('/api/files/youtube/cache/video-1?v=2')
       const etag = first.headers.get('etag')!
+      expect(first.headers.get('x-adhx-file-bytes')).toBeNull()
       await first.text()
+      const url = '/api/files/youtube/cache/video-1?v=2&download=1'
+      const full = await get(url)
+      expect(full.headers.get('x-adhx-file-bytes')).toBe('5')
+      expect(await full.text()).toBe('bytes')
+      const partial = await get(url, { range: 'bytes=1-2' })
+      expect(partial.headers.get('x-adhx-file-bytes')).toBeNull()
+      expect(await partial.text()).toBe('yt')
+      const repeat = await get(url, { 'if-none-match': etag })
+      expect(repeat.status).toBe(304)
+      expect(repeat.headers.get('etag')).toBe(etag)
+      expect(await repeat.text()).toBe('')
       expect(first.headers.get('cache-control')).toBe(
         'private, no-cache, max-age=0, must-revalidate',
       )

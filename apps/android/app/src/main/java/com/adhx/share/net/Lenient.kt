@@ -82,7 +82,12 @@ object WhyReasonsSerializer : KSerializer<List<WhyReason>> {
         is JsonPrimitive -> listOfNotNull(element.text()?.let { WhyReason(it) })
         is JsonArray -> element.flatMap { reasons(it) }
         is JsonObject -> element.firstText("text", "label", "reason", "line")
-            ?.let { listOf(WhyReason(it, element["kind"]?.text(), element["username"]?.text(), reasonPost(element["post"]))) }
+            ?.let {
+                val kind = element["kind"]?.text()
+                val username = element["username"]?.text()
+                val note = if (kind == WhyKind.SENT && username != null) element["note"]?.text() else null
+                listOf(WhyReason(it, kind, username, reasonPost(element["post"]), note))
+            }
             ?: (element["reasons"] ?: element["lines"])?.let { reasons(it) }
             ?: emptyList()
     }

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { POST } from './constants'
 import { expectPreviewReady } from './helpers'
@@ -7,8 +8,22 @@ test.describe('mobile WebKit viewport', () => {
     page,
   }) => {
     test.setTimeout(90_000)
+    // The quoted preview uses a deliberately fictitious upstream video. Keep
+    // the real stage playing while WebKit measures it, even with a fast 404.
+    const clip = readFileSync(new URL('./fixtures/sound.webm', import.meta.url))
+    await page.route(`**/api/files/twitter/${POST.quoted.id}/video-1*`, (route) =>
+      route.fulfill({ contentType: 'video/webm', body: clip }),
+    )
     await page.goto(`/${POST.quoted.author}/status/${POST.quoted.id}`)
     await expectPreviewReady(page)
+    await expect
+      .poll(() =>
+        page
+          .locator('video')
+          .first()
+          .evaluate((v) => (v as HTMLVideoElement).readyState),
+      )
+      .toBeGreaterThanOrEqual(1)
 
     const height = await page.evaluate(() => window.innerHeight)
     const width = await page.evaluate(() => window.innerWidth)

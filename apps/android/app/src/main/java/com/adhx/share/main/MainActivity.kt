@@ -1,6 +1,10 @@
 package com.adhx.share.main
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import androidx.browser.auth.AuthTabIntent
+import androidx.core.net.toUri
+import com.adhx.share.links.BrowserConnection
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -82,6 +86,24 @@ class MainActivity : ComponentActivity() {
     // Upright, except while a player with nothing over it says it may turn.
     private val orientation by lazy { OrientationHost { requestedOrientation = it } }
 
+    private val browser = AuthTabIntent.registerActivityResultLauncher(this) { result ->
+        if (result.resultCode == AuthTabIntent.RESULT_OK) {
+            vm.browserResult(result.resultUri?.toString().orEmpty())
+        }
+        // A fallback Custom Tab may deliver RESULT_CANCELED before onNewIntent.
+        // Starting over replaces the verifier, and only matching state is usable.
+    }
+
+    private fun connectInBrowser() {
+        val url = vm.startBrowser() ?: return
+        try {
+            AuthTabIntent.Builder().build().launch(browser, url.toUri(), BrowserConnection.SCHEME)
+        } catch (_: ActivityNotFoundException) {
+            vm.cancelBrowser()
+            vm.showError("Open ADHX in your usual browser, then try again.")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -94,7 +116,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             AdhxTheme {
                 CompositionLocalProvider(LocalPip provides pip, LocalOrientation provides orientation) {
-                    MainApp(vm, library, feed, doing, people)
+                    MainApp(vm, library, feed, doing, people, ::connectInBrowser)
                 }
             }
         }
@@ -128,7 +150,16 @@ class MainActivity : ComponentActivity() {
      */
     private fun handleLink(intent: Intent?) {
         val data = intent?.data ?: return
-        if (intent.action != Intent.ACTION_VIEW || !data.scheme.equals("adhx", ignoreCase = true)) return
+        if (intent.action != Intent.ACTION_VIEW) return
+        if (data.scheme == BrowserConnection.SCHEME) {
+            intent.data = null
+            when (data.host) {
+                "connect" -> vm.chooseBrowser(data.toString())
+                "connected" -> vm.browserResult(data.toString())
+            }
+            return
+        }
+        if (!data.scheme.equals("adhx", ignoreCase = true)) return
         when (data.host?.lowercase()) {
             "post" -> {
                 val platform = data.getQueryParameter("platform")?.takeIf { it.isNotBlank() } ?: return
@@ -152,6 +183,7 @@ private fun MainApp(
     feed: FeedViewModel,
     doing: DoingViewModel,
     people: PeopleViewModel,
+    connectInBrowser: () -> Unit,
 ) {
     val context = LocalContext.current
     val connection by vm.connection.collectAsStateWithLifecycle()
@@ -180,7 +212,7 @@ private fun MainApp(
     val avatarSource by vm.avatarSource.collectAsStateWithLifecycle()
     val current = connection
     if (current == null) {
-        ConnectScreen(vm)
+        ConnectScreen(vm, connectInBrowser)
         return
     }
     // Your own face everywhere: the picture /api/app/me last gave (refreshed on resume and after a change).

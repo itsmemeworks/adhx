@@ -19,6 +19,16 @@ struct BoardFeaturesTests {
             checks += 1
         }
 
+        let delivered = try decode(PhonePost.self, """
+          {"platform":"x","id":"mail","kind":"video","author":{"handle":"x"},"savers":[],"whyReasons":[
+           {"kind":"sent","username":"ana","text":"Ana sent you this","note":"  just to you  "},
+           {"kind":"fresh","text":"Another reason","note":"incorrect"},
+           {"kind":"sent","text":"Unknown","note":"unattributed"},
+           {"kind":"sent","text":"Old server","username":"ben","note":7}]}
+          """)
+        check(delivered.savers.isEmpty && delivered.whyReasons.compactMap(\.note) == ["just to you"],
+              "only attributed send notes, even when the sender never saved the post")
+
         // 1. Send straight to your people.
         let targets = try decode(SendTargets.self, """
         {"sendable":true,"people":[

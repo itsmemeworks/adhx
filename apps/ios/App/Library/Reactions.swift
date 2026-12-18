@@ -12,14 +12,60 @@ struct ReactPicker: View {
     var note: String?
     var prompt = "Say something"
     var hint = "Up to \(LiveSay.maxText) characters"
-    /// Under the picker (board 11.1): where what you say goes.
-    var footnote: String? = "Kept on the post. Your people see it when they watch."
+    /// Keep the audience visible above both ways to react, even on a retry.
+    var audience = ReactionAudience.post
+    let close: () -> Void
     let onEmoji: (String) -> Void
     let onWords: () -> Void
-    @State private var height: CGFloat = 126
+    @State private var height: CGFloat = 116
 
     var body: some View {
-      ScrollView {
+        VStack(spacing: 0) {
+            // Keep the audience and dismissal target above the keyboard even
+            // when an error adds another line or the actions need to scroll.
+            HStack(spacing: 8) {
+                Text(audience)
+                    .font(Theme.sans(14, .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Theme.plate))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close reactions")
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 8)
+            .padding(.top, 8)
+
+            ScrollView {
+                actions
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            }
+            .frame(maxHeight: min(max(height, 1), 210))
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill(Theme.surface.opacity(0.88)))
+                .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 1))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("React")
+        .accessibilityAction(.escape, close)
+    }
+
+    private var actions: some View {
         VStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
               HStack(spacing: 0) {
@@ -71,27 +117,8 @@ struct ReactPicker: View {
                     .foregroundStyle(Theme.warn)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.updatesFrequently)
-            } else if let footnote {
-                Text(footnote)
-                    .font(Theme.sans(12))
-                    .foregroundStyle(Theme.inkFaint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(12)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-      }
-        // As tall as what's in it, scrolling only past 300 (very large text).
-        .frame(height: min(max(height, 1), 300))
-        .scrollBounceBehavior(.basedOnSize)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(Theme.surface.opacity(0.88)))
-                .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 1))
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("React")
     }
 }
 

@@ -49,6 +49,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Test the optional Xcode Cloud archive configuration
+        run: python3 apps/ios/Tests/CloudArchiveTests.py
+      - name: Test private browser sign-in and media access
+        run: |
+          swiftc apps/ios/App/BrowserConnection.swift apps/ios/Shared/MediaAccess.swift apps/ios/Tests/BrowserConnectionTests.swift -o "$RUNNER_TEMP/adhx-sign-in"
+          "$RUNNER_TEMP/adhx-sign-in"
       - name: Test live queue privacy, playback identity and Unicode handling
         run: |
           swiftc apps/ios/Shared/API.swift apps/ios/Shared/FriendsAPI.swift apps/ios/Shared/LiveQueue.swift apps/ios/Tests/LiveReliabilityTests.swift -o "$RUNNER_TEMP/adhx-live-tests"
@@ -95,6 +101,26 @@ jobs:
         run: |
           swiftc apps/ios/Shared/API.swift apps/ios/Shared/FriendsAPI.swift apps/ios/Tests/ServerAddressTests.swift -o "$RUNNER_TEMP/adhx-server-address"
           "$RUNNER_TEMP/adhx-server-address"
+      - name: Check conditional video exports and progress
+        run: |
+          swiftc apps/ios/Shared/MediaAccess.swift apps/ios/Shared/VideoTransfer.swift apps/ios/Tests/VideoTransferTests.swift -o "$RUNNER_TEMP/adhx-video-transfer"
+          "$RUNNER_TEMP/adhx-video-transfer"
+      - name: Check processing request scope and idle backoff
+        run: |
+          swiftc apps/ios/App/Doing/DoingScope.swift apps/ios/Tests/DoingScopeTests.swift -o "$RUNNER_TEMP/adhx-doing-scope"
+          "$RUNNER_TEMP/adhx-doing-scope"
+      - name: Check Settings recovery and processing counts after a failed connection
+        run: |
+          swiftc apps/ios/Shared/API.swift apps/ios/Shared/FriendsAPI.swift apps/ios/App/Settings/SettingsAPI.swift apps/ios/App/Doing/DoingScope.swift apps/ios/App/Doing/DoingModel.swift apps/ios/App/Settings/SettingsModel.swift apps/ios/Tests/SettingsRecoveryTests.swift -o "$RUNNER_TEMP/adhx-settings-recovery"
+          "$RUNNER_TEMP/adhx-settings-recovery"
+      - name: Check selection, share target and reaction retries
+        run: |
+          swiftc apps/ios/Shared/API.swift apps/ios/Shared/FriendsAPI.swift apps/ios/App/Library/PlayerSelection.swift apps/ios/Tests/PlayerSelectionTests.swift -o "$RUNNER_TEMP/adhx-player-selection"
+          "$RUNNER_TEMP/adhx-player-selection"
+      - name: Check sender notes and feed reasons
+        run: |
+          swiftc apps/ios/Shared/API.swift apps/ios/Shared/FriendsAPI.swift apps/ios/Tests/BoardFeaturesTests.swift -o "$RUNNER_TEMP/adhx-board-features"
+          "$RUNNER_TEMP/adhx-board-features"
       - name: Build unsigned app and share extension for the simulator
         run: >-
           xcodebuild -project apps/ios/ADHXShare.xcodeproj -scheme "ADHX Share"

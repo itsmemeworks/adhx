@@ -31,7 +31,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.ink)
                         .accessibilityAddTraits(.isHeader)
                 }
-                .frame(height: 52)
+                .frame(minHeight: 52)
 
                 youCard
                 if !settings.requests.isEmpty { waitingCard }
@@ -43,7 +43,7 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 connectionCard
-                if model.waiting > 0 { waitingLinks }
+                if model.waiting > 0 || awaitingConfirmation { waitingLinks }
                 if let library { sharedLately(library) }
 
                 VStack(spacing: 4) {
@@ -64,15 +64,13 @@ struct SettingsView: View {
             .padding(.top, 0)
             .padding(.bottom, 24)
         }
-        .refreshable { await settings.load() }
+        .refreshable { await refreshPanel() }
         .background(Theme.bg.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task {
             let app = model
             settings.onBadKey = { [weak app] in app?.disconnect() }
-            async let people: Void = settings.load()
-            async let busy: Void = refreshDoing()
-            _ = await (people, busy)
+            await settings.refreshPanel(doing: doing)
         }
         .onChange(of: justForMe) { _, on in Prefs.justForMeByDefault = on }
         .onChange(of: soundOn) { _, on in
@@ -110,9 +108,15 @@ struct SettingsView: View {
         }
     }
 
-    /// The count for "What your ADHX is doing", once (the player's pill asks every 5 s).
-    private func refreshDoing() async {
-        await doing?.refresh()
+    private func refreshPanel() async {
+        let connection = model.connectionId
+        if model.waiting > 0 || awaitingConfirmation {
+            await model.sendWaitingNow()
+        } else {
+            await model.checkConnection(quietly: true)
+        }
+        guard !Task.isCancelled, model.isConnected, model.connectionId == connection else { return }
+        await settings.refreshPanel(doing: doing)
     }
 
     // MARK: You
@@ -301,7 +305,7 @@ struct SettingsView: View {
                 .accessibilityValue(settings.members.count > 1 ? "\(settings.members.count - 1) others" : "")
                 divider
             }
-            if settings.people?.canInvite ?? true {
+            if settings.people?.canInvite == true {
                 Button(action: invite) {
                     SettingsRow(title: "Invite someone", subtitle: "Make a link and send it") {
                         EmptyView()
@@ -381,7 +385,8 @@ struct SettingsView: View {
     private var connectedTitle: String {
         switch model.connection {
         case .unreachable: return "Can’t reach your ADHX right now"
-        case .checking, .connected:
+        case .checking: return "Checking your connection…"
+        case .connected:
             if let owner = settings.owner, !owner.isYou { return "Connected to \(owner.shownName)’s ADHX" }
             return "Connected to your ADHX"
         }
@@ -395,20 +400,31 @@ struct SettingsView: View {
         }
     }
 
+    private var awaitingConfirmation: Bool {
+        model.records.contains { $0.publishPending == true && $0.queueId != nil }
+    }
+
+    private var waitingTitle: String {
+        if model.waiting == 0 { return "Waiting for sharing confirmation" }
+        return model.waiting == 1 ? "1 link is waiting to go." : "\(model.waiting) links are waiting to go."
+    }
+
     private var waitingLinks: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.waiting == 1 ? "1 link is waiting to go." : "\(model.waiting) links are waiting to go.")
+            Text(waitingTitle)
                 .font(Theme.sans(15, .bold))
                 .foregroundStyle(.white)
-            Text("They go by themselves when your ADHX can be reached.")
+            Text(awaitingConfirmation
+                ? "ADHX received a link. Check again to confirm who can see it."
+                : "Your phone will try again when ADHX is reachable.")
                 .font(Theme.sans(13))
                 .foregroundStyle(Theme.inkSoft)
             Button {
-                Task { await model.sendWaitingNow() }
+                Task { await refreshPanel() }
             } label: {
                 HStack(spacing: 10) {
                     if model.sending { ProgressView().tint(.black) }
-                    Text("Send waiting links now")
+                    Text(model.waiting > 0 ? "Send waiting links now" : "Check again")
                 }
             }
             // 22 − 16 inset is under 8, so 8: follows the card's curve.
@@ -538,7 +554,7 @@ private struct DoingSettingsRow: View {
 
     var body: some View {
         SettingsRow(title: "What your ADHX is doing",
-                    subtitle: doing.line ?? (doing.loadedOnce ? "Nothing on its way" : nil)) {
+                    subtitle: doing.settingsLine) {
             EmptyView()
         }
     }

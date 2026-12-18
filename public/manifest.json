@@ -23,7 +23,8 @@
     }
   ],
   "share_target": {
-    "action": "/share",
+    "action": "/share/receive",
+    "enctype": "application/x-www-form-urlencoded",
     "method": "GET",
     "params": {
       "url": "url",

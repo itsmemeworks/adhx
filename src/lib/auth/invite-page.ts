@@ -91,7 +91,7 @@ export function inviteJoinPage(options: {
            ? `No password, no email needed. Once you’ve picked a name, ${inviter} lets you in.`
            : 'No password, no email needed. This link works once and lasts 7 days.'
        }</p>
-       <p class="note">Use your usual browser. It keeps you signed in. Everyone here can see your saves and notes unless you choose Just for me.</p>`,
+       <p class="note">Use your usual browser. It keeps you signed in. ${options.group ? 'New saves start as Just for me. Choose Your friends to share a save.' : 'Everyone here can see your saves and notes unless you choose Just for me.'}</p>`,
     status: options.status,
   })
 }

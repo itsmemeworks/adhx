@@ -23,12 +23,17 @@ the output says which one.
 
 ## The suites
 
-CI (`.github/workflows/native.yml`) runs **Live reliability**, **Live updates** and **Queued
-privacy**, plus **Reaction connections**, **Playback recovery**, **Feed seen sessions**, **Watch tally** and **Sideload group**, on every PR that touches the apps, then builds the app for the
-simulator. Run the rest by hand when you change what they cover.
+[Native CI](../../../.github/workflows/native.yml) includes connection, delivery,
+player selection, reaction drafts, replay, sender notes, processing, transfer,
+privacy and live checks before the simulator build. The workflow lists the
+exact files and commands. Run the remaining suites when changing their areas.
 
 | Suite                | What it checks                                                                                                                           | Files to compile (all under `apps/ios/`), plus `Tests/<Suite>.swift`                                                                                                              |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Player selection     | Late media, non-first hits, inactive pages, draft isolation and completion during reactions or sharing                                   | `Shared/API.swift Shared/FriendsAPI.swift App/Library/PlayerSelection.swift`                                                                                                      |
+| Transfer             | Progress with missing lengths, conditional reuse, time and account limits                                                                | `Shared/MediaAccess.swift Shared/VideoTransfer.swift`                                                                                                                             |
+| Settings recovery    | Successful retry after a failed load, count-only requests, late failures and replaced phone connections                                  | `Shared/API.swift Shared/FriendsAPI.swift App/Settings/SettingsAPI.swift App/Doing/DoingScope.swift App/Doing/DoingModel.swift App/Settings/SettingsModel.swift`                  |
+| Processing           | Summary and full-list watchers, busy and idle intervals                                                                                  | `App/Doing/DoingScope.swift`                                                                                                                                                      |
 | Live reliability     | Compact saver and privacy updates, explicit removals, keeping the playing post, the 200-post cache bound, 40-code-point message clipping | `Shared/API.swift Shared/FriendsAPI.swift Shared/LiveQueue.swift`                                                                                                                 |
 | Live updates         | Bounded SSE framing, burst coalescing, serial refreshes, reconnect recovery, fallback, cancellation and quiet account changes            | `Shared/API.swift Shared/FriendsAPI.swift Shared/LiveUpdates.swift`                                                                                                               |
 | Queued privacy       | Restoring a queued privacy choice, intent versions, history written by app and extension at once, keeping unfinished entries             | `-D ADHX_HISTORY_TEST Shared/API.swift Shared/FriendsAPI.swift Shared/Network.swift Shared/NetworkPaths.swift Shared/SVGPath.swift Shared/ResumeStore.swift Shared/Storage.swift` |
@@ -41,7 +46,7 @@ simulator. Run the rest by hand when you change what they cover.
 | Reaction connections | Production replay model: server/credential changes, failed refresh, late old responses and reconnect invalidation                        | `App/Library/PostReactionsModel.swift`                                                                                                                                            |
 | Post people          | Production people model rejects late post/account responses, cancellation and reconnects                                                 | `App/Library/PostPeopleModel.swift`                                                                                                                                               |
 | Playback recovery    | Scoped/bounded resume history, rejected late writes, renewed/cancelled loading deadlines and Reply pause restoration                     | `Shared/ResumeStore.swift App/Library/PlaybackRecovery.swift`                                                                                                                     |
-| Feed seen sessions   | Fresh sends of watched posts are acknowledged again and update the lineup badge                                                          | `App/Feed/FeedModel.swift`                                                                                                                                                        |
+| Feed seen sessions   | Fresh sends of watched posts, timed acknowledgements and late inbox checks after a foreground reload                                     | `App/Feed/FeedModel.swift`                                                                                                                                                        |
 | Watch tally          | Watch counts: plays from the top, finishes, loops, resume and seeks not counted, batches keeping fractions of a second                   | `App/Library/WatchTally.swift`                                                                                                                                                    |
 | Server addresses     | What you type becomes the server: https or local http, IPv6 in brackets, the shown address typed back                                    | `Shared/API.swift Shared/FriendsAPI.swift`                                                                                                                                        |
 | Player polish        | The 10-second photo timer, and links in captions shown short and tappable                                                                | `App/Library/PhotoTimer.swift App/Library/LinkedText.swift`                                                                                                                       |
@@ -74,6 +79,8 @@ t people $I/App/Library/PostPeopleModel.swift $I/Tests/PostPeopleTests.swift
 t reactions $I/Shared/API.swift $I/Shared/FriendsAPI.swift $I/Tests/PostReactionsTests.swift
 t recovery $I/Shared/ResumeStore.swift $I/App/Library/PlaybackRecovery.swift $I/Tests/PlaybackRecoveryTests.swift
 t seen $I/App/Feed/FeedModel.swift $I/Tests/FeedSeenSessionTests.swift
+t settings $I/Shared/API.swift $I/Shared/FriendsAPI.swift $I/App/Settings/SettingsAPI.swift \
+           $I/App/Doing/DoingScope.swift $I/App/Doing/DoingModel.swift $I/App/Settings/SettingsModel.swift $I/Tests/SettingsRecoveryTests.swift
 t watch    $I/App/Library/WatchTally.swift $I/Tests/WatchTallyTests.swift
 t address  $I/Shared/API.swift $I/Shared/FriendsAPI.swift $I/Tests/ServerAddressTests.swift
 t polish   $I/App/Library/PhotoTimer.swift $I/App/Library/LinkedText.swift $I/Tests/PlayerPolishTests.swift
@@ -108,7 +115,11 @@ real-device visual or accessibility pass. The full device matrix is in
   emoji. Reject the send or disconnect the server. The text stays, no success
   bubble appears, and Retry sends to the original post even if playback
   advanced. Only a successful acknowledgement clears the draft. The picker
-  can scroll above the keyboard with large text.
+  can scroll above the keyboard with large text. On a short video in both
+  Home and Live, keep typing through the end. Tap the centre of **Close
+  reactions** with the error and keyboard still visible. Check that the
+  player advances only once and that returning restores Retry on that post.
+  Check the same dismissal with the VoiceOver escape gesture.
 - **Presence**: join the same room on a phone and a web tab with one account,
   plus a second account on another device. Each account counts once. Closing
   one screen doesn't remove its other screen. Background the last phone: it

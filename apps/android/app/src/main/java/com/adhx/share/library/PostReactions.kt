@@ -1,6 +1,7 @@
 package com.adhx.share.library
 
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import com.adhx.share.feed.Floating
 import com.adhx.share.net.LiveReaction
 import com.adhx.share.net.Saver
@@ -16,6 +17,44 @@ internal const val REPLAY_GAP_MS = 350L
 
 /** "Couldn’t send that. Try again.": a reaction to a post that didn't go. */
 internal const val POST_REACT_FAILED = "Couldn’t send that. Try again."
+
+/** Memory only. The player creates a new set on every change of credential. */
+internal class PostReactionDrafts {
+    private data class Draft(val words: String = "", val error: String? = null, val sending: Boolean = false)
+    private val drafts = mutableStateMapOf<String, Draft>()
+
+    fun words(key: String) = drafts[key]?.words.orEmpty()
+    fun error(key: String) = drafts[key]?.error
+    fun sending(key: String) = drafts[key]?.sending == true
+
+    fun edit(key: String, text: String) {
+        val current = drafts[key] ?: Draft()
+        if (text != current.words) put(key, current.copy(words = text, error = null))
+    }
+
+    fun begin(key: String): Boolean {
+        val current = drafts[key] ?: Draft()
+        if (current.sending) return false
+        put(key, current.copy(sending = true, error = null))
+        return true
+    }
+
+    /** A response to an earlier edit must not erase the current text or dismiss its picker. */
+    fun finish(key: String, submitted: String?, sent: Boolean): Boolean {
+        val current = drafts[key] ?: return false
+        if (!current.sending) return false
+        val matches = submitted == null || current.words.trim() == submitted
+        put(key, Draft(
+            words = if (sent && matches && submitted != null) "" else current.words,
+            error = if (matches && !sent) POST_REACT_FAILED else null,
+        ))
+        return matches
+    }
+
+    private fun put(key: String, draft: Draft) {
+        if (draft == Draft()) drafts.remove(key) else drafts[key] = draft
+    }
+}
 
 /** One kept reaction to float, and how long after the first one it goes. */
 internal data class ReplayStep(val reaction: LiveReaction, val afterMs: Long)

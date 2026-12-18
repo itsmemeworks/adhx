@@ -695,8 +695,9 @@ admin page for an admin to pass on.
 
 ## Phone app API and auth
 
-A phone gets its key one of two ways: by pairing with a signed-in browser, or
-by signing in with an emailed code, with no browser involved.
+A phone can reuse an approved browser on the same device. Direct servers
+also support a pairing code and an emailed code. The app stores the phone
+key only after the server and account have been confirmed.
 
 ```mermaid
 sequenceDiagram
@@ -704,7 +705,13 @@ sequenceDiagram
   participant S as ADHX server
   participant M as Email
   participant P as Phone app
-  alt Pair with a signed-in browser
+  alt Continue in the browser on this phone
+    P->>P: Generate verifier, S256 challenge and state
+    P->>W: Open /api/app/connect with challenge, client and state
+    W->>S: Confirm the displayed name with a same-origin POST
+    S-->>P: Browser returns a one-use code and state
+    P->>S: POST /api/app/connect/exchange with verifier, code, state and client
+  else Pair with another screen
     W->>S: POST /api/app/pairing with the session cookie
     S-->>W: 8-character code for 10 minutes, only its hash stored
     W-->>P: QR code adhx://pair, or the address and code typed in
@@ -721,7 +728,13 @@ sequenceDiagram
   Note over P,S: Remove this phone (DELETE /api/app/me) or Settings revokes the key at once
 ```
 
-In words: to pair, the browser asks the server for a short one-time code and
+The same-phone code lasts two minutes and is bound to the original
+server, entrance, client, state and verifier. A captured callback alone cannot
+issue a phone key. The browser retains its own session when the phone is
+removed. An opt-in gateway rechecks the phone on media requests, including
+seeks. See [phone handoff and web sharing](docs/specs/phone-app.md#connect-from-the-same-phone).
+
+To pair with a second screen, the browser asks the server for a short one-time code and
 shows it as a QR code; the phone sends the code back and receives its key.
 To sign in on the phone instead, the phone asks for an emailed six-digit code
 and sends it back with the address. Either way the server stores only a hash

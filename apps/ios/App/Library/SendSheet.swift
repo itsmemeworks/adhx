@@ -14,6 +14,8 @@ final class SendModel: ObservableObject {
     @Published private(set) var expected: Int64 = 0
     @Published private(set) var export: KeptFiles.Export?
     @Published private(set) var failed = false
+    @Published private(set) var downloading = false
+    private var attempt = UUID()
     private var task: Task<Void, Never>?
 
     /// "Or straight to your people": nil until it loads, or when this ADHX
@@ -32,20 +34,29 @@ final class SendModel: ObservableObject {
 
     var fraction: Double {
         if export != nil { return 1 }
-        guard expected > 0 else { return 0 }
-        return min(Double(received) / Double(expected), 1)
+        return TransferProgress.fraction(received: received, expected: expected) ?? 0
     }
 
-    func start() {
-        guard task == nil, export == nil else { return }
+    /// Selecting an ADHX member never takes this path.
+    func start(then use: @escaping () -> Void) {
+        guard task == nil else { return }
+        if export != nil { use(); return }
         failed = false
+        downloading = true
+        received = 0
+        expected = 0
+        let attempt = UUID()
+        self.attempt = attempt
         task = Task { [weak self] in
             guard let self else { return }
-            let result = await KeptFiles.download(post, server: server) { [weak self] got, total in
-                self?.received = got
-                self?.expected = total
+            let result = await KeptFiles.download(post, server: server, recent: .shared) { [weak self] got, total in
+                guard let self, self.attempt == attempt, downloading, got >= received else { return }
+                received = got
+                expected = total
             }
-            if Task.isCancelled { result?.cleanup(); return }
+            if Task.isCancelled || self.attempt != attempt { result?.cleanup(); return }
+            downloading = false
+            task = nil
             if let result {
                 export = result
                 let size = result.files.reduce(Int64(0)) { sum, file in
@@ -53,16 +64,18 @@ final class SendModel: ObservableObject {
                 }
                 received = size
                 expected = size
+                use()
             } else {
                 failed = true
             }
-            task = nil
         }
     }
 
     func stop() {
+        attempt = UUID()
         task?.cancel()
         task = nil
+        downloading = false
     }
 
     // MARK: Straight to your people
@@ -152,10 +165,10 @@ struct SendSheet: View {
                 target("Copy", icon: "doc.on.doc") { copyFiles() }
                 Spacer(minLength: 4)
                 target("Files", icon: "folder") { open(.files) }
-                Spacer(minLength: 4)
-                target(post.kind == "audio" ? "Save" : "Save to Photos", icon: "photo") { saveToPhotos() }
-                    .opacity(post.kind == "audio" ? 0 : 1)
-                    .disabled(post.kind == "audio")
+                if post.kind != "audio" {
+                    Spacer(minLength: 4)
+                    target("Save to Photos", icon: "photo") { saveToPhotos() }
+                }
                 Spacer(minLength: 4)
                 target("More", icon: "ellipsis") { open(.more) }
             }
@@ -166,7 +179,6 @@ struct SendSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 20)
-        .onAppear { model.start() }
         .task { await model.loadTargets() }
         .onDisappear {
             model.stop()
@@ -185,7 +197,7 @@ struct SendSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
                 // An upright poster, 54 × 96, with the kind on a small dark disc.
-                CoverImage(url: ADHXClient.resolve(post.posterUrl ?? post.media.first?.url, against: model.server))
+                CoverImage(url: ADHXClient.resolve(post.posterUrl ?? (post.kind == "photo" ? post.media.first?.url : nil), against: model.server))
                     .frame(width: 54, height: 96)
                     // 22 − 14 inset − 1 border is under 8, so 8: follows the card's curve.
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -223,23 +235,18 @@ struct SendSheet: View {
                             .foregroundStyle(Theme.inkFaint)
                     }
                 }
-                GeometryReader { box in
-                    ZStack(alignment: .leading) {
-                        Capsule(style: .continuous).fill(.white.opacity(0.12))
-                        Capsule(style: .continuous).fill(model.failed ? Theme.warn : Theme.accent)
-                            .frame(width: max(box.size.width * model.fraction, model.fraction > 0 ? 6 : 0))
+                if model.downloading {
+                    if model.expected > 0 {
+                        ProgressView(value: model.fraction).tint(Theme.accent)
+                    } else {
+                        ProgressView().tint(Theme.accent).accessibilityLabel("Downloading")
                     }
-                }
-                .frame(height: 6)
-                .animation(.linear(duration: 0.2), value: model.fraction)
-                if model.failed {
-                    Button("Try again") { model.start() }
-                        // In the card's corner: 8, like the poster.
-                        .buttonStyle(PillButtonStyle(kind: .outline, height: 40, fullWidth: false, fontSize: 14,
-                                                     cornerRadius: 8))
+                    Button("Cancel download") { model.stop() }
+                        .font(Theme.sans(14, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(minHeight: 44)
                 }
             }
-            .accessibilityElement(children: .combine)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Theme.raised.opacity(0.6)))
@@ -248,32 +255,29 @@ struct SendSheet: View {
 
     private var title: String {
         switch post.kind {
-        case "photo": return post.media.count > 1 ? "Sending the photos themselves" : "Sending the photo itself"
-        case "audio": return "Sending the sound itself"
-        default: return "Sending the video itself"
+        case "photo": return post.media.count > 1 ? "Share photos" : "Share photo"
+        case "audio": return "Share audio"
+        default: return "Share video"
         }
     }
 
-    /// "1080p · 12 MB · not a link that dies next month".
+    // The original post dimensions can differ from the actual kept copy.
     private var detail: String {
-        var parts: [String] = []
-        if post.kind == "video", let media = post.media.first, let w = media.width, let h = media.height, w > 0, h > 0 {
-            parts.append("\(min(w, h))p")
-        }
-        if model.expected > 0 { parts.append(Self.megabytes(model.expected)) }
-        parts.append("not a link that dies next month")
-        return parts.joined(separator: " · ")
+        "Choose an app to send the file, or a person to send it in ADHX."
     }
 
     private var stateLine: String {
-        if model.failed { return "Still being kept on your ADHX. Try again in a moment." }
+        if model.failed { return "Couldn’t get the file. Tap a destination to retry." }
         if ready { return "Ready to send" }
-        return "Downloading from your ADHX · \(Int((model.fraction * 100).rounded()))%"
+        if !model.downloading { return "Downloads only when you choose an app." }
+        if model.expected <= 0 { return "Downloading…" }
+        return "Downloading · \(Int((model.fraction * 100).rounded()))%"
     }
 
     /// "9.6 of 12 MB".
     private var sizeLine: String? {
-        guard model.expected > 0, !model.failed else { return nil }
+        guard !model.failed, ready || model.downloading else { return nil }
+        if model.expected <= 0 { return model.received > 0 ? Self.megabytes(model.received) : nil }
         if ready { return Self.megabytes(model.expected) }
         let got = Double(model.received) / 1_000_000
         return String(format: got < 10 ? "%.1f" : "%.0f", got) + " of " + Self.megabytes(model.expected)
@@ -391,10 +395,10 @@ struct SendSheet: View {
     }
 
     private func target(_ title: String, mark: AnyView, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button { model.start(then: action) } label: {
             VStack(spacing: 8) {
                 mark
-                    .frame(width: 60, height: 60)
+                    .frame(maxWidth: 60, minHeight: 52, maxHeight: 60)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.plate))
                 Text(title)
                     .font(Theme.sans(12, .semibold))
@@ -403,13 +407,13 @@ struct SendSheet: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(width: 64)
-            .opacity(ready ? 1 : 0.45)
+            .frame(maxWidth: .infinity)
+            .opacity(model.downloading ? 0.45 : 1)
         }
         .buttonStyle(.plain)
-        .disabled(!ready)
+        .disabled(model.downloading)
         .accessibilityLabel(title)
-        .accessibilityHint(ready ? "" : "Waits for the download")
+        .accessibilityHint(ready ? "" : "Downloads the file first")
     }
 
     private enum Composer: String, Identifiable {
@@ -418,7 +422,7 @@ struct SendSheet: View {
     }
 
     private func open(_ composer: Composer) {
-        guard ready else { return }
+        guard model.export != nil else { return }
         composing = composer
     }
 

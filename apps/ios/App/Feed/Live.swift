@@ -662,12 +662,9 @@ struct TunedInScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var clean = false
     @State private var scrubbing = false
-    @State private var note: String?
     @State private var picking = false
-    @State private var words = ""
+    @State private var drafts = ReactionDrafts()
     @State private var sending = false
-    @State private var retry: (say: LiveSay, post: PostRef)?
-    @State private var reactionPost: PostRef?
     @FocusState private var typing: Bool
 
     init(moment: LiveMoment, server: URL) {
@@ -679,8 +676,8 @@ struct TunedInScreen: View {
         ZStack(alignment: .top) {
             if !model.items.isEmpty {
                 PlayerView(posts: model.items, server: server, clean: $clean, scrubbing: $scrubbing,
-                           extras: PlayerExtras(bottomInset: picking ? 146 : 0, toastTop: 120,
-                                                react: .init(isOpen: picking, toggle: togglePicker),
+                           extras: PlayerExtras(toastTop: 120,
+                                                react: .init(isOpen: picking, open: { picking = true }),
                                                 inMoment: model.moment.name, railSpacing: 8,
                                                 progressColour: Theme.accent)) { index in
                     model.currentIndex = index
@@ -707,15 +704,16 @@ struct TunedInScreen: View {
             FloatingReactions(reactions: model.floating, server: server)
                 .padding(.top, 200)
                 .padding(.trailing, 80)
-                .frame(height: 500, alignment: .top)
+                .frame(maxHeight: 500, alignment: .top)
                 .allowsHitTesting(false)
             if !clean && !scrubbing {
                 topBar
-                if picking {
+                if picking, let post = model.current?.ref {
                     // From the screen's edge, but above the keyboard while typing.
                     VStack {
                         Spacer()
-                        picker
+                        picker(for: post)
+                            .id(post.key)
                             .padding(.horizontal, 12)
                             .padding(.bottom, typing ? 8 : 30)
                     }
@@ -727,6 +725,10 @@ struct TunedInScreen: View {
         .background(Theme.stage.ignoresSafeArea())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.arrival)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: picking)
+        .onChange(of: model.current?.key) { _, _ in
+            typing = false
+            picking = false
+        }
         .task(id: scenePhase) {
             if scenePhase == .active { await model.follow() }
         }
@@ -788,13 +790,12 @@ struct TunedInScreen: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.updatesFrequently)
             }
-            if let note {
-                HStack {
-                    Text(note).font(Theme.sans(13, .bold)).foregroundStyle(Theme.warn)
-                    if let retry { Button("Retry") { send(retry.say, to: retry.post) }.disabled(sending) }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.updatesFrequently)
+            if !picking, let post = model.current?.ref, drafts.failure(post.key) != nil {
+                Button("Reaction failed. Review and retry") { picking = true }
+                    .font(Theme.sans(14, .bold))
+                    .foregroundStyle(Theme.warn)
+                    .frame(minHeight: 44)
+                    .accessibilityAddTraits(.updatesFrequently)
             }
         }
         .padding(.horizontal, 16)
@@ -840,13 +841,6 @@ struct TunedInScreen: View {
         .accessibilityAddTraits(.updatesFrequently)
     }
 
-    private func togglePicker() {
-        picking.toggle()
-        if picking { reactionPost = model.current?.ref }
-        if !picking { typing = false }
-        note = nil
-    }
-
     /// You, for your own reactions' faces.
     private var you: Saver {
         // Always your current picture: the room's copy of you may not have it.
@@ -854,37 +848,39 @@ struct TunedInScreen: View {
     }
 
     /// Six quick emoji, and a few words to everyone watching.
-    private var picker: some View {
-        ReactPicker(words: $words, typing: $typing, sending: sending, retrying: retry != nil, note: note,
-                    prompt: "Say something to everyone watching",
-                    hint: "Up to \(LiveSay.maxText) characters, to everyone watching",
-                    onEmoji: { send(.emoji($0)) }, onWords: sendWords)
+    private func picker(for post: PostRef) -> some View {
+        let key = post.key
+        let words = Binding(get: { drafts[key] }, set: { drafts.edit($0, for: key, current: model.current?.key) })
+        return ReactPicker(words: words, typing: $typing, sending: sending, retrying: drafts.retrying(key),
+                           note: drafts.failure(key), prompt: "Say something to everyone watching",
+                           hint: "Up to \(LiveSay.maxText) characters, to everyone watching",
+                           audience: ReactionAudience.live,
+                           close: {
+                               typing = false
+                               picking = false
+                           },
+                           onEmoji: { send(.emoji($0), to: post) },
+                           onWords: {
+                               let text = drafts.text(key)
+                               if !text.isEmpty { send(.text(text), to: post) }
+                           })
     }
 
-    private func sendWords() {
-        let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        send(.text(text))
-    }
-
-    private func send(_ say: LiveSay, to target: PostRef? = nil) {
-        guard !sending, let post = target ?? reactionPost ?? model.current?.ref else { return }
+    private func send(_ say: LiveSay, to post: PostRef) {
+        guard !sending, picking, post.key == model.current?.key else { return }
         sending = true
-        note = nil
+        drafts.begin(post.key)
         Task {
             let sent = await model.react(say, you: you, to: post)
             sending = false
+            guard drafts.finish(say, on: post.key, sent: sent),
+                  post.key == model.current?.key else { return }
             if sent {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                if case .text(let text) = say, words.trimmingCharacters(in: .whitespacesAndNewlines) == text { words = "" }
-                retry = nil
                 typing = false
                 picking = false
             } else {
-                retry = (say, post)
-                if case .text = say { note = "Not sent. Your words are still here. Tap Retry."; picking = true }
-                else { note = "Not sent. Tap Retry." }
-                UIAccessibility.post(notification: .announcement, argument: note)
+                UIAccessibility.post(notification: .announcement, argument: drafts.failure(post.key))
             }
         }
     }

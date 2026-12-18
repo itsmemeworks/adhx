@@ -26,6 +26,7 @@ enum LineupSection: CaseIterable {
 }
 struct FeedPage {
   var items: [PhonePost]
+  var inbox: Set<String>? = []
   var nextCursor: String? = nil
   var caughtUp = true
   var hidden: [FeedType: Int] = [:]
@@ -48,17 +49,32 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
 @MainActor final class FixtureClient {
   var page = FeedPage(items: [PhonePost(key: "a"), PhonePost(key: "b"), PhonePost(key: "c")])
   var seenCalls: [[PostRef]] = []
+  var arrivals: Set<String> = []
+  var pausedPage: CheckedContinuation<FeedPage, Never>?
+  var pausedInbox: CheckedContinuation<Set<String>, Never>?
+  var suspendRequests = false
+  func inboxDeliveries() async throws -> Set<String> {
+    if suspendRequests { return await withCheckedContinuation { pausedInbox = $0 } }
+    return arrivals
+  }
   func feed(mode: FeedMode, cursor: String?, types: Set<FeedType>, lineup: Bool = false)
     async throws -> FeedPage
-  { page }
+  {
+    if suspendRequests { return await withCheckedContinuation { pausedPage = $0 } }
+    return page
+  }
   func feedWeights() async throws -> [String: Int] { [:] }
   func setFeedWeight(_ user: String, _ weight: Int) async throws -> [String: Int] { [:] }
   func feedTypes() async throws -> Set<FeedType> { FeedType.standard }
   func setFeedTypes(_ types: Set<FeedType>) async throws {}
-  func seen(_ posts: [PostRef]) async throws { seenCalls.append(posts) }
+  func seen(_ posts: [PostRef]) async throws {
+    try Task.checkCancellation()
+    seenCalls.append(posts)
+  }
 }
 @MainActor enum Store {
   static let transport = FixtureClient()
+  static var connectionId = "test"
   static func client() -> FixtureClient? { transport }
 }
 @main struct FeedSeenSessionTests {
@@ -70,6 +86,47 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
       await feed.flushSeen()
       if client.seenCalls.count >= calls { return }
     }
+  }
+
+  // Reconnecting with an empty queue starts both requests. If Home gets the
+  // post first, the old inbox baseline must not advertise it a second time.
+  @MainActor static func reconnect(_ client: FixtureClient) async {
+    let feed = FeedModel()
+    client.page = FeedPage(items: [])
+    await feed.reload()
+    client.suspendRequests = true
+    let load = Task { await feed.reload() }
+    while client.pausedPage == nil { await Task.yield() }
+    let check = Task { await feed.checkInbox() }
+    while client.pausedInbox == nil { await Task.yield() }
+    let page = FeedPage(items: [PhonePost(key: "already here", sentToYou: true)], inbox: ["received"])
+    client.pausedPage?.resume(returning: page)
+    await load.value
+    client.pausedInbox?.resume(returning: ["received"])
+    await check.value
+    client.suspendRequests = false
+    precondition(feed.currentKey == "already here" && !feed.hasDelivery, "no duplicate Watch prompt")
+    client.arrivals = ["received", "later"]
+    await feed.checkInbox()
+    precondition(feed.hasDelivery && feed.currentKey == "already here", "a different send still gets a prompt")
+    feed.pause()
+  }
+
+  // An explicit flush would conceal cancellation by the delayed task itself.
+  @MainActor static func scheduledSeen(_ client: FixtureClient) async {
+    let feed = FeedModel()
+    client.page = FeedPage(items: [PhonePost(key: "scheduled"), PhonePost(key: "next")])
+    await feed.reload()
+    feed.shown(0)
+    feed.shown(1)
+    for _ in 0..<125 {
+      if client.seenCalls.contains(where: { $0.contains(PostRef(key: "scheduled")) }) { break }
+      try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    let keys = client.seenCalls.flatMap { $0 }.map(\.key)
+    precondition(keys.filter { $0 == "scheduled" }.count == 1 && keys.contains("next"),
+                 "the automatic seen batch must reach the server without another tap")
+    feed.pause()
   }
 
   @MainActor static func main() async {
@@ -90,6 +147,37 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
     precondition(client.seenCalls.count == 2, "a fresh send gets a new acknowledgement")
     precondition(feed.watched.contains("a"))
     precondition(feed.unseenLeft == 2)
+    let session = feed.presentation
+    client.arrivals = ["delivery"]
+    client.page = FeedPage(items: [PhonePost(key: "new", sentToYou: true)], inbox: client.arrivals)
+    await feed.checkInbox()
+    precondition(feed.hasDelivery && feed.currentKey == "a" && feed.presentation == session)
+    await feed.openDelivery()
+    precondition(!feed.hasDelivery && feed.currentKey == "new" && feed.presentation != session)
+    // A read disappearing from the inbox should not make another banner.
+    client.arrivals = []
+    await feed.checkInbox()
+    precondition(!feed.hasDelivery)
+    feed.shown(1)
+    let nextMode = await feed.replay()
+    precondition(nextMode == nil && feed.mode == .everyone)
+    for _ in 0..<3 {
+      feed.shown(1)
+      let target = await feed.replay()
+      precondition(target == "new", "a second or later replay rewinds the same queue")
+      feed.shown(0)
+    }
+    feed.shown(1)
+    client.arrivals = ["another"]
+    client.page = FeedPage(items: [PhonePost(key: "arrived", sentToYou: true)], inbox: client.arrivals)
+    await feed.checkInbox()
+    precondition(feed.mode == .new && feed.currentKey == "arrived" && !feed.hasDelivery)
+    client.page = FeedPage(items: [PhonePost(key: "older-server")], inbox: nil)
+    await feed.checkAgain()
+    precondition(feed.currentKey == "older-server" && feed.inbox == nil)
+    feed.pause()
+    await reconnect(client)
+    await scheduledSeen(client)
     print(
       "FeedSeenSessionTests passed: seen calls=\(client.seenCalls.count), watched=\(feed.watched), badge=\(feed.unseenLeft)"
     )

@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto'
 import { sql } from 'drizzle-orm'
+import { notifyInbox } from './changes'
 import { POST_ID_PATTERN } from '@/lib/platform/networks'
 import { db, runInTransaction } from '@/lib/db'
 import { readModeratedPostKeys } from '@/lib/admin/moderation'
@@ -172,6 +174,7 @@ export function sendPost(
   const has = holders(body.platform, body.id)
   const result: SendResult = { sent: [], skipped: [] }
   const createdAt = now.toISOString()
+  const recipients = new Set<string>()
   runInTransaction(() => {
     const already = sentTo(viewerId, body.platform, body.id)
     for (const name of body.to) {
@@ -188,16 +191,51 @@ export function sendPost(
         result.skipped.push({ username: member.username, reason: 'sent' })
         continue
       }
-      db.run(sql`
+      const inserted = db.run(sql`
         INSERT INTO post_sends (from_user_id, to_user_id, platform, post_id, note, created_at, seen_at)
         VALUES (${viewerId}, ${member.userId}, ${body.platform}, ${body.id}, ${body.note}, ${createdAt}, NULL)
         ON CONFLICT (from_user_id, to_user_id, platform, post_id) DO NOTHING
       `)
+      if (!inserted.changes) {
+        result.skipped.push({ username: member.username, reason: 'sent' })
+        continue
+      }
+      recipients.add(member.userId)
       already.add(member.userId)
       result.sent.push(member.username)
     }
   })
+  for (const recipient of recipients) notifyInbox(recipient)
   return result
+}
+
+/**
+ * A cheap reconnect check for Home, bounded like unseenSendsTo. Only expose
+ * opaque delivery identifiers to the recipient. A seen or hidden post dropping
+ * out must not look like a new arrival. Read via post_sends_inbox_idx.
+ */
+export function inboxDeliveries(viewerId: string): string[] {
+  const rows = db.all<{ sender: string; platform: string; id: string; at: string }>(sql`
+    SELECT s.from_user_id AS sender, s.platform, s.post_id AS id, s.created_at AS at
+    FROM post_sends s
+    JOIN users u ON u.id = s.from_user_id
+    WHERE s.to_user_id = ${viewerId} AND s.seen_at IS NULL
+      AND u.approval = 'approved'
+      AND NOT EXISTS (SELECT 1 FROM user_bans ub WHERE ub.user_id = s.from_user_id)
+      AND NOT EXISTS (SELECT 1 FROM moderated_posts m
+        WHERE m.platform = s.platform AND m.bookmark_id = s.post_id AND m.hidden = 1)
+      AND NOT EXISTS (SELECT 1 FROM post_embeddings e
+        WHERE e.platform = s.platform AND e.post_id = s.post_id AND e.status = 'none' AND e.error IS NOT NULL)
+      AND EXISTS (SELECT 1 FROM bookmarks b
+        WHERE b.platform = s.platform AND b.id = s.post_id AND ${visibleSave('b')})
+    ORDER BY s.created_at DESC LIMIT 200
+  `)
+  return rows.map((row) =>
+    createHash('sha256')
+      .update(JSON.stringify([viewerId, row.sender, row.platform, row.id, row.at]))
+      .digest('base64url')
+      .slice(0, 22),
+  )
 }
 
 /** One unseen send to the viewer, newest first per post. */

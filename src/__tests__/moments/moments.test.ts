@@ -329,6 +329,102 @@ describe('Right now, live', () => {
     expect(detail?.bars).toHaveLength(30)
   })
 
+  it('refreshes a watched web queue beyond the first 60 posts without waking the list', async () => {
+    await seedLibrary()
+    const { slug } = (await getMomentsSnapshot()).moments[0]
+    vi.advanceTimersByTime(1000)
+    for (let i = 0; i < 64; i++) {
+      const id = `later${i}`
+      save(USER_C, id, `frog video number ${i}`)
+      await understood(id, topic(0, 300 + i))
+    }
+    await __moments.processNewSaves()
+    const deep = (await getMomentDetail(slug, 100))!.items.at(-1)!.post
+    expect((await getMomentDetail(slug))!.items).toHaveLength(60)
+    expect(deep.id).toMatch(/^frog/)
+    const list = vi.fn()
+    const room = vi.fn()
+    const stopAll = subscribe(() => {}, undefined, list)
+    const stopRoom = subscribe(() => {}, slug, room)
+    try {
+      const { recordKept } = await import('@/lib/keep/store')
+      vi.stubEnv('MEDIA_DIR', process.cwd())
+      await recordKept('twitter', deep.id, [
+        {
+          slot: 'video-1',
+          file: process.cwd() + '/package.json',
+          mime: 'video/mp4',
+          width: 432,
+          height: 768,
+          durationMs: 7000,
+        },
+      ])
+      await __moments.tick()
+      expect(room).toHaveBeenCalledTimes(1)
+      expect(list).not.toHaveBeenCalled()
+      expect((await getMomentDetail(slug, 100))!.items.at(-1)!.post.media?.[0].durationMs).toBe(
+        7000,
+      )
+    } finally {
+      stopRoom()
+      stopAll()
+    }
+  })
+
+  it('refreshes the strip and covers together and coalesces worker results for all subscribers', async () => {
+    await seedLibrary()
+    const before = await getMomentsSnapshot()
+    const { slug } = before.moments[0]
+    const list = vi.fn()
+    const room = vi.fn()
+    const stopAll = subscribe(() => {}, undefined, list)
+    const stopRoom = subscribe(() => {}, slug, room)
+    try {
+      const { recordKept } = await import('@/lib/keep/store')
+      vi.stubEnv('MEDIA_DIR', process.cwd())
+      const file = {
+        slot: 'video-1' as const,
+        file: process.cwd() + '/package.json',
+        mime: 'video/mp4',
+        width: 432,
+        height: 768,
+        durationMs: 7000,
+      }
+      const id = 'frog9'
+      save(USER_C, id, 'frog video number 9')
+      await understood(id, topic(0, 9))
+      await __moments.processNewSaves()
+      const warm = await getMomentsSnapshot()
+      expect(warm.stream[0].post.media).toBeNull()
+      expect(warm.stream[0].post.id).toBe(id)
+      await recordKept('tiktok', id, [file])
+      await __moments.tick()
+      expect(room).not.toHaveBeenCalled()
+      expect(list).not.toHaveBeenCalled()
+      await recordKept('twitter', id, [file])
+      await recordKept('twitter', 'frog1', [file])
+      await __moments.tick()
+      expect(room).toHaveBeenCalledTimes(1)
+      expect(list).toHaveBeenCalledTimes(1)
+      const current = await getMomentsSnapshot()
+      expect(current.stream.map((i) => i.id)).toEqual(warm.stream.map((i) => i.id))
+      expect(current.stream[0].post.media?.[0]).toMatchObject({ durationMs: 7000 })
+      expect(current.moments[0].covers.find((p) => p.id === id)).toBe(current.stream[0].post)
+      const detail = await getMomentDetail(slug, 1)
+      expect(detail?.items).toHaveLength(1)
+      expect(detail?.moment.covers).toHaveLength(7)
+      expect(detail?.moment.covers.find((p) => p.id === 'frog1')?.media?.[0].durationMs).toBe(7000)
+      const stable = await getMomentsSnapshot()
+      expect(stable.stream[0].post).toBe(current.stream[0].post)
+      await __moments.tick()
+      expect(list).toHaveBeenCalledTimes(1)
+      expect(room).toHaveBeenCalledTimes(1)
+    } finally {
+      stopRoom()
+      stopAll()
+    }
+  })
+
   it('tells listeners the moment a new save lands in a moment', async () => {
     await seedLibrary()
     await __moments.recompute()

@@ -249,7 +249,7 @@ fun SettingsScreen(
                 // Your people are everyone else let in ("4": Ana, Ben, Mum and Jo), as on the boards.
                 list?.members?.count { !it.banned && !it.isYou }?.let { Value(it.toString()) }
             }
-            if (list == null || list.canInvite) {
+            if (list?.canInvite == true) {
                 Divider()
                 NavRow(SettingsCopy.INVITE, onClick = { inviteOpen = true })
             }

@@ -29,6 +29,57 @@ final class FeedModel: ObservableObject {
     /// Nil outside New, or on a server without the lineup (it plays the blend).
     @Published private(set) var sections: [LineupSection: Int]?
     private var lineupSupported = true
+    /// A replacement queue starts a new pager, even if the old one was at its end.
+    @Published private(set) var presentation = UUID()
+    @Published private(set) var inbox: Set<String>?
+    @Published private(set) var hasDelivery = false
+
+    /// Reconcile after a send or reconnect. Never replace a playing queue
+    /// under someone's finger, and ignore stale responses after a mode change.
+    func checkInbox() async {
+        guard inbox != nil, let client = Store.client() else { return }
+        let session = generation
+        let connection = Store.connectionId
+        do {
+            let current = try await client.inboxDeliveries()
+            // A foreground reload can install a newer inbox while this request is in flight.
+            guard !Task.isCancelled, connection == Store.connectionId, session == generation,
+                  let inbox else { return }
+            hasDelivery = !current.isSubset(of: inbox)
+            if hasDelivery && currentIndex >= items.count && !loading && (mode == .new || mode == .everyone) {
+                await openDelivery()
+            }
+        } catch APIError.badKey {
+            if !Task.isCancelled, connection == Store.connectionId { onBadKey() }
+        } catch {
+            // The existing queue remains playable until a later reconnect.
+        }
+    }
+
+    func openDelivery() async {
+        guard hasDelivery else { return }
+        await checkAgain()
+    }
+
+    /// Also works against servers predating the recipient stream.
+    func checkAgain() async {
+        guard !loading else { return }
+        if mode == .new {
+            let session = generation
+            await flushSeen()
+            guard !Task.isCancelled, session == generation else { return }
+            await reload()
+        } else {
+            await setMode(.new)
+        }
+    }
+
+    /// Once in Everyone the button must actually rewind the current queue.
+    func replay() async -> String? {
+        if mode == .everyone, let first = items.first { return first.key }
+        if mode == .everyone { await reload() } else { await setMode(.everyone) }
+        return nil
+    }
     /// Posts watched in this lineup (2 s on screen, or swiped past): the
     /// badge and Up next's dots go by these, not by where you are.
     @Published private(set) var watched: Set<String> = []
@@ -202,6 +253,9 @@ final class FeedModel: ObservableObject {
             if replacing {
                 items = shown
                 currentIndex = 0
+                presentation = UUID()
+                inbox = page.inbox
+                hasDelivery = false
             } else {
                 let have = Set(items.map(\.key))
                 items += shown.filter { !have.contains($0.key) }
@@ -288,6 +342,7 @@ final class FeedModel: ObservableObject {
 
     /// The player moved to `index` (`items.count` is the end page).
     func shown(_ index: Int) {
+        guard index >= 0, index <= items.count else { return }
         currentIndex = index
         loadMoreIfNeeded(at: index)
         let key = index < items.count ? items[index].key : nil
@@ -320,8 +375,10 @@ final class FeedModel: ObservableObject {
             flushSoon?.cancel()
             flushSoon = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard !Task.isCancelled else { return }
-                await self?.flushSeen()
+                guard !Task.isCancelled, let self else { return }
+                // A manual flush cancels the timer. Detach it before our own network request.
+                self.flushSoon = nil
+                await self.flushSeen()
             }
         }
     }
@@ -329,6 +386,7 @@ final class FeedModel: ObservableObject {
     /// Sends what's waiting (leaving New, going to the background, a full batch).
     func flushSeen() async {
         flushSoon?.cancel()
+        flushSoon = nil
         guard !pending.isEmpty, let client = Store.client() else { return }
         let batch = Array(pending.prefix(50))
         pending.removeFirst(batch.count)

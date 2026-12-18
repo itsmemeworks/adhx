@@ -1,5 +1,5 @@
 import crypto from 'crypto'
-import { and, eq, gt, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull, notLike } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
 import { appPairCodes, users } from '@/lib/db/schema'
 import { createAccessKey } from './access-keys'
@@ -38,7 +38,9 @@ export function createPairCode(
   }
   const expiresAt = now + PAIR_CODE_TTL_MS
   runInTransaction(() => {
-    db.delete(appPairCodes).where(eq(appPairCodes.userId, userId)).run()
+    db.delete(appPairCodes)
+      .where(and(eq(appPairCodes.userId, userId), notLike(appPairCodes.codeHash, 's256:%')))
+      .run()
     db.insert(appPairCodes)
       .values({
         codeHash: hash(code),

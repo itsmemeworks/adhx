@@ -24,13 +24,14 @@ class BoardFeaturesTest {
     fun aPostSentToYouIsToldApartForNewsKindFilter() {
         val sent = json.decodeFromString(
             PhonePost.serializer(),
-            """{"platform":"x","id":"1","kind":"text","whyReasons":[{"kind":"sent","text":"Ana sent you this","username":"ana"}]}""",
+            """{"platform":"x","id":"1","kind":"text","whyReasons":[{"kind":"sent","text":"Ana sent you this","username":"ana","note":"  see this  "},{"kind":"fresh","text":"New","note":"ignore"}]}""",
         )
         val plain = json.decodeFromString(
             PhonePost.serializer(),
             """{"platform":"x","id":"2","kind":"text","whyReasons":[{"kind":"together","text":"Ana and Ben saved this"}]}""",
         )
         assertTrue(sent.sentToYou)
+        assertEquals(listOf("see this"), sent.whyReasons.mapNotNull { it.note })
         assertFalse(plain.sentToYou)
     }
 
