@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.16.0](https://github.com/itsmemeworks/adhx/compare/v2.15.0...v2.16.0) (2026-12-18)
+
+
+### Features
+
+* let friends connect their phones and share posts from the feed ([#711](https://github.com/itsmemeworks/adhx/issues/711)) ([e35a6d7](https://github.com/itsmemeworks/adhx/commit/e35a6d711fcb5306e74022c63693122367da2238))
+
+
+### Bug Fixes
+
+* simplify friend invites and speed up shared feeds ([#710](https://github.com/itsmemeworks/adhx/issues/710)) ([7c4929d](https://github.com/itsmemeworks/adhx/commit/7c4929d4e5cc77bb77c6a39a56a4367a31c70d93))
+
 ## [2.15.0](https://github.com/itsmemeworks/adhx/compare/v2.14.5...v2.15.0) (2026-11-06)
 
 
