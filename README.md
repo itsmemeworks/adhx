@@ -50,7 +50,7 @@ https://github.com/user-attachments/assets/56130b2a-1e79-4d70-85e9-177de0efdb91
 - **Home.** What your people saved that you haven't seen yet, full screen, one after another. Every post says why it's there (saved together, sent to you, a friend you watch a lot). Then it stops: "You're all caught up. Go touch grass."
 - **A real copy of everything.** Every save is downloaded once, at the best quality available (up to 4K), and served by your ADHX. Nothing streams from the networks at watch time, and nothing vanishes when they delete it.
 - **Search by what you remember.** Words, what's in the picture, sampled video frames, what's said in a video, and text on screen (that meme's caption, burned-in subtitles). Three open models do it on your own server, free: EmbeddingGemma 2, Whisper and Florence-2. No API key, no cloud bill.
-- **Faces and notes.** See which of your people saved what: their notes float up as the post plays, and a tap on the face shows everyone who saved it, reacted or watched. Saves are shared with your people by default; **Just for me** keeps one to yourself.
+- **Faces and notes.** See which of your people saved what: their notes float up as the post plays, and a tap on the face shows everyone who saved it, reacted or watched. A save marked **Just for me** keeps both the save and its note private.
 - **Reactions everywhere.** 😂 or "who sent this 💀" on any post. Reactions stay on the post, and **Channels → Reactions** plays everything your people reacted to.
 - **Send the file, not the link.** Straight to a friend's Home with a note, or out to WhatsApp, Messages or anywhere else as the actual video.
 - **Channels.** ADHX groups everyone's saves into rabbit holes and names them, and gives every friend a channel of everything they kept.
@@ -145,7 +145,9 @@ docker logs adhx | grep setup
 
 Open the private setup link from the log, add your email and pick your name. You're the owner. ADHX makes its own secret and remembers the address used for setup. The first start also downloads the search models (about 800 MB) in the background.
 
-**Invite your friends.** First check that a friend can reach the intended HTTPS address. Choose **Admin → Invites → Make a group link → Copy message**. Each friend opens the link in Safari or Chrome, chooses a name and taps **Join**. Confirm their name in the chat before you choose **Let them in**. They can open the feed straight away, without installing the phone app. For one trusted recipient, **Invite one person** lets whoever claims the link in immediately.
+**Invite your friends.** First check that a friend can reach the intended HTTPS address. Choose **Admin → Invites → Make a group link → Copy message**. Each friend opens the link in Safari or Chrome, chooses a name and taps **Join**. Confirm their name in the chat before you choose **Let them in**. They can open the feed straight away, without installing the phone app.
+
+People who join a group link start with **Just for me**. Turn it off on a save to share that save and its note. For one trusted recipient, **Invite one person** lets whoever claims the link in immediately. New saves from that account are shared by default. Each member can change their default under **Settings → You**. This leaves earlier saves unchanged.
 
 Group links expire after seven days or 25 requests. [Choose how friends reach your server](docs/self-hosting.md#sharing-without-a-vpn) before publishing anything. A private server can use a separate, access-controlled address for web invitations.
 
@@ -277,7 +279,7 @@ Open your invitation in Safari or Chrome. Once you can see the feed you can watc
 To get **Share → ADHX** in other apps, tap **Add ADHX to Share** in the feed or open **Settings → Phone app**.
 
 1. Install the option your host offers. On iPhone look for TestFlight or the App Store. On Android look for Google Play or **Install from Chrome**. Store links appear only when configured.
-2. For the native app, return to the same browser, tap **Connect this phone** and confirm your name. If the app already knows your server, you can start there too. Use the browser you joined in.
+2. For the native app, return to that browser and tap **Open the ADHX app**. In ADHX, tap **Connect this phone**. Confirm your name in the browser where you joined.
 3. Pick **Watch with sound** or **Start muted**. In another app, share a post to **ADHX**, check who can see it and save. In ADHX you can send the video file to another app.
 
 [Install the phone apps](docs/install-phone-apps.md) covers the web share target on Android, an optional iPhone Shortcut, manual downloads, email and pairing codes. [Server setup](docs/self-hosting.md#phone-installation) explains which links to offer. A separate invitation gateway must support phone access explicitly.

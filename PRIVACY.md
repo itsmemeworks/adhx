@@ -2,11 +2,12 @@
 
 ADHX is made to be **self-hosted**, for you and the people you invite. Whoever runs an ADHX server is responsible for the data on it and is its data controller. This file is the honest description of what the software stores and sends on every ADHX server, and who can see it. The separate product website in `site/` runs no ADHX account service; its hosting provider may process ordinary request logs.
 
-Last updated: 29 October 2026.
+Last updated 18 December 2026.
 
 ## Short version
 
-- **Named to friends, never to strangers.** A _member_ is anyone who can sign in to your server (approved and not banned). Your saves are shared with members by default: they see the post, your username, display name, picture, when you saved it and your note.
+- **Named to friends, never to strangers.** A _member_ is anyone who can sign in to your server (approved and not banned). When you share a save, members see the post, your username, display name, picture, when you saved it and your note.
+- **New accounts** created through group links start with **Just for me**. One-person invitations start with shared saves. Change your default in **Settings → You**. This leaves earlier saves as they were.
 - **Just for me** keeps a save out of everyone else's feed, channels, search, Right now and counts, and its kept files are yours alone. One exception you should know about: admins' post and member counts include it.
 - **Strangers** (anyone not signed in) see posts and counts, never who saved them. Right now, preview pages and public channels do show _which posts_ people on your server shared, to anyone who has the link.
 - **Joining is by invite.** A new server lets nobody make an account by email unless the owner lists who may (`ALLOWED_EMAILS`); invite links need no email.
@@ -64,7 +65,7 @@ If you connect X, ADHX checks your X bookmarks for new ones about every hour. Yo
 
 Saves (`bookmarks`), their media and link rows, tags, archive state and preferences are keyed by your account.
 
-- **Members** see which posts you saved, when, with your username, display name, picture and note: on posts, in Everyone's saves search, in New, in your channel under Your people and in From everyone channels. They never see your tags (unless you make a channel public), archive state or preferences.
+- **Members** see which posts you shared, when, with your username, display name, picture and note: on posts, in Everyone's saves search, in New, in your channel under Your people and in From everyone channels. They never see your tags (unless you make a channel public), archive state or preferences.
 - **Just for me** (`bookmarks.is_private`): the save stays yours to search and play. No other member sees it in a feed, channel, search result or moment, it is never counted on public pages, and it writes no public pulse event. Making an existing save private also removes your earlier pulse events for it. Its kept files are served only to you (see Kept media). One place still reflects it: **admins** see saver and save counts that include private saves (never the save itself).
 - **Just for me by default** (Settings → You) makes new saves start private: from the web, the phone apps, X bookmark sync, **Keep this channel** and saving someone's public channel.
 - **Notes** (up to 140 characters, text only) are shown to members next to your face. A Just for me save's note is shown only to you. Notes are never shown to signed-out visitors, never copied when someone saves a public channel or keeps a channel, and never sent to any outside service. Admins can clear notes; the audit log records that they did, not the note.

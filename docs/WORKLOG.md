@@ -6,6 +6,13 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-18 · Invitations and the first phone connection
+
+- In review. Group invitations and the join form now explain that new saves start private. One-person invitations describe the shared default. The welcome page reads the member’s current preference.
+- The browser says **Open the ADHX app**. **Connect this phone** is the next step in the native app, followed by browser confirmation. The separate one-use code flow is unchanged.
+- The Right now notice explains how to check each save. Settings waits for a successful write before showing the new default, prevents overlapping changes, refreshes the web share default and reports failed writes.
+- Regression coverage includes both invitation types, a failed change followed by a successful retry, a changed preference on return and phone setup without store listings. Access rules and the pairing protocol are unchanged.
+
 ## 2026-12-17 · Show finished files in an open Live room
 
 - Phone testing found a clip that played in search while an open room still showed text. A worker can finish without changing the post key or creating another save.

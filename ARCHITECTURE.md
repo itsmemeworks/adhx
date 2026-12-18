@@ -50,11 +50,11 @@ seeing the picture.
 ADHX is a self-hosted, private, curated feed across fourteen social networks,
 for one group of close friends and family per server. Everyone who can sign in
 to a server is one group: a **member** is a signed-in, approved, non-banned
-account. Saves are shared with members by default, and any save can be marked
-**Just for me**. Every saved post's media is downloaded once and served by the
-server itself. Native iOS and Android apps put ADHX in the share sheet and play
-the same feed, and an optional native Mac helper takes the heavy processing off
-a small NAS.
+account. A new group invitee starts with private saves. A one-person invitation
+starts with shared saves. Any member can mark a save **Just for me**.
+The server downloads each post’s media once and serves it to viewers.
+Native iOS and Android apps put ADHX in the share sheet and play the same
+feed. An optional native Mac helper handles processing for a small NAS.
 
 The privacy rule is **named to friends, never to strangers**: members see who
 saved what (and their notes); signed-out visitors only ever see counts, and a
@@ -476,11 +476,10 @@ counts, never lists of private saves.
 
 The rule is **named to friends, never to strangers**
 ([`docs/specs/friends-feed.md`](docs/specs/friends-feed.md),
-[`PRIVACY.md`](PRIVACY.md)). Saves are shared with the server's members
-(signed-in, approved, non-banned accounts). `bookmarks.is_private` marks a save "Just
-for me": its owner still searches and plays it, but no one else sees, counts
-or is told about it, and it writes no activity pulse (going private also
-deletes the owner's earlier `save` pulse rows for it).
+[`PRIVACY.md`](PRIVACY.md)). Members see other people’s shared saves only.
+`bookmarks.is_private` marks a save **Just for me**. Only the owner can
+search for the save and play it. It writes no activity pulse. Making a save
+private also deletes the owner's earlier `save` pulse rows for it.
 
 - **One condition.** `visibleSave()` / `visibleSaveFilter` is the SQL for "a
   save other people may see or count". Moments, the blend, group and friend
@@ -674,6 +673,11 @@ and "who invited you" work as for a one-person invite. Everyone who joins with
 a group link is `pending` until an admin answers. It stops when full,
 cancelled, expired, or when its maker is no longer an unbanned admin; joins
 from one address are limited to 20 an hour.
+
+A new group member starts with `save.privateDefault=true`. A one-person invite
+keeps the shared default. The invitation message and join form describe the
+starting audience. The welcome page reads the signed-in member’s current
+preference, so revisiting it after a change in Settings shows the new choice.
 
 **Who can invite** (`admin | approve | anyone`) is stored in `server_settings`
 (`invites.who`) and changed by admins with `PATCH /api/people`; `INVITES=members`

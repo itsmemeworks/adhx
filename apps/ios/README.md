@@ -174,8 +174,9 @@ in [`Tests/README.md`](Tests/README.md).
 
 For a pilot, you can set `ADHX_JOIN_HOST = join.example.org` in the
 gitignored `Config/Local.xcconfig`. Omit it for a generic build. An approved
-member can start from **Settings → Phone app → Connect this phone**. The app
-opens the regular browser so it can reuse the session from the invite. It
+member can start from **Settings → Phone app → Open the ADHX app**. Tapping
+**Connect this phone** in ADHX opens the regular browser so the app can
+reuse the session from the invite. It
 checks the return URL and state against an active request, then proves
 possession of the verifier. Close an unexpected prompt. On the welcome screen
 choose **Watch with sound** or **Start muted**.
@@ -294,9 +295,10 @@ links now", and in the background through a background refresh task
 
 ## The friends feed
 
-Your people see what you save, named, unless you switch **Just for me** (on
-the share card, or in the player's More). The app only shows names the
-server sends it, which it does for members only.
+Group links start new members on **Just for me**. One-person invitations
+start with shared saves. Check **Just for me** on the share card before
+tapping **Done** or change it in the player’s More menu. Members can see
+your name and note on a shared save.
 
 - **Home** plays videos and photos unless you switch on text posts or
   articles (tap Home again). The choice is saved on your ADHX

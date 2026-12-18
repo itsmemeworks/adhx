@@ -88,10 +88,11 @@ export function PhoneOffer({ config, account, compact = false, inline = false }:
         Choose Open in browser from the menu. Use the browser where you joined ADHX.
       </p>
     )
+  const testFlight = platform === 'ios' && store && store.startsWith('https://testflight.')
   const storeName =
     platform === 'android'
       ? 'Get it on Google Play'
-      : links.ios?.startsWith('https://testflight.')
+      : testFlight
         ? 'Get it on TestFlight'
         : 'Get it on the App Store'
   return (
@@ -109,17 +110,15 @@ export function PhoneOffer({ config, account, compact = false, inline = false }:
           rel="noreferrer"
         >
           <Smartphone aria-hidden className="h-5 w-5" />
-          <span>Connect this phone</span>
+          <span>Open the ADHX app</span>
         </a>
       )}
-      {store && (
+      {connect && (
         <p className="m-0 text-[15px] leading-snug text-nx-ink-soft">
-          {platform === 'ios' && links.ios?.startsWith('https://testflight.')
-            ? 'If asked, install TestFlight first. Return to the link to accept the beta and install ADHX. '
-            : ''}
-          {
-            'Once installed, tap Connect this phone and confirm your name in the browser where you joined.'
-          }
+          {testFlight &&
+            'If asked, install TestFlight first. Return to the link to accept the beta and install ADHX. '}
+          {!store && 'Already installed? '}
+          In ADHX, tap Connect this phone. Confirm your name in the browser where you joined.
         </p>
       )}
       {canInstall && (
@@ -154,7 +153,7 @@ export function PhoneOffer({ config, account, compact = false, inline = false }:
         <p className="m-0 text-[15px] text-nx-ink-soft">
           {platform === 'android'
             ? 'In Chrome, try Install app in the menu. If ADHX doesn’t appear under Share, paste the post link in your feed.'
-            : 'Already installed? Confirm your name in the browser where you joined. You can also paste a link in your feed.'}
+            : 'You can also paste a link in your feed.'}
         </p>
       )}
       {hint && (

@@ -7,10 +7,10 @@ ADHX is a private feed of the best of every social network, picked by your close
 ## The rule: named to friends, never to strangers
 
 - A **member** is a signed-in, non-banned account on this server. Everyone who can sign in is one group (one group per server, no circles).
-- **Saves are shared with members by default.** A save can be marked **private**: it is still kept, searchable and playable by its owner, but no other member sees it, counts it or is told who saved it.
+- **New saves follow the member’s preference.** Group invitees start with **Just for me**, one-person invitees with shared saves. A member can override the audience on a save. Only the owner can find or play their private save. Admin totals include private saves without listing them.
 - **Members see who saved what.** Savers are named (username, display name, avatar, when) to other members.
 - **Strangers never see names.** Signed-out visitors, public pages (`/now` signed out, `/moments/*` signed out, previews, public channels, the public tweet JSON, trending, OG images, the sitemap) keep the old behaviour: savers are counted, never named, and private saves are never counted.
-- Existing saves join the shared feed on upgrade (they default to not private). The web app shows a one-time notice explaining this, with a link to make saves private.
+- Existing saves join the shared feed on upgrade (they default to not private). A one-time notice explains how to check each save’s audience in the post menu. Changing the default leaves old saves alone.
 - Saves with `source = 'quoted'` (the quoted post stored with a save) are never shown as someone's save.
 - **Notes on saves** follow the same rule: members see a saver's note next to their face; strangers never do, and a private save's note reaches its owner only.
 

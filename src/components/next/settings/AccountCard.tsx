@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Camera, Lock, LogOut, Mail } from 'lucide-react'
 import { usableAvatarUrl } from '@/lib/avatar/generated-avatar'
 import { FaceInitial } from '../FaceInitial'
+import { useAuthMe } from '@/components/auth/useAuthMe'
 import { UsernameChooser } from '@/components/auth/UsernameChooser'
 import { MAX_USERNAME_CHANGES } from '@/lib/auth/username-rules'
 import { cn } from '@/lib/utils'
@@ -183,23 +184,30 @@ function DisplayNameRow({ me, refresh }: { me: AuthMe; refresh: () => void }) {
 
 /** "Just for me by default": new saves start private. */
 function PrivateDefaultRow({ me }: { me: AuthMe }) {
+  const { refresh } = useAuthMe()
   const [on, setOn] = useState(!!me.user?.privateDefault)
   const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
   useEffect(() => setOn(!!me.user?.privateDefault), [me.user?.privateDefault])
 
   async function toggle() {
+    if (busy) return
     const next = !on
-    setOn(next)
+    setFailed(false)
     setBusy(true)
     try {
       const res = await fetch('/api/preferences', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [PRIVATE_DEFAULT_KEY]: String(next) }),
+        signal: AbortSignal.timeout(10_000),
       })
-      if (!res.ok) throw new Error()
+      if (!res.ok || (await res.json()).success !== true) throw new Error()
+      setOn(next)
+      // A later web share in this tab reads the account-wide cached default.
+      void refresh()
     } catch {
-      setOn(!next)
+      setFailed(true)
     } finally {
       setBusy(false)
     }
@@ -213,11 +221,17 @@ function PrivateDefaultRow({ me }: { me: AuthMe }) {
             Just for me by default
           </span>
           <span className="text-[13px] leading-snug text-nx-ink-faint">
-            New saves start private. You can share any of them later.
+            {on ? 'New saves start private.' : 'New saves are shared with your friends.'}
           </span>
+          {failed && (
+            <span role="alert" className="text-[13px] leading-snug text-nx-danger">
+              Couldn’t confirm the change. Reload to check before saving.
+            </span>
+          )}
         </span>
         <Switch
           label="Just for me by default"
+          disabled={busy}
           checked={on}
           onChange={() => void toggle()}
           busy={busy}
@@ -446,7 +460,7 @@ export function AccountCard({ me, refresh }: { me: AuthMe; refresh: () => void }
       ) : (
         <EmailRow me={me} />
       )}
-      <PrivateDefaultRow me={me} />
+      {me.user && <PrivateDefaultRow key={me.user.id} me={me} />}
     </SettingsCard>
   )
 }

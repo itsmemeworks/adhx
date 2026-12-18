@@ -15,9 +15,10 @@ Offline, Shared lately, Android sheet).
 
 ## Connect from the same phone
 
-On HTTPS, **Settings → Phone app → Connect this phone** opens
-`com.adhx.share://connect?server=<encoded-origin>`. Only an origin goes into
-that link. A build with `ADHX_JOIN_HOST` already knows where to start. The
+On HTTPS, **Settings → Phone app → Open the ADHX app** opens
+`com.adhx.share://connect?server=<encoded-origin>`. The link carries only an
+origin. In ADHX the member taps **Connect this phone** to start confirmation.
+A build with `ADHX_JOIN_HOST` already knows where to start. The
 browser still needs to be signed in and approved. Only continue when you
 recognise the site and the name shown.
 

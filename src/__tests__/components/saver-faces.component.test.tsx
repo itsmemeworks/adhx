@@ -176,7 +176,9 @@ describe('SharedSavesNotice', () => {
 
   it('tells members once, and remembers the dismissal', () => {
     const { unmount } = render(<SharedSavesNotice />)
-    expect(screen.getByText(/Your saves are shared with your people\./)).toBeInTheDocument()
+    expect(screen.getByText('You choose who sees each save.')).toBeInTheDocument()
+    expect(screen.getByText(/Use Just for me in the post’s ⋯ menu/)).toBeVisible()
+    expect(screen.queryByText(/Your saves are shared/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
     expect(window.localStorage.getItem(SHARED_SAVES_NOTICE_KEY)).toBe('1')

@@ -1,5 +1,6 @@
 import type { NextResponse } from 'next/server'
 import { escapeHtml, scriptFreePage } from './link-page'
+import { inviteAudience } from './invite-audience'
 import type { InviteProblem } from './invites'
 import { USERNAME_MAX_LENGTH } from './username-rules'
 import { faceColour } from '@/components/next/faces'
@@ -73,6 +74,7 @@ export function inviteJoinPage(options: {
   const error = options.error
     ? `<p role="alert" id="name-error" class="hint">${escapeHtml(options.error)}</p>`
     : `<p class="hint" id="name-hint">3 to ${USERNAME_MAX_LENGTH} letters, numbers or _. It’s how your lot will see you.</p>`
+  const { summary, choice } = inviteAudience(!!options.group)
   const inviter = escapeHtml(options.inviter)
   const initial = escapeHtml(Array.from(options.inviter.trim())[0]?.toUpperCase() ?? '?')
   return scriptFreePage({
@@ -91,7 +93,7 @@ export function inviteJoinPage(options: {
            ? `No password, no email needed. Once you’ve picked a name, ${inviter} lets you in.`
            : 'No password, no email needed. This link works once and lasts 7 days.'
        }</p>
-       <p class="note">Use your usual browser. It keeps you signed in. ${options.group ? 'New saves start as Just for me. Choose Your friends to share a save.' : 'Everyone here can see your saves and notes unless you choose Just for me.'}</p>`,
+       <p class="note">Use your usual browser. It keeps you signed in. ${escapeHtml(summary)} ${escapeHtml(choice)}</p>`,
     status: options.status,
   })
 }

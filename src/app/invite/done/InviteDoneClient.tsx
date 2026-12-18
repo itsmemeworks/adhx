@@ -2,6 +2,7 @@
 
 import { lazy, Suspense, useState } from 'react'
 import { ArrowRight, ChevronDown, Smartphone } from 'lucide-react'
+import { inviteAudience } from '@/lib/auth/invite-audience'
 import { FEED_KINDS } from '@/lib/feed/blend'
 import { feedPlayHref } from '@/components/next/theater/queue'
 import { NxLogo } from '@/components/next/PrimaryNav'
@@ -26,13 +27,16 @@ export function InviteDoneClient({
   avatarUrl,
   inviter,
   hasEmail,
+  privateDefault,
 }: {
   username: string
   displayName?: string | null
   avatarUrl?: string | null
   inviter?: Person | null
   hasEmail: boolean
+  privateDefault: boolean
 }) {
+  const { summary, choice } = inviteAudience(privateDefault)
   const [showPhone, setShowPhone] = useState(false)
   const name = (displayName?.trim() || username).split(/\s+/)[0] || username
   const first = name.charAt(0).toUpperCase() + name.slice(1)
@@ -73,8 +77,7 @@ export function InviteDoneClient({
         </div>
         <div className="flex flex-col gap-3 rounded-[22px] border border-white/[0.08] bg-nx-surface p-5 text-[15px] text-nx-ink-soft">
           <p className="m-0">
-            <strong className="text-nx-cream">Your friends see your saves and notes.</strong>{' '}
-            <span>Choose Just for me to keep a save private.</span>
+            <strong className="text-nx-cream">{summary}</strong> <span>{choice}</span>
           </p>
           <p className="m-0">
             <span>Bookmark the feed in this browser.</span>
