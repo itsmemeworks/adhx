@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.16.1](https://github.com/itsmemeworks/adhx/compare/v2.16.0...v2.16.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* clarify who sees new saves and how to connect the phone app ([#716](https://github.com/itsmemeworks/adhx/issues/716)) ([be9e114](https://github.com/itsmemeworks/adhx/commit/be9e114693ebc9d657d33e73e2618d170a661046))
+
 ## [2.16.0](https://github.com/itsmemeworks/adhx/compare/v2.15.0...v2.16.0) (2026-12-18)
 
 
