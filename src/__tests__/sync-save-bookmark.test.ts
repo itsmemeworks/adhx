@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import * as schema from '@/lib/db/schema'
 import type { TwitterBookmark } from '@/lib/twitter/client'
 import { createTestDb, type TestDbInstance } from './api/setup'
-import { extractEnrichmentData } from '@/lib/media/fxembed'
+import { fetchTweetData, extractEnrichmentData } from '@/lib/media/fxembed'
 
 let testInstance: TestDbInstance
 
@@ -59,6 +59,56 @@ describe('saveBookmark insert awareness', () => {
 
   afterEach(() => {
     testInstance.close()
+  })
+
+  it('does not share a private save’s quote, and adopts it only on an actual save', async () => {
+    const { saveBookmark } = await import('@/lib/sync/save-bookmark')
+    const { keptFileAccess } = await import('@/lib/keep/file-access')
+    const seen = new Set<string>()
+    const quote = tweet('context')
+    quote.media = [
+      { mediaKey: 'newkey', type: 'video', url: 'https://example.org/clip' },
+      { mediaKey: 'extra', type: 'photo', url: 'https://example.org/second' },
+    ]
+    const parent: TwitterBookmark = {
+      ...tweet('parent'),
+      referencedTweets: [{ type: 'quoted', id: quote.id }],
+    }
+    vi.mocked(fetchTweetData)
+      .mockResolvedValueOnce({
+        tweet: { text: parent.text, author: { screen_name: 'parent' } },
+      } as Awaited<ReturnType<typeof fetchTweetData>>)
+      .mockResolvedValueOnce({
+        tweet: {
+          text: quote.text,
+          author: { screen_name: 'alice', name: 'Alice' },
+          media: { videos: [{ url: 'https://example.org/original-clip' }] },
+        },
+      } as Awaited<ReturnType<typeof fetchTweetData>>)
+    await saveBookmark(parent, 'u', seen, undefined, true)
+    const row = () =>
+      testInstance.db
+        .select()
+        .from(schema.bookmarks)
+        .where(
+          and(
+            eq(schema.bookmarks.id, quote.id),
+            eq(schema.bookmarks.userId, 'u'),
+            eq(schema.bookmarks.platform, 'twitter'),
+          ),
+        )
+        .get()
+    expect(row()?.source).toBe('quoted')
+    expect(keptFileAccess('twitter', quote.id)).toBe('private')
+    const direct = await saveBookmark(quote, 'u', seen, undefined, true)
+    expect(direct.inserted).toBe(true)
+    expect(direct.bookmark.media?.map((m) => m.mediaType).sort()).toEqual(['photo', 'video'])
+    expect(direct.bookmark.media?.find((m) => m.mediaType === 'video')?.url).toBe(
+      'https://example.org/original-clip',
+    )
+    expect(row()).toMatchObject({ source: 'sync', isPrivate: true })
+    expect((await saveBookmark(quote, 'u', seen)).inserted).toBe(false)
+    expect(row()?.isPrivate).toBe(true)
   })
 
   it('reports whether the main bookmark insert won', async () => {

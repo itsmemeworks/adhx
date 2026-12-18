@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import os from 'node:os'
-import path from 'node:path'
+import { resolveRuntimePath } from '../../utils/runtime-path'
 import { promisify } from 'node:util'
 import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
@@ -1147,7 +1147,7 @@ export async function systemBoard(
     settings: settingsView(
       remote,
       (globalThis as { __adhxSqlitePath?: string }).__adhxSqlitePath ??
-        path.resolve(process.env['DATABASE_PATH'] || './data/adhdone.db'),
+        resolveRuntimePath(process.env['DATABASE_PATH'] || './data/adhdone.db'),
     ),
     host: hostView(),
     server: {

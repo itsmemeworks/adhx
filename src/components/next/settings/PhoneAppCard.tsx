@@ -30,17 +30,23 @@ export function PhoneAppCard() {
   const localOnly = useLocalOnly()
   const pair = usePairCode()
   const { pairing, expired, clear } = pair
+  const [preparing, setPreparing] = useState(false)
+  const generation = useRef(0)
   const knownIds = useRef<Set<string> | null>(null)
 
-  const load = useCallback(async (): Promise<Phone[] | null> => {
+  const load = useCallback(async (signal?: AbortSignal): Promise<Phone[] | null> => {
+    const id = ++generation.current
     try {
-      const res = await fetch('/api/app/phones', { cache: 'no-store' })
+      const res = await fetch('/api/app/phones', { cache: 'no-store', signal })
       if (!res.ok) throw new Error()
       const data = await res.json()
-      const list: Phone[] = Array.isArray(data.phones) ? data.phones : []
+      if (signal?.aborted || generation.current !== id) return null
+      if (!Array.isArray(data.phones)) throw new Error()
+      const list: Phone[] = data.phones
       setPhones(list)
       return list
     } catch {
+      if (signal?.aborted || generation.current !== id) return null
       setPhones((p) => p ?? [])
       setError('Couldn’t load your phones. Refresh to try again.')
       return null
@@ -48,29 +54,66 @@ export function PhoneAppCard() {
   }, [])
 
   useEffect(() => {
-    void load()
+    const controller = new AbortController()
+    void load(controller.signal)
+    return () => controller.abort()
   }, [load])
 
   // While a code is up, watch for the phone arriving.
   useEffect(() => {
     if (!pairing || expired) return
-    const poll = setInterval(async () => {
-      const list = await load()
+    let timer: number | undefined
+    let inFlight: AbortController | null = null
+    let stopped = false
+    const schedule = () => {
+      if (!stopped && !document.hidden) timer = window.setTimeout(() => void poll(), 3000)
+    }
+    const poll = async () => {
+      if (stopped || document.hidden || inFlight) return
+      const request = new AbortController()
+      inFlight = request
+      const timeout = window.setTimeout(() => request.abort(), 10_000)
+      const list = await load(request.signal)
+      window.clearTimeout(timeout)
+      inFlight = null
+      if (stopped) return
       const known = knownIds.current
       const fresh = list?.find((p) => known && !known.has(p.id))
       if (fresh) {
         setConnected(fresh.name)
         clear()
-      }
-    }, 3000)
-    return () => clearInterval(poll)
+      } else schedule()
+    }
+    const visible = () => {
+      window.clearTimeout(timer)
+      if (document.hidden) inFlight?.abort()
+      else void poll()
+    }
+    document.addEventListener('visibilitychange', visible)
+    schedule()
+    return () => {
+      stopped = true
+      inFlight?.abort()
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visible)
+    }
   }, [pairing, expired, load, clear])
 
   async function showCode() {
+    if (preparing || pair.busy) return
+    setPreparing(true)
     setError(null)
     setConnected(null)
-    const known = new Set((phones ?? []).map((p) => p.id))
-    if (await pair.show()) knownIds.current = known
+    try {
+      // The settings page can have been open for hours. A phone added in
+      // another tab since then must not count as accepting this new code.
+      const list = await load()
+      if (!list) return
+      knownIds.current = new Set(list.map((p) => p.id))
+      await pair.show()
+    } finally {
+      setPreparing(false)
+    }
   }
 
   async function remove(phone: Phone) {
@@ -132,7 +175,10 @@ export function PhoneAppCard() {
           </li>
         </ol>
 
-        <PairCodeBox state={pair} onShow={() => void showCode()} />
+        <PairCodeBox
+          state={{ ...pair, busy: pair.busy || preparing }}
+          onShow={() => void showCode()}
+        />
       </div>
 
       {connected && (

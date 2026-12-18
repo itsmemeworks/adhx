@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  *
  * Settings → Invite someone, and /invite/done: making, copying and revoking
- * an invite; the done page showing the phone code straight away.
+ * an invite; the done page offering the phone app on demand.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
@@ -125,10 +125,24 @@ describe('InviteCard', () => {
 })
 
 describe('InviteDoneClient', () => {
-  it('says you’re in and shows the phone code without being asked', async () => {
+  it('opens the feed first and only requests a credential on demand', async () => {
     render(<InviteDoneClient username="cleo" hasEmail={false} />)
     expect(screen.getByRole('heading', { name: /^You’re in, ?Cleo\.$/ })).toBeInTheDocument()
-    const qr = await screen.findByRole('img', { name: 'QR code to connect your phone' })
+    expect(screen.getByRole('link', { name: 'Open the feed' })).toHaveAttribute(
+      'href',
+      '/play?feed=new&types=video%2Cphoto%2Ctext%2Carticle',
+    )
+    expect(screen.getByRole('link', { name: 'Add an email' })).toHaveAttribute(
+      'href',
+      '/settings#you',
+    )
+    expect(screen.getByText(/Your friends see your saves and notes/)).toBeVisible()
+    expect(fetchMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /Connect the phone app/ }))
+    const show = await screen.findByRole('button', { name: 'Show the code' })
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/app/pairing')).toBe(false)
+    fireEvent.click(show)
+    const qr = await screen.findByRole('img', { name: 'QR code to connect the phone app' })
     expect(atob(qr.getAttribute('src')!.split(',')[1])).toBe(
       `adhx://pair?server=${encodeURIComponent(window.location.origin)}&code=ABCD2345`,
     )
@@ -137,14 +151,6 @@ describe('InviteDoneClient', () => {
     expect(screen.getByRole('link', { name: 'Connect this phone' })).toHaveAttribute(
       'href',
       `adhx://pair?server=${encodeURIComponent(window.location.origin)}&code=ABCD2345`,
-    )
-    expect(screen.getByRole('link', { name: 'Skip, take me to the feed' })).toHaveAttribute(
-      'href',
-      '/',
-    )
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
-      'href',
-      '/settings#account',
     )
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/app/pairing')).toHaveLength(1)
   })

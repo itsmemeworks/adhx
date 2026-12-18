@@ -143,7 +143,11 @@ docker run -d --name adhx -p 3000:3000 -v adhx:/data ghcr.io/itsmemeworks/adhx
 docker logs adhx | grep setup
 ```
 
-Open the link it prints, add your email and pick your name: you're the owner. Then go to **Admin → Invites → Make a group link**, drop it in your group chat, and let people in as they pick their names. There's nothing to configure: ADHX makes its own secret and works out its own address. The first start also downloads the search models (about 800 MB) in the background.
+Open the private setup link from the log, add your email and pick your name. You're the owner. ADHX makes its own secret and remembers the address used for setup. The first start also downloads the search models (about 800 MB) in the background.
+
+**Invite your friends.** First check that a friend can reach the intended HTTPS address. Choose **Admin → Invites → Make a group link → Copy message**. Each friend opens the link in Safari or Chrome, chooses a name and taps **Join**. Confirm their name in the chat before you choose **Let them in**. They can open the feed straight away, without installing the phone app. For one trusted recipient, **Invite one person** lets whoever claims the link in immediately.
+
+Group links expire after seven days or 25 requests. [Choose how friends reach your server](docs/self-hosting.md#sharing-without-a-vpn) before publishing anything. A private server can use a separate, access-controlled address for web invitations.
 
 **Rather have an AI do it?** Every guide here is written by hand, but you don't have to read them. Point your favourite coding agent (Claude Code, Codex, Cursor, Gemini CLI …) at this repository and ask it to set ADHX up on your server. [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md) and the deploy recipes tell it everything it needs, from the installer to the Mac helper.
 
@@ -222,7 +226,7 @@ Where next:
 | Understand database indexes, query performance and growth limits                                               | [Database performance](docs/database-performance.md)                             |
 | Know exactly what your server stores and who can see it                                                        | [Privacy](PRIVACY.md)                                                            |
 
-Kept media and shared post previews can be opened by anyone who can reach your server and knows the address. Invites and the email allowlist protect accounts, not playback, so put it on a private network or VPN if that's the boundary you want.
+Anyone who can reach the server and knows a shared post's address can open its preview and kept files. The email allowlist controls account creation. Keep your server on a private network or put an access check in front of every public route, including media.
 
 A new ADHX stays out of search engines: robots.txt turns crawlers away, the sitemap is empty and every page says `noindex`. Shared links still open, and still unfold into a card in chats. To be found, the owner turns on **Show up in search engines** in Admin → System → Settings (`PUBLIC_PAGES=on`). A server that already had a public channel before this switch existed keeps being listed after the upgrade, and shows the switch On.
 
@@ -273,7 +277,7 @@ ADHX Share for iPhone and Android puts ADHX in your phone's share menu and plays
 **Connect it** in one of two ways:
 
 - **Sign in with email:** type your ADHX's address and your email, then the 6-digit code it sends you. This needs [sign-in emails](docs/self-hosting.md#sign-in-links) to be set up.
-- **Pairing code:** on your computer, open **Settings → Phone app → Show the code** and scan it, or type the address and the 8-character code. Joining from an invite link? The code is on the "You're in." screen.
+- **Pairing code**. On your computer, open **Settings → Phone app → Show the code** and scan it, or type the address and the 8-character code. After joining through an invite, you can also expand **Connect the phone app** and request a code on a server that supports pairing.
 
 **Install it.** The apps aren't in the stores, so [Install the phone apps](docs/install-phone-apps.md) walks you through it, step by step:
 

@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import fs from 'fs/promises'
 import path from 'path'
+import { joinRuntimePath } from '../utils/runtime-path'
 import { Readable } from 'stream'
 import { pipeline } from 'stream/promises'
 import { createWriteStream } from 'fs'
@@ -89,12 +90,12 @@ async function collectTwitter(target: KeepTarget, dir: string): Promise<Collecte
       photos++
       const url = new URL(m.url)
       url.searchParams.set('name', 'orig')
-      const file = path.join(dir, `p${photos}.${imageExt(m.url)}`)
+      const file = joinRuntimePath(dir, `p${photos}.${imageExt(m.url)}`)
       await downloadTo(url.toString(), MEDIA_HOSTS.twitter, file, MAX_IMAGE_BYTES)
       out.push({ kind: 'photo', file })
     } else {
       videos++
-      const file = path.join(dir, `v${videos}.mp4`)
+      const file = joinRuntimePath(dir, `v${videos}.mp4`)
       try {
         await downloadTo(m.url, MEDIA_HOSTS.twitter, file, MAX_DIRECT_VIDEO_BYTES)
       } catch (error) {
@@ -107,7 +108,7 @@ async function collectTwitter(target: KeepTarget, dir: string): Promise<Collecte
       }
       let poster: string | null = null
       if (m.thumbnail_url) {
-        poster = path.join(dir, `t${videos}.jpg`)
+        poster = joinRuntimePath(dir, `t${videos}.jpg`)
         await downloadTo(m.thumbnail_url, MEDIA_HOSTS.twitter, poster, MAX_IMAGE_BYTES).catch(
           () => (poster = null),
         )
@@ -165,7 +166,7 @@ async function collectInstagram(target: KeepTarget, dir: string): Promise<Collec
       if (result.kind !== 'video') {
         if (!items.length) throw error
       } else {
-        const file = path.join(dir, 'v1.mp4')
+        const file = joinRuntimePath(dir, 'v1.mp4')
         await pipeline(
           Readable.fromWeb(result.response.body as import('stream/web').ReadableStream),
           createWriteStream(file),
@@ -179,7 +180,7 @@ async function collectInstagram(target: KeepTarget, dir: string): Promise<Collec
   for (const m of items) {
     if (m.type !== 'photo' || !m.imageUrl) continue
     photos++
-    const file = path.join(dir, `p${photos}.${imageExt(m.imageUrl)}`)
+    const file = joinRuntimePath(dir, `p${photos}.${imageExt(m.imageUrl)}`)
     await downloadTo(m.imageUrl, MEDIA_HOSTS.instagram, file, MAX_IMAGE_BYTES)
     out.push({ kind: 'photo', file })
   }
@@ -257,7 +258,7 @@ async function collectGeneric(target: KeepTarget, dir: string): Promise<Collecte
   for (const image of og?.images ?? []) {
     if (!hosts.length) break
     photos++
-    const file = path.join(dir, `p${photos}.${imageExt(image)}`)
+    const file = joinRuntimePath(dir, `p${photos}.${imageExt(image)}`)
     try {
       await downloadTo(image, hosts, file, MAX_IMAGE_BYTES)
       out.push({ kind: 'photo', file })
@@ -362,7 +363,7 @@ async function toH264(file: string, probed: Probed, onStart?: () => void): Promi
  * the post's folder. Returns what was kept (empty for a post with no media).
  */
 export async function keepPost(target: KeepTarget): Promise<NewKeptFile[]> {
-  const scratch = path.join(mediaDir(), '.tmp', `${target.platform}-${crypto.randomUUID()}`)
+  const scratch = joinRuntimePath(mediaDir(), '.tmp', `${target.platform}-${crypto.randomUUID()}`)
   await fs.mkdir(scratch, { recursive: true })
   try {
     const collected = await collect(target, scratch)
@@ -386,10 +387,10 @@ export async function keepPost(target: KeepTarget): Promise<NewKeptFile[]> {
       counts[kind]++
       const slot = slotFor(kind, counts[kind])
       const name = `${slot}${path.extname(c.file).toLowerCase()}`
-      moves.push([c.file, path.join(finalDir, name)])
+      moves.push([c.file, joinRuntimePath(finalDir, name)])
       kept.push({
         slot,
-        file: path.join(finalDir, name),
+        file: joinRuntimePath(finalDir, name),
         mime: mimeFor(c.file),
         width: probed.width,
         height: probed.height,
@@ -397,14 +398,18 @@ export async function keepPost(target: KeepTarget): Promise<NewKeptFile[]> {
         ...(kind === 'video' ? { videoCodec: probed.videoCodec, hasAudio: probed.hasAudio } : {}),
       })
       if (!posterSet && kind === 'video' && !c.poster) {
-        c.poster = await posterFrame(c.file, probed.durationMs, path.join(scratch, 'frame.jpg'))
+        c.poster = await posterFrame(
+          c.file,
+          probed.durationMs,
+          joinRuntimePath(scratch, 'frame.jpg'),
+        )
       }
       if (!posterSet && c.poster && kind !== 'photo') {
         const posterProbe = await probeMedia(c.poster)
-        moves.push([c.poster, path.join(finalDir, 'poster.jpg')])
+        moves.push([c.poster, joinRuntimePath(finalDir, 'poster.jpg')])
         kept.push({
           slot: 'poster',
-          file: path.join(finalDir, 'poster.jpg'),
+          file: joinRuntimePath(finalDir, 'poster.jpg'),
           mime: 'image/jpeg',
           width: posterProbe.width,
           height: posterProbe.height,

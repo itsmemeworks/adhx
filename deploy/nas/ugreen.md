@@ -135,11 +135,19 @@ kept media and shared previews are available to anyone who can reach ADHX.
 
 ## First sign-in and verification
 
-Open the final HTTPS address and request your owner sign-in link. With
-`EMAIL_LINKS_TO_ADMIN=1` and no existing owner, read it privately from the ADHX
-container's logs in Docker, open it in your normal browser and press **Sign in**. Keep the link and log screenshots
-private. Later invited users' links wait in the admin interface for 60 minutes.
-Recipients open them and press **Sign in**; message previews do not consume links.
+On a new instance, use Docker's ADHX container log to find the **setup** code,
+or use the `SETUP_CODE` you configured. Keep setup links and log screenshots
+private. Open `/setup` on the final HTTPS address in your usual browser, enter
+the code and your email, then choose your name.
+
+In **Admin → Invites**, choose **Make a group link** and approve each name
+after checking it privately. For a web-only gateway that already protects
+the server, see [Sharing without a VPN](../../docs/self-hosting.md#sharing-without-a-vpn).
+Setting `FRIENDS_URL` changes only the address on invitation links.
+
+With `EMAIL_LINKS_TO_ADMIN=1`, subsequent email sign-in links wait in the
+admin interface for 60 minutes. Recipients open them and press **Sign in**.
+Message previews leave the links available.
 
 Save a picture and video, wait for their files to finish downloading, check
 playback and seeking, then search for words and visible content. The first

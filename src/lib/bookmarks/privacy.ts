@@ -16,6 +16,12 @@ import { applyRepeatNote } from './note'
  * or is told who saved it, and it never writes a public activity pulse.
  */
 
+// Internal sources (in particular quoted and channel_keep) carry visibility
+// and deletion semantics. A web client can only report a web save method.
+export function webSaveSource(value: unknown) {
+  return value === 'url_prefix' || value === 'pwa_share' ? value : 'manual'
+}
+
 /** Options every save path accepts. */
 export type SaveOptions = {
   /** Make the save private. On a repeat save, a boolean updates the flag; undefined leaves it. */

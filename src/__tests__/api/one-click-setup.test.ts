@@ -59,7 +59,10 @@ describe('the secret a one-click install makes for itself', () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adhx-secret-'))
   })
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true })
+    vi.unstubAllEnvs()
+  })
 
   it('is made once, private, and read back after a restart', async () => {
     const { readOrMakeSecret } = await import('@/lib/auth/server-secret')
@@ -76,6 +79,14 @@ describe('the secret a one-click install makes for itself', () => {
     const file = path.join(dir, 'session-secret')
     fs.writeFileSync(file, 'short')
     expect(() => readOrMakeSecret(file)).toThrow(/SESSION_SECRET/)
+  })
+
+  it('resolves the session secret next to the database supplied at runtime', async () => {
+    const { secretFilePath } = await import('@/lib/auth/server-secret')
+    vi.stubEnv('DATABASE_PATH', path.join(dir, 'custom', 'saves.db'))
+    expect(secretFilePath()).toBe(path.join(dir, 'custom', 'session-secret'))
+    vi.stubEnv('DATABASE_PATH', '')
+    expect(secretFilePath()).toBe(path.resolve('data/session-secret'))
   })
 
   it('lets SESSION_SECRET win', async () => {

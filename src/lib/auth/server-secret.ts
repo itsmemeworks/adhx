@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { joinRuntimePath, resolveRuntimePath } from '../utils/runtime-path'
 
 /**
  * The secret behind sessions, phone sign-in codes, file links and stored
@@ -23,7 +24,7 @@ function fromEnv(): string | null {
 /** Where the made-up secret lives: beside the database. */
 export function secretFilePath(): string {
   const database = process.env['DATABASE_PATH'] || './data/adhdone.db'
-  return path.join(path.dirname(path.resolve(database)), FILE_NAME)
+  return joinRuntimePath(path.dirname(resolveRuntimePath(database)), FILE_NAME)
 }
 
 /**

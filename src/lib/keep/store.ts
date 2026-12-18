@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import fs from 'fs/promises'
 import path from 'path'
+import { joinRuntimePath, resolveRuntimePath } from '../utils/runtime-path'
 import { and, eq, sql } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
 import { keepJobs, keptFiles } from '@/lib/db/schema'
@@ -37,13 +38,13 @@ export function postDir(platform: string, postId: string): string {
   if (!PLATFORM.test(platform)) throw new Error('Invalid platform')
   const safe = postId.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'post'
   const hash = crypto.createHash('sha1').update(postId).digest('hex').slice(0, 8)
-  return path.join(platform, `${safe}-${hash}`)
+  return joinRuntimePath(platform, `${safe}-${hash}`)
 }
 
 /** Absolute path for a stored relative path, refusing anything outside MEDIA_DIR. */
 export function absolutePath(relative: string): string {
   const root = mediaDir()
-  const full = path.resolve(root, relative)
+  const full = resolveRuntimePath(root, relative)
   if (full !== root && !full.startsWith(root + path.sep)) throw new Error('Path outside media')
   return full
 }

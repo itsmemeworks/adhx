@@ -50,6 +50,12 @@ describe('useTwitterVideoAlbum', () => {
     expect(result.current.count).toBe(2)
   })
 
+  it('does not call the share API for one confirmed clip', () => {
+    const { result } = renderHook(() => useTwitterVideoAlbum(videoItem({ videoCount: 1 })))
+    expect(result.current.count).toBe(1)
+    expect(fetchShareTweetMock).not.toHaveBeenCalled()
+  })
+
   it('hydrates a pulse row from the share API', async () => {
     fetchShareTweetMock.mockResolvedValue({
       media: {
@@ -59,7 +65,7 @@ describe('useTwitterVideoAlbum', () => {
         ],
       },
     })
-    const { result } = renderHook(() => useTwitterVideoAlbum(videoItem({ videoCount: 1 })))
+    const { result } = renderHook(() => useTwitterVideoAlbum(videoItem()))
     await waitFor(() => expect(result.current.count).toBe(2))
     expect(result.current.posters).toEqual([
       'https://example.com/a.jpg',
@@ -84,7 +90,7 @@ describe('useTwitterVideoAlbum', () => {
         resolve = r
       }),
     )
-    const { result, unmount } = renderHook(() => useTwitterVideoAlbum(videoItem({ videoCount: 1 })))
+    const { result, unmount } = renderHook(() => useTwitterVideoAlbum(videoItem()))
     unmount()
     resolve({
       media: {

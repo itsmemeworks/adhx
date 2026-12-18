@@ -3,6 +3,7 @@ import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import * as schema from './schema'
 import path from 'path'
+import { joinRuntimePath, resolveRuntimePath } from '../utils/runtime-path'
 import fs from 'fs'
 
 type DrizzleDb = ReturnType<typeof drizzle<typeof schema>>
@@ -33,26 +34,26 @@ function nonEmpty(value: string | undefined): string | undefined {
 function resolveDbPath(): string {
   // Dot access so Next `env` inlining applies. Bracket form is not replaced.
   const inlined = nonEmpty(process.env.ADHX_DATABASE_PATH)
-  if (inlined) return path.resolve(inlined)
+  if (inlined) return resolveRuntimePath(inlined)
 
   // Bracket so production Next cannot compile this to `undefined`.
   const fromEnv = nonEmpty(process.env['DATABASE_PATH'])
-  if (fromEnv) return path.resolve(fromEnv)
+  if (fromEnv) return resolveRuntimePath(fromEnv)
 
   // Only the Playwright Next (distDir `.next-e2e`) reads the sidecar — never
   // the owner's `pnpm dev` on `.next`.
   if (process.env['NEXT_DIST_DIR'] === '.next-e2e') {
     try {
-      const sidecar = path.join(process.cwd(), '.next-e2e', 'database-path')
+      const sidecar = joinRuntimePath(process.cwd(), '.next-e2e', 'database-path')
       if (fs.existsSync(sidecar)) {
         const written = fs.readFileSync(sidecar, 'utf8').trim()
-        if (written) return path.resolve(written)
+        if (written) return resolveRuntimePath(written)
       }
     } catch {
       // no e2e sidecar
     }
   }
-  return path.resolve('./data/adhdone.db')
+  return resolveRuntimePath('./data/adhdone.db')
 }
 
 function hasExplicitDbPath(): boolean {

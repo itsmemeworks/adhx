@@ -13,6 +13,7 @@ import type { TwitterBookmark } from '@/lib/twitter/client'
 import type { StreamedBookmark } from '@/components/feed/types'
 import { categorizeTweetByUrls, extractDomain, determineLinkType } from '@/lib/tweets/processor'
 import { normalizeEntityMap } from '@/lib/utils/article-text'
+import { addTweetMedia } from '@/lib/bookmarks/tweet-media'
 import { upsertBookmarkLinks } from '@/lib/db/bookmark-link-merge'
 
 // Note: categorizeBookmark, extractDomain, and determineLinkType are
@@ -225,6 +226,9 @@ export async function saveBookmark(
           bookmark: {
             id: quoteRef.id,
             userId,
+            // Only the parent is a save. Visibility of this context, including
+            // kept media, follows its live, visible parent(s).
+            source: 'quoted',
             author: quotedAuthor,
             authorName: fxData.tweet.author.name,
             authorProfileImageUrl: fxData.tweet.author.avatar_url,
@@ -415,9 +419,9 @@ export async function saveBookmark(
       insertedDuringSync.add(quotedTweetId)
     }
 
-    // Insert bookmark with userId for multi-user support and enrichment data
-    // Use onConflictDoNothing to handle case where another user already synced this tweet
-    // Note: Current schema uses tweet ID as primary key, so same tweet can only exist once
+    // An explicit X bookmark can adopt a context-only row, even when the
+    // quote was inserted earlier in this same batch. A real save that won
+    // the race must keep its privacy, timestamp, note and source.
     const bookmarkInsert = db
       .insert(bookmarks)
       .values({
@@ -440,7 +444,22 @@ export async function saveBookmark(
         rawJson: JSON.stringify(tweet),
         isPrivate,
       })
-      .onConflictDoNothing()
+      .onConflictDoUpdate({
+        target: [bookmarks.userId, bookmarks.platform, bookmarks.id],
+        set: {
+          source: 'sync',
+          processedAt: now,
+          isPrivate,
+          isQuote,
+          quoteContext,
+          quotedTweetId,
+          isReply,
+          isRetweet,
+          retweetContext,
+          rawJson: JSON.stringify(tweet),
+        },
+        setWhere: eq(bookmarks.source, 'quoted'),
+      })
       .run()
     const inserted = bookmarkInsert.changes > 0
 
@@ -450,12 +469,7 @@ export async function saveBookmark(
     upsertBookmarkLinks(linksToUpsert)
 
     // Only the request that inserted the main bookmark owns media writes.
-    if (inserted) {
-      // Insert media (include userId for composite key)
-      for (const media of mediaInserts) {
-        db.insert(bookmarkMedia).values(media).onConflictDoNothing().run()
-      }
-    }
+    if (inserted) addTweetMedia(userId, tweet.id, mediaInserts)
 
     // Query the media we just inserted for the return value (filter by userId)
     return {

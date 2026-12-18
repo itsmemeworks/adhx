@@ -275,6 +275,45 @@ describe('searchPosts', () => {
     expect(wordsOnly.hits.map((h) => h.key)).not.toContain('twitter:pic')
   })
 
+  it('leaves quote context out of my saves and uses a visible copy for shared results', async () => {
+    await background(USER_A)
+    save(USER_A, 'embedded', { source: 'quoted', text: 'context only' })
+    save(USER_B, 'embedded', { text: 'actually saved' })
+    await understood('embedded', 'text', CLOSE)
+    indexPostText('twitter', 'embedded', 'squirrels')
+    expect(keywordSearch('squirrels ', 10, USER_A)).toEqual([])
+    expect((await searchPosts(request())).hits.map((h) => h.key)).not.toContain('twitter:embedded')
+    const shared = await searchPosts(request({ scope: 'everyone' }))
+    const items = await loadSearchItems(shared.hits, USER_A)
+    expect(items.find((i) => i.post.id === 'embedded')).toMatchObject({
+      saved: false,
+      post: { text: 'actually saved' },
+    })
+  })
+
+  it('does not use a private-only attachment to answer a video search', async () => {
+    await background(USER_A)
+    save(USER_A, 'words')
+    save(USER_B, 'words', { isPrivate: true })
+    await understood('words', 'text', CLOSE)
+    testInstance.db
+      .insert(schema.bookmarkMedia)
+      .values({
+        id: 'private-movie',
+        userId: USER_B,
+        platform: 'twitter',
+        bookmarkId: 'words',
+        mediaType: 'video',
+        originalUrl: 'https://example.org/a.mp4',
+      })
+      .run()
+    const find = async (userId: string) =>
+      (await searchPosts(request({ type: 'videos', scope: 'everyone', userId }))).hits.map(
+        (h) => h.key,
+      )
+    expect(await find(USER_A)).not.toContain('twitter:words')
+    expect(await find(USER_B)).toContain('twitter:words')
+  })
   it('filters by content type', async () => {
     await background(USER_A)
     save(USER_A, 'clip')

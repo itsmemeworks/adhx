@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { getCurrentUserId, renewSessionCookie } from '@/lib/auth/session'
 import { getAccount } from '@/lib/auth/account'
 import { isAdminUserId } from '@/lib/admin/guard'
-import { pendingAdminSignInLinks, signInDelivery } from '@/lib/email/magic-link'
+import { waitingCount } from '@/lib/auth/approval'
+import { pendingAdminSignInCount, signInDelivery } from '@/lib/email/magic-link'
 import { memberAvatar } from '@/lib/people/savers'
 import { avatarSourceOf, readPreferences } from '@/lib/preferences/server'
 import { PRIVATE_DEFAULT_KEY } from '@/lib/bookmarks/privacy'
@@ -55,9 +56,10 @@ export async function GET() {
     // Whoever runs this ADHX may not have set up an X app.
     xAvailable: !!extra('TWITTER_CLIENT_ID'),
     isAdmin,
+    ...(isAdmin ? { waitingJoins: waitingCount() } : {}),
     // With no email, sign-in links wait for an admin to pass on: say how many.
     ...(isAdmin && signInDelivery() === 'admin'
-      ? { waitingSignIns: pendingAdminSignInLinks().length }
+      ? { waitingSignIns: pendingAdminSignInCount() }
       : {}),
   })
   // Every page asks this, so an active session never runs out.

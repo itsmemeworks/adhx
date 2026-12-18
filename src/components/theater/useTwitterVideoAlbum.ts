@@ -37,7 +37,7 @@ export function useTwitterVideoAlbum(item: TheaterItem | null): TwitterVideoAlbu
     ) {
       return
     }
-    if ((item.videoCount ?? 1) > 1) return
+    if (item.videoCount && item.videoCount >= 1) return
 
     let cancelled = false
     void fetchShareTweet(item.author, item.bookmarkId).then((data) => {

@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { eq } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { users } from '@/lib/db/schema'
-import { getCurrentUserId, setSessionCookie } from '@/lib/auth/session'
+import { getCurrentUserId, getWaitingAccount, setSessionCookie } from '@/lib/auth/session'
 import { readInvite, redeemInvite } from '@/lib/auth/invites'
 import {
   INVITE_NAME_ERRORS,
+  alreadyJoinedPage,
   inviteErrorPage,
   inviteJoinPage,
   inviteProblemPage,
@@ -23,11 +24,27 @@ const GROUP_JOINS_PER_HOUR = 20
 
 type Context = { params: Promise<{ token: string }> }
 
-async function signedInUsername(): Promise<string | null> {
-  const userId = await getCurrentUserId().catch(() => null)
-  if (!userId) return null
-  const user = db.select({ username: users.username }).from(users).where(eq(users.id, userId)).get()
-  return user?.username ?? null
+function goTo(path: string) {
+  const response = NextResponse.redirect(new URL(path, appUrl()), 303)
+  response.headers.set('Cache-Control', 'no-store')
+  response.headers.set('Referrer-Policy', 'no-referrer')
+  return response
+}
+
+// Opening the WhatsApp link again (or resubmitting an old form) must not
+// replace the only session for an email-less account or take another place.
+async function resumeJoin(post: boolean) {
+  const userId = await getCurrentUserId()
+  if (userId) {
+    if (post) return goTo('/')
+    const user = db
+      .select({ username: users.username })
+      .from(users)
+      .where(eq(users.id, userId))
+      .get()
+    return alreadyJoinedPage(user?.username)
+  }
+  return (await getWaitingAccount())?.approval === 'pending' ? goTo('/invite/waiting') : null
 }
 
 /**
@@ -35,6 +52,8 @@ async function signedInUsername(): Promise<string | null> {
  * Script-free and read-only, so message previews can't spend the invite.
  */
 export async function GET(_request: NextRequest, { params }: Context) {
+  const existing = await resumeJoin(false)
+  if (existing) return existing
   const { token } = await params
   const invite = readInvite(token)
   if (!invite.ok) return inviteProblemPage(invite.problem)
@@ -43,7 +62,6 @@ export async function GET(_request: NextRequest, { params }: Context) {
     inviter: invite.inviter,
     inviterUsername: invite.inviterUsername,
     name: sanitizeUsername(invite.nameHint ?? ''),
-    signedInAs: await signedInUsername(),
     group: invite.group,
   })
 }
@@ -66,6 +84,8 @@ export async function POST(request: NextRequest, { params }: Context) {
     form = null
   }
   if (!form) return inviteErrorPage('Open your invite link again, then press Join.', 400)
+  const existing = await resumeJoin(true)
+  if (existing) return existing
 
   const before = readInvite(token)
   if (before.ok && before.group) {
@@ -92,19 +112,15 @@ export async function POST(request: NextRequest, { params }: Context) {
         result.nameError === 'taken'
           ? INVITE_NAME_ERRORS.taken(result.username)
           : INVITE_NAME_ERRORS.invalid,
-      signedInAs: await signedInUsername(),
       group: invite.group,
       status: result.nameError === 'taken' ? 409 : 400,
     })
   }
 
   recordAnalytic({ name: 'auth.complete', userId: result.userId, source: 'invite' })
-  const base = appUrl()
   // Joined with a group link, or a member's invite with approvals on: wait for an admin.
   const next = result.approval === 'pending' ? '/invite/waiting' : '/invite/done'
-  const response = NextResponse.redirect(new URL(next, base), 303)
-  response.headers.set('Cache-Control', 'no-store')
-  response.headers.set('Referrer-Policy', 'no-referrer')
+  const response = goTo(next)
   await setSessionCookie(response, { userId: result.userId, username: result.username })
   return response
 }

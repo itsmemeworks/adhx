@@ -40,6 +40,76 @@ afterEach(() => {
   instance.close()
   vi.unstubAllEnvs()
 })
+it('keeps scanning after a full batch of repeated saves with identical timestamps', async () => {
+  instance.sqlite.exec("INSERT INTO users(id,username) VALUES('c','cate'),('d','dan')")
+  save('b', 'earliest', 1)
+  instance.sqlite
+    .prepare(
+      `
+    WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<800)
+    INSERT INTO bookmarks(user_id,platform,id,author,text,tweet_url,processed_at)
+    SELECT u.id,'twitter','p'||n,'author','hello','https://example.org',?
+    FROM seq CROSS JOIN users u WHERE u.id IN ('a','b','c','d') ORDER BY n,u.id
+  `,
+    )
+    .run(new Date(now - H).toISOString())
+  const { picks } = await computeBlend('me', 'lineup', { now, types: ['text'] })
+  expect(new Set(picks.map((p) => p.key)).size).toBe(801)
+  expect(picks).toHaveLength(801)
+  expect(picks.some((p) => p.key === 'twitter:earliest')).toBe(true)
+})
+it('uses only visible savers to decide whether a post is a video or article', async () => {
+  for (const id of ['movie', 'story', 'link']) {
+    save('a', id, 1)
+    instance.db
+      .insert(schema.bookmarks)
+      .values(
+        createTestBookmark('b', id, {
+          category: id === 'story' ? 'article' : 'tweet',
+          isPrivate: true,
+          processedAt: new Date(now - H).toISOString(),
+        }),
+      )
+      .run()
+  }
+  instance.db
+    .insert(schema.bookmarkMedia)
+    .values({
+      id: 'movie_0',
+      userId: 'b',
+      platform: 'twitter',
+      bookmarkId: 'movie',
+      mediaType: 'video',
+      originalUrl: 'https://example.org/j.mp4',
+    })
+    .run()
+  instance.db
+    .insert(schema.bookmarkLinks)
+    .values({
+      userId: 'b',
+      platform: 'twitter',
+      bookmarkId: 'link',
+      originalUrl: 'https://t.co/test',
+      expandedUrl: 'https://x.com/i/article/123',
+      domain: 'x.com',
+    })
+    .run()
+  const visible = async (viewerId: string) =>
+    (await computeBlend(viewerId, 'lineup', { now, types: ['text'] })).picks
+      .map((p) => p.key)
+      .sort()
+  const text = ['twitter:link', 'twitter:movie', 'twitter:story']
+  expect(await visible('me')).toEqual(text)
+  expect(await visible('b')).toEqual([])
+  instance.sqlite.exec("UPDATE bookmarks SET is_private=0,source='quoted' WHERE user_id='b'")
+  expect(await visible('me')).toEqual(text)
+  instance.sqlite.exec("UPDATE bookmarks SET source='manual' WHERE user_id='b'")
+  expect(await visible('me')).toEqual([])
+  instance.sqlite.exec(
+    "INSERT INTO user_bans(user_id,created_at,created_by) VALUES('b','2026-10-22','me')",
+  )
+  expect(await visible('me')).toEqual(text)
+})
 it('deduplicates one post across recent and older savers, including page totals', async () => {
   save('a', 'same', 1)
   save('b', 'same', 24 * 20)

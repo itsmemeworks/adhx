@@ -44,12 +44,17 @@ export function visibleSave(alias?: string): SQL {
 /** `visibleSave()` on the Drizzle `bookmarks` table (no alias). */
 export const visibleSaveFilter: SQL = visibleSave()
 
+/** Include the owner's private saves. A quoted copy is context, never a save. */
+export function ownedSave(ownerId: string, alias?: string): SQL {
+  const userId = col(alias, 'user_id', bookmarks.userId)
+  const source = col(alias, 'source', bookmarks.source)
+  return sql`(${userId} = ${ownerId} AND COALESCE(${source}, '') != 'quoted')`
+}
+
 /** A save the viewer may see: anyone's visible save, or the viewer's own (even private). */
 export function seenBy(viewerId: string, alias?: string): SQL {
   if (!viewerId) return visibleSave(alias)
-  const userId = col(alias, 'user_id', bookmarks.userId)
-  const source = col(alias, 'source', bookmarks.source)
-  return sql`(${visibleSave(alias)} OR (${userId} = ${viewerId} AND COALESCE(${source}, '') != 'quoted'))`
+  return sql`(${visibleSave(alias)} OR ${ownedSave(viewerId, alias)})`
 }
 
 /** Members' avatar to show: none when they chose the generated icon. */

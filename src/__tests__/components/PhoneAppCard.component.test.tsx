@@ -78,6 +78,38 @@ describe('PhoneAppCard', () => {
     expect(screen.getByText('Pixel 8')).toBeInTheDocument()
   })
 
+  it('checks the current phone list before making a code, then waits while hidden', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    render(<PhoneAppCard />)
+    await screen.findByText('None yet.')
+    phones = [
+      {
+        id: 'earlier',
+        name: 'Earlier phone',
+        createdAt: new Date().toISOString(),
+        lastUsedAt: null,
+      },
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'Show the code' }))
+    await screen.findByText('ABCD-2345')
+    await act(() => vi.advanceTimersByTimeAsync(3100))
+    expect(screen.getByText('ABCD-2345')).toBeVisible()
+    expect(screen.queryByText(/Earlier phone is connected/)).not.toBeInTheDocument()
+    hidden.mockReturnValue(true)
+    fireEvent(document, new Event('visibilitychange'))
+    const before = fetchMock.mock.calls.length
+    phones = [
+      ...phones,
+      { id: 'later', name: 'New phone', createdAt: new Date().toISOString(), lastUsedAt: null },
+    ]
+    await act(() => vi.advanceTimersByTimeAsync(9500))
+    expect(fetchMock).toHaveBeenCalledTimes(before)
+    hidden.mockReturnValue(false)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(await screen.findByText(/New phone is connected/)).toBeVisible()
+  })
+
   it('removes a phone after asking', async () => {
     phones = [{ id: 'p1', name: 'iPhone', createdAt: new Date().toISOString(), lastUsedAt: null }]
     vi.spyOn(window, 'confirm').mockReturnValue(true)

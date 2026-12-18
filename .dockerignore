@@ -17,6 +17,16 @@ test/
 # Local data (and a NAS install's data, secrets and media under deploy/)
 data/
 *.db
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/session-secret
+**/yt-dlp-cookies.txt
+**/.env
+**/.env.*
+**/.state
+bookmarks-archiver.config.json
+smaug.config.json
 deploy/
 
 # Git
@@ -52,6 +62,9 @@ Thumbs.db
 
 # Testing
 coverage/
+test-results/
+playwright-report/
+blob-report/
 .nyc_output/
 
 # Fly.io

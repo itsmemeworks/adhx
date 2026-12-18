@@ -41,7 +41,7 @@ export function daysLeft(expiresAt: string, now = Date.now()): string {
  * Settings → Invite someone and the admin page. A link is only shown when
  * it's made: the server keeps just its hash.
  */
-export function useInvites() {
+export function useInvites(enabled = true) {
   const [canInvite, setCanInvite] = useState<boolean | null>(null)
   const [invites, setInvites] = useState<PendingInvite[]>([])
   const [made, setMade] = useState<MadeInvite | null>(null)
@@ -65,9 +65,10 @@ export function useInvites() {
   }, [])
 
   useEffect(() => {
+    if (!enabled) return
     void load()
     setCanShare(typeof navigator !== 'undefined' && typeof navigator.share === 'function')
-  }, [load])
+  }, [enabled, load])
 
   async function create(nameHint: string) {
     setBusy(true)

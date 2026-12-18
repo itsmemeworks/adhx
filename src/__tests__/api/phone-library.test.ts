@@ -312,6 +312,16 @@ describe('DELETE /api/app/saves', () => {
     return { status: res.status, body: await res.json() }
   }
 
+  it('excludes quoted context from phone totals, lookups and removals even if someone saved it', async () => {
+    saveFor('user-1', 'nested', '2026-10-21T11:00:00Z', { source: 'quoted' })
+    saveFor('user-2', 'nested', '2026-10-21T12:00:00Z')
+    const key = await phoneKey('user-1')
+    expect((await saves('', key)).body).toMatchObject({ total: 0, preparing: 0, items: [] })
+    expect((await saves('?platform=twitter&id=nested', key)).status).toBe(404)
+    expect((await remove('?platform=twitter&id=nested', key)).status).toBe(404)
+    expect(testInstance.db.select().from(schema.bookmarks).all()).toHaveLength(2)
+  })
+
   it('removes only your save, and says when it isn’t yours', async () => {
     saveFor('user-1', 'gone', '2026-10-21T10:00:00Z', {}, [{ type: 'video' }])
     saveFor('user-2', 'gone', '2026-10-21T10:00:00Z')

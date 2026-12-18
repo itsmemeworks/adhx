@@ -1,4 +1,5 @@
 import path from 'path'
+import { joinRuntimePath, resolveRuntimePath } from '../utils/runtime-path'
 import { envSetting, setting, settingOff, storedSetting } from '../settings/value'
 
 /**
@@ -31,10 +32,10 @@ export function keepEnabled(): boolean {
 
 export function mediaDir(): string {
   const fromEnv = process.env['MEDIA_DIR']
-  if (fromEnv) return path.resolve(fromEnv)
+  if (fromEnv) return resolveRuntimePath(fromEnv)
   const dbPath = process.env['DATABASE_PATH']
-  if (dbPath) return path.join(path.dirname(path.resolve(dbPath)), 'media')
-  return path.resolve('./data/media')
+  if (dbPath) return joinRuntimePath(path.dirname(resolveRuntimePath(dbPath)), 'media')
+  return resolveRuntimePath('./data/media')
 }
 
 export function ytdlpPath(): string {

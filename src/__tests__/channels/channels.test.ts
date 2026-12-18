@@ -126,6 +126,24 @@ describe('made for you channels', () => {
     expect(stored[0].model).toBe(SEMANTIC_MODEL_VERSION)
   })
 
+  it('never clusters quoted copies or turns a stale copy into a public tag', async () => {
+    await seedLibrary(USER_A)
+    testInstance.sqlite.exec("UPDATE bookmarks SET source = 'quoted' WHERE id = '00'")
+    const channels = await computeAutoChannels(USER_A, {
+      embedNames: nameVectors,
+      chooseName: async () => null,
+    })
+    const keys = channels.flatMap((c) => c.keys)
+    expect(keys).not.toContain('twitter:00')
+    expect(keys).toHaveLength(15)
+    const first = channels[0]
+    testInstance.sqlite
+      .prepare("UPDATE bookmarks SET source = 'quoted' WHERE id = ?")
+      .run(first.keys[0].split(':')[1])
+    const result = await keepAutoChannel(USER_A, first.slug, true)
+    expect(result?.added).toBe(first.keys.length - 1)
+  })
+
   it('reuses fresh results and recomputes when the model changes', async () => {
     await seedLibrary(USER_A)
     const deps = { embedNames: nameVectors, chooseName: vi.fn(async () => null) }

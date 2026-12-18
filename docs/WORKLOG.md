@@ -6,6 +6,15 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-16 — Invite friends and speed up the first visit
+
+- Put approval links first, distinguish immediate single invites, preserve the current account, and copy a message without invalidating an earlier share.
+- Show new requests on the open admin page via a private, payload-free event. Send friends to the feed first, with optional pairing and a configurable invitation origin for separate gateways.
+- Report expired X access accurately and preserve the original media and privacy when a quoted post becomes a real save. Keep quoted context out of personal totals, search and channels.
+- Bound feed candidates, cover member counts and avoid ranking every reaction twice. See [database measurements](database-performance.md) for the 100,000-save comparison.
+- Patch dependencies and keep runtime data out of standalone builds. Tested invitation and playback flows with synthetic accounts in Chromium and mobile WebKit. Real phones and external proxies need their own check.
+- In review. Update both Linux stages to Node 26.15.0 and enforce Debian security updates during the build and the native smoke test after both image scans caught stale base packages.
+
 ## 2026-11-06 — Send the video from the share card
 
 - Owner asked to send a saved post's media straight from the ADHX share card, without opening the app. Saved and Already saved now show "Send the video" (photos, sound) for posts with a kept copy: it fetches the post from `/api/app/saves?platform=&id=`, downloads the kept files like the player's Share, and opens the system share sheet over the card. Tapped while the copy is still being kept, it waits ("Sends once it's kept") and goes by itself.

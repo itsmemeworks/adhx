@@ -32,6 +32,22 @@ const nextConfig = {
   // Enable standalone output for Docker deployment
   output: 'standalone',
 
+  // These are operator files or browser-test output, never runtime code.
+  outputFileTracingExcludes: {
+    '/*': [
+      'data/**/*',
+      'deploy/nas/data/**/*',
+      '.next-e2e/**/*',
+      'test-results/**/*',
+      'playwright-report/**/*',
+      '**/session-secret',
+      '**/yt-dlp-cookies.txt',
+      '**/*.db',
+      '**/*.db-wal',
+      '**/*.db-shm',
+    ],
+  },
+
   // Playwright e2e runs `next dev` alongside the owner's :3001 server. Next
   // locks on distDir, so the e2e process uses `.next-e2e` (see e2e/env.ts).
   distDir: process.env.NEXT_DIST_DIR || '.next',

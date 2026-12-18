@@ -1,6 +1,6 @@
 import { postKeyBatches, postKeyWhere } from '@/lib/db/post-keys'
 import { randomBytes } from 'node:crypto'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, sql, type SQL } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import {
   autoChannels,
@@ -13,7 +13,7 @@ import {
 import { readModeratedPostKeys } from '@/lib/admin/moderation'
 import { keysToHits } from '@/lib/channels/channels'
 import type { FeedItemResponse } from '@/lib/feed/build-item'
-import { seenBy, visibleSave, withSavers } from '@/lib/people/savers'
+import { ownedSave, seenBy, visibleSave, withSavers } from '@/lib/people/savers'
 import { SEMANTIC_MODEL_VERSION } from '@/lib/semantic/config'
 import { goneKeys } from '@/lib/semantic/gone'
 import { loadSearchItems } from '@/lib/semantic/items'
@@ -136,6 +136,37 @@ function split(key: string): { platform: string; id: string } {
 type KeyRow = { platform: string; id: string }
 
 /**
+ * Read newest rows in index order until we have enough distinct posts. A
+ * post's first visible row is its newest save. Keyset pagination includes
+ * rowid because a whole import can share one timestamp. Never limit before
+ * visibility or stop at a batch full of repeated copies.
+ */
+function recentKeys(viewerId: string, limit: number, window: SQL = sql`1`): KeyRow[] {
+  type Saved = KeyRow & { processed_at: string; rid: number }
+  const keys = new Map<string, KeyRow>()
+  let after: Saved | undefined
+  const batch = limit * 2
+  do {
+    const before: SQL = after
+      ? sql`AND (b.processed_at,b.rowid)<(${after.processed_at},${after.rid})`
+      : sql``
+    const rows: Saved[] = db.all<Saved>(sql`
+      SELECT b.platform,b.id,b.processed_at,b.rowid AS rid FROM bookmarks b
+      WHERE ${window} ${before} AND ${seenBy(viewerId, 'b')}
+      ORDER BY b.processed_at DESC, b.rowid DESC LIMIT ${batch}
+    `)
+    for (const row of rows) {
+      const key = `${row.platform}:${row.id}`
+      if (!keys.has(key)) keys.set(key, row)
+      if (keys.size === limit) return [...keys.values()]
+    }
+    if (rows.length < batch) break
+    after = rows.at(-1)
+  } while (after)
+  return [...keys.values()]
+}
+
+/**
  * Which posts the mode looks at, newest save first. New also takes every
  * post sent to the viewer that they haven't seen, however old.
  */
@@ -148,7 +179,7 @@ function candidateKeys(
   if (mode === 'mine') {
     const rows = db.all<KeyRow>(sql`
       SELECT b.platform, b.id FROM bookmarks b
-      WHERE b.user_id = ${viewerId} AND COALESCE(b.source, '') != 'quoted'
+      WHERE ${ownedSave(viewerId, 'b')}
         AND NOT EXISTS (SELECT 1 FROM archived_posts a
           WHERE a.user_id = b.user_id AND a.platform = b.platform AND a.bookmark_id = b.id)
       ORDER BY b.processed_at DESC LIMIT ${MAX_MINE}
@@ -156,12 +187,7 @@ function candidateKeys(
     return rows.map((r) => `${r.platform}:${r.id}`)
   }
   const since = new Date(now - WINDOW_DAYS * DAY).toISOString()
-  const recent = db.all<KeyRow>(sql`
-    SELECT b.platform, b.id FROM bookmarks b
-    WHERE ${seenBy(viewerId, 'b')} AND b.processed_at >= ${since}
-    GROUP BY b.platform, b.id
-    ORDER BY MAX(b.processed_at) DESC LIMIT ${MAX_POSTS}
-  `)
+  const recent = recentKeys(viewerId, MAX_POSTS, sql`b.processed_at >= ${since}`)
   if (mode === 'new') {
     const keys = recent.map((r) => `${r.platform}:${r.id}`)
     const have = new Set(keys)
@@ -170,23 +196,13 @@ function candidateKeys(
   if (mode === 'lineup') {
     // The window for Just saved and Not seen yet, older saves for For you,
     // and anything sent to you you haven't seen.
-    const older = db.all<KeyRow>(sql`
-      SELECT b.platform, b.id FROM bookmarks b
-      WHERE ${seenBy(viewerId, 'b')} AND b.processed_at < ${since}
-      GROUP BY b.platform, b.id
-      ORDER BY MAX(b.processed_at) DESC LIMIT ${FALLBACK_POSTS}
-    `)
+    const older = recentKeys(viewerId, FALLBACK_POSTS, sql`b.processed_at < ${since}`)
     const keys = [...new Set([...recent, ...older].map((r) => `${r.platform}:${r.id}`))]
     const have = new Set(keys)
     return [...[...sent.keys()].filter((k) => !have.has(k)), ...keys]
   }
   if (recent.length >= MIN_POSTS) return recent.map((r) => `${r.platform}:${r.id}`)
-  const older = db.all<KeyRow>(sql`
-    SELECT b.platform, b.id FROM bookmarks b
-    WHERE ${seenBy(viewerId, 'b')}
-    GROUP BY b.platform, b.id
-    ORDER BY MAX(b.processed_at) DESC LIMIT ${FALLBACK_POSTS}
-  `)
+  const older = recentKeys(viewerId, FALLBACK_POSTS)
   return older.map((r) => `${r.platform}:${r.id}`)
 }
 
@@ -391,7 +407,7 @@ function tasteFor(
   const kept = db
     .select({ platform: bookmarks.platform, id: bookmarks.id })
     .from(bookmarks)
-    .where(and(eq(bookmarks.userId, viewerId), sql`COALESCE(${bookmarks.source}, '') != 'quoted'`))
+    .where(ownedSave(viewerId))
     .orderBy(desc(bookmarks.processedAt))
     .limit(TASTE_SAVES)
     .all()
@@ -511,7 +527,7 @@ export async function computeBlend(
   const seen = seenKeys(viewerId, keys)
   // For you plays what you watched longest ago first (the lineup only).
   const watched = mode === 'lineup' ? lastWatchedAt(viewerId, keys) : new Map<string, number>()
-  const kinds = await postKinds(keys)
+  const kinds = await postKinds(keys, viewerId)
   const { similarity, like } = tasteFor(viewerId, keys)
   const all: (BlendCandidate & { kind: FeedKind })[] = keys.flatMap((key) => {
     const list = saves.get(key)
@@ -544,7 +560,9 @@ export async function computeBlend(
   const ctx = {
     viewerId,
     now,
-    closeness: closenessFor(viewerId, now),
+    closeness: all.some((c) => c.saves.some((save) => save.userId !== viewerId))
+      ? closenessFor(viewerId, now)
+      : new Map(),
     weights: readFeedWeights(viewerId),
     seed: opts.seed,
     ...(mode === 'lineup' ? { lastLookedAt: lastLookedAt(viewerId, now) } : {}),

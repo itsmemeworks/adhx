@@ -309,6 +309,77 @@ describe('API: /api/tweets/add', () => {
   })
 
   describe('Duplicate detection', () => {
+    it('treats explicitly saving a quoted post as a first save, including private defaults and notes', async () => {
+      const url = 'https://x.com/testuser/status/123456789'
+      testInstance.db
+        .insert(schema.bookmarks)
+        .values({
+          id: '123456789',
+          userId: 'user-123',
+          author: 'testuser',
+          source: 'quoted',
+          tweetUrl: url,
+          text: 'quoted post',
+          processedAt: '2020-01-01',
+        })
+        .run()
+      testInstance.db
+        .insert(schema.userPreferences)
+        .values({
+          userId: 'user-123',
+          key: 'save.privateDefault',
+          value: 'true',
+        })
+        .run()
+      const { POST } = await import('@/app/api/tweets/add/route')
+      const data = await (
+        await POST(createRequest({ url, source: 'quoted', note: 'my note' }))
+      ).json()
+      expect(data).toMatchObject({
+        success: true,
+        isDuplicate: false,
+        bookmark: {
+          source: 'manual',
+          isPrivate: true,
+          note: 'my note',
+          text: 'quoted post',
+        },
+      })
+      expect(data.bookmark.processedAt).not.toBe('2020-01-01')
+      const again = await (await POST(createRequest({ url }))).json()
+      expect(again).toMatchObject({
+        isDuplicate: true,
+        bookmark: { isPrivate: true, note: 'my note' },
+      })
+      expect(mockFetch).not.toHaveBeenCalled()
+    })
+
+    it('adopts a quote arriving during a manual fetch without mislabelling it as a duplicate', async () => {
+      const url = 'https://x.com/testuser/status/123456789'
+      mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(mockTweetData) })
+      beforeTransaction = () => {
+        testInstance.db
+          .insert(schema.bookmarks)
+          .values({
+            id: '123456789',
+            userId: 'user-123',
+            author: 'testuser',
+            source: 'quoted',
+            tweetUrl: url,
+            text: 'quoted',
+            processedAt: '2020-01-01',
+          })
+          .run()
+      }
+      const { POST } = await import('@/app/api/tweets/add/route')
+      const data = await (await POST(createRequest({ url, private: true }))).json()
+      expect(data).toMatchObject({
+        success: true,
+        isDuplicate: false,
+        bookmark: { source: 'manual', isPrivate: true },
+      })
+    })
+
     it('returns isDuplicate when tweet already exists for user', async () => {
       // Insert existing bookmark
       await testInstance.db.insert(schema.bookmarks).values({

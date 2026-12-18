@@ -51,13 +51,18 @@ captures `admin-1` … `admin-10` in `e2e/parity/capture.spec.ts`).
 | `/admin/processing`        | 10.7  | The server-wide queue; Pause new work / Retry failed; Mac helper; keep settings; done this week                                                                                                                                                                                                                                                                                                                              |
 | `/admin/system`            | —     | Is it working: problems (with the fix) under the status line; a map of this server, the Mac helper and the services; per queue backlog (5-minute samples since start) and finished per hour (24 h); the helper's workers, what they can do, why one was turned away; services and tools (Jev / email / FxTwitter / X / yt-dlp / Sentry / FFmpeg / disk); every setting once, editable ones with Change (secrets Set/Not set) |
 | `/admin/moderation`        | 10.8  | Look up a post (Hide/Show) and a person (Clear notes, Keep out); hidden posts; kept out; the log (last 30 days)                                                                                                                                                                                                                                                                                                              |
-| `/admin/invites`           | 10.9  | Who can invite; waiting approvals; invite links (copy = a fresh link, cancel); sign-in links held for an admin                                                                                                                                                                                                                                                                                                               |
+| `/admin/invites`           | 10.9  | Group and single invites, approvals, copy or replace, revoke, and admin-held sign-in links                                                                                                                                                                                                                                                                                                                                   |
 
 Range switches are links (`?range=today|week|month|all`, rolling 24 h / 7 /
 30 days). Defaults: Posts all time, Analytics month, the rest week.
 
 ## APIs (admins only, no-store)
 
+- `GET /api/admin/invites/stream` sends an empty `refresh` event for pending
+  joins, decisions and sign-in link changes in this web process. The visible
+  Invites page rechecks the current admin before refreshing. A 30-second
+  badge check covers expiry, other processes and buffered connections. The
+  stream stops when the tab is hidden or the admin loses access.
 - `GET /api/admin/boards/{overview|people|posts|channels|live|analytics|processing|system|moderation|invites}?range=`
   → that section's numbers (`src/lib/admin/boards/*`, shared with the pages).
   `GET /api/admin/overview?range=` (or the older `window=`) is the overview.

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { withAuth } from '@/lib/api/with-auth'
 import { handleRouteError } from '@/lib/api/response'
 import { addBookmark } from '@/lib/bookmarks/add'
-import { privateFlag } from '@/lib/bookmarks/privacy'
+import { privateFlag, webSaveSource } from '@/lib/bookmarks/privacy'
 import { noteOption } from '@/lib/bookmarks/note'
 
 /**
@@ -32,7 +32,7 @@ export const POST = withAuth(async (request: NextRequest, userId: string) => {
   if (!body || typeof body !== 'object') {
     return NextResponse.json({ error: 'URL is required' }, { status: 400 })
   }
-  return addBookmark(userId, body.url, body.source ?? 'manual', undefined, {
+  return addBookmark(userId, body.url, webSaveSource(body.source), undefined, {
     private: privateFlag(body),
     note: noteOption(body),
   })

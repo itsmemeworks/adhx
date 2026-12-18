@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # Shared Node + pnpm toolchain. Keep this version aligned with packageManager.
-# October security floor, including Node's bundled Brotli decoder.
-FROM node:26.12.1-trixie-slim AS base
+# December security release. Build native modules for the same Node as the runner.
+FROM node:26.15.0-trixie-slim AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 # Node 25+ no longer bundles Corepack. Bootstrap only the pinned package
@@ -34,7 +34,14 @@ ARG NEXT_PUBLIC_ANDROID_APP_URL=""
 ENV NEXT_PUBLIC_IOS_APP_URL=${NEXT_PUBLIC_IOS_APP_URL}
 ENV NEXT_PUBLIC_ANDROID_APP_URL=${NEXT_PUBLIC_ANDROID_APP_URL}
 COPY . .
-RUN pnpm run build
+# Exercise output tracing on both architectures with empty stand-ins for
+# mounted files. No private installation data belongs in the runner image.
+RUN mkdir -p data/media && \
+    touch data/trace-check.db data/trace-check.db-wal data/session-secret data/yt-dlp-cookies.txt data/media/photo.jpg && \
+    pnpm run build && \
+    test ! -e .next/standalone/data && \
+    test ! -e .next/standalone/.env && \
+    test ! -e .next/standalone/.env.production
 
 # Retain only runtime dependencies. tsx is a production dependency because
 # migrations and deployed maintenance scripts execute TypeScript at runtime.
@@ -60,7 +67,7 @@ COPY --from=builder /app/package.json /app/pnpm-lock.yaml ./
 COPY --from=builder /app/tsconfig.json ./
 
 # Production stage - minimal runtime image
-FROM node:26.12.1-trixie-slim AS runner
+FROM node:26.15.0-trixie-slim AS runner
 
 # Runtime only needs Node. Do not ship the build stage's pnpm/Corepack cache
 # or npm's independent dependency graph; migrations use the local tsx binary.
@@ -71,7 +78,16 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 
 # Install sqlite3 CLI and runtime dependencies. Python runs yt-dlp, which
 # downloads each saved post's media (see src/lib/keep).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Explicitly refresh affected packages inherited from the slim base. Mounting
+# the version check here also invalidates this layer when a minimum changes.
+RUN --mount=type=bind,source=scripts/security/check-debian.sh,target=/tmp/check-debian.sh \
+    apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    libc6 \
+    libc-bin \
+    libzstd1 \
+    login.defs \
+    passwd \
+    zlib1g \
     libbrotli1 \
     libsqlite3-0 \
     sqlite3 \
@@ -80,8 +96,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     ca-certificates \
     apt \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libbrotli1)" ge '1.1.0-2+deb13u1' \
-    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libapt-pkg7.0)" ge '3.0.4' \
+    && sh /tmp/check-debian.sh \
     && rm -rf /var/lib/apt/lists/*
 
 # yt-dlp in its own virtualenv, pinned. Sites change often: bump this with

@@ -3,6 +3,7 @@ import { articleBlocksToMarkdown, normalizeEntityMap } from '@/lib/utils/article
 import { postBody } from '@/lib/feed/post-body'
 import { db } from '@/lib/db'
 import { archivedPosts, bookmarks, phoneSaveQueue } from '@/lib/db/schema'
+import { ownedSave } from '@/lib/people/savers'
 import { previewPath, sourceUrl } from '@/lib/activity/preview-path'
 import { keysToHits } from '@/lib/channels/channels'
 import { loadSearchItems, type SearchItem } from '@/lib/semantic/items'
@@ -148,7 +149,7 @@ export async function listSaves(
         WHERE b.platform = j.platform AND b.id = j.post_id AND b.processed_at >= ${cutoff}
       ))))
   )`
-  const mine = and(eq(bookmarks.userId, userId), notArchived)
+  const mine = and(ownedSave(userId), notArchived)
   const where = and(mine, sql`NOT ${preparingJob}`)
   const [[{ n }], [{ waiting }], [{ queued }], rows] = await Promise.all([
     db.select({ n: count() }).from(bookmarks).where(where),

@@ -11,8 +11,8 @@ const POLL_MS = 5_000
 
 /**
  * "Waiting for Ana to let you in." Asks `/api/auth/approval` every few
- * seconds while the page is showing, and moves on to /invite/done (pair your
- * phone) the moment an admin says yes.
+ * seconds while the page is showing, and moves on to /invite/done (open the
+ * feed) the moment an admin says yes.
  */
 export function WaitingClient({
   username,
@@ -25,38 +25,56 @@ export function WaitingClient({
   inviter: string | null
   initial: Approval
 }) {
-  const [approval, setApproval] = useState<Approval>(initial)
+  const [approval, setApproval] = useState<Approval | 'expired'>(initial)
 
   useEffect(() => {
-    if (approval === 'declined') return
-    let timer: number | null = null
+    if (approval !== 'pending') return
+    let timer: number | undefined
     let stopped = false
+    let active: AbortController | null = null
+    const schedule = () => {
+      if (!document.hidden && !stopped) timer = window.setTimeout(check, POLL_MS)
+    }
     const check = async () => {
-      if (timer) window.clearTimeout(timer)
+      if (stopped || active || document.hidden) return
+      const request = new AbortController()
+      active = request
+      const timeout = window.setTimeout(() => request.abort(), 10_000)
       try {
-        const res = await fetch('/api/auth/approval', { cache: 'no-store' })
+        const res = await fetch('/api/auth/approval', { cache: 'no-store', signal: request.signal })
         const data = (await res.json().catch(() => ({}))) as { approval?: string | null }
-        if (data.approval === 'approved') {
-          window.location.assign('/invite/done')
+        if (stopped || request.signal.aborted) return
+        if (res.status === 401) {
+          setApproval('expired')
           return
         }
-        if (data.approval === 'declined') {
+        if (res.ok && data.approval === 'approved') {
+          window.location.replace('/invite/done')
+          return
+        }
+        if (res.ok && data.approval === 'declined') {
           setApproval('declined')
           return
         }
       } catch {
-        // Try again on the next tick.
+        // Temporary failures can recover without re-submitting the form.
+      } finally {
+        active = null
+        window.clearTimeout(timeout)
       }
-      if (!stopped && !document.hidden) timer = window.setTimeout(() => void check(), POLL_MS)
+      schedule()
     }
     const onVisible = () => {
-      if (!document.hidden) void check()
+      window.clearTimeout(timer)
+      if (document.hidden) active?.abort()
+      else void check()
     }
-    timer = window.setTimeout(() => void check(), POLL_MS)
+    schedule()
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       stopped = true
-      if (timer) window.clearTimeout(timer)
+      active?.abort()
+      window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [approval])
@@ -75,7 +93,15 @@ export function WaitingClient({
         )}
       </header>
       <main className="mx-auto flex w-full max-w-[560px] flex-col gap-6 px-6 py-10 md:py-16">
-        {approval === 'pending' ? (
+        {approval === 'expired' ? (
+          <>
+            <h1 className="m-0 font-nx-serif text-5xl">This browser lost your sign-in.</h1>
+            <p className="m-0 text-nx-ink-soft">
+              Return to the browser you joined from. If this is that browser, tell the person who
+              invited you the name you chose. No need to join twice.
+            </p>
+          </>
+        ) : approval === 'pending' ? (
           <>
             <div className="flex items-start gap-4">
               <h1 className="m-0 min-w-0 flex-1 font-nx-serif text-[48px] font-normal leading-[0.98] tracking-[-0.01em] md:text-[64px]">
@@ -84,7 +110,7 @@ export function WaitingClient({
               <Gob size={72} mood="busy" className="mt-1 shrink-0" />
             </div>
             <p className="m-0 text-[17px] leading-[1.45] text-nx-ink-soft">
-              {`${inviter ? `${inviter} invited you. ` : ''}On this ADHX, ${who} says yes to new people first. This page moves on by itself.`}
+              {`${inviter ? `${inviter} invited you. ` : ''}Send your name to ${who} so they know it’s you. This page opens the moment you’re approved.`}
             </p>
             <div
               role="status"
@@ -99,7 +125,7 @@ export function WaitingClient({
                 <span className="relative h-3 w-3 rounded-full bg-nx-accent" />
               </span>
               <span className="font-semibold">
-                {username ? `You’re @${username}. Hang tight.` : 'Hang tight.'}
+                {username ? `You’re @${username}. Come back in this same browser.` : 'Hang tight.'}
               </span>
             </div>
           </>

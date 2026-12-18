@@ -139,6 +139,17 @@ function syncCard() {
 }
 
 describe('SettingsClient — X bookmarks', () => {
+  it('offers only accessible settings at a dedicated friend entrance', async () => {
+    const calls = mockFetch({ ...ME_EMAIL_ONLY, friendGateway: true, xAvailable: false })
+    render(<SettingsClient />)
+    expect(await screen.findByText(/This browser keeps you signed in/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Change email' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Phone app')).not.toBeInTheDocument()
+    expect(screen.queryByText('Danger zone')).not.toBeInTheDocument()
+    for (const [request] of vi.mocked(calls).mock.calls)
+      expect(String(request)).not.toMatch(/^\/api\/(?:sync|app|invites|access-keys)\b/)
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     nav.params = new URLSearchParams()
@@ -184,6 +195,19 @@ describe('SettingsClient — X bookmarks', () => {
     )
     expect(await syncCard().findByText(/You can sync again in 1h 0m\./)).toBeInTheDocument()
     expect(sources).toHaveLength(1)
+  })
+
+  it('recognises an X identity after the saved refresh token is gone', async () => {
+    mockFetch({ ...ME_EMAIL_ONLY, identities: { ...ME_EMAIL_ONLY.identities, x: {} } })
+    render(<SettingsClient />)
+    expect(await screen.findByRole('link', { name: 'Reconnect X' })).toHaveAttribute(
+      'href',
+      CONNECT_X_URL,
+    )
+    expect(syncCard().getByText('Needs reconnecting')).toBeInTheDocument()
+    expect(screen.queryByText(/@undefined/)).toBeNull()
+    expect(syncCard().queryByText('Connected')).toBeNull()
+    expect(syncCard().queryByRole('button', { name: 'Sync X bookmarks' })).toBeNull()
   })
 
   it('offers Reconnect X when X asks to sign in again', async () => {
@@ -244,7 +268,7 @@ describe('SettingsClient — X bookmarks', () => {
     await waitFor(() => expect(screen.getByText('tester@example.com')).toBeInTheDocument())
     expect(syncCard().getByText(/Connect X and we’ll bring in your bookmarks/)).toBeInTheDocument()
     expect(
-      syncCard().getByText('We only read your bookmarks. We never post for you.'),
+      syncCard().getByText('We read your X bookmarks and post details. We never post for you.'),
     ).toBeVisible()
     expect(syncCard().getByRole('link', { name: /Connect X/ })).toHaveAttribute(
       'href',
@@ -345,11 +369,7 @@ describe('SettingsClient — X bookmarks', () => {
     expect(screen.getByText('brought in from X').parentElement).toHaveTextContent('40')
     expect(screen.getByText('X posts saved').parentElement).toHaveTextContent('42')
     expect(screen.getByText('saves in all').parentElement).toHaveTextContent('50')
-    expect(
-      screen.getByText(
-        /Last synced .* You can sync everything by hand again a minute after the last sync\./,
-      ),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/^Last synced .+\.$/)).toBeInTheDocument()
   })
 })
 

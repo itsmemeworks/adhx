@@ -174,8 +174,9 @@ expiresAt, uses }] }`, newest first, only links that still work. `url` is
   with a group link an admin made on the web. `code` is a short non-secret
   label for telling them apart.
 - `POST` `{ nameHint? }` → `201 { id, url, expiresAt }`. `url` is the join
-  page (`<origin>/invite/<token>`, for the invitee's browser: they don't have
-  the app yet), good once, for 7 days. Errors: `403 not_allowed` (only
+  page (`<origin>/invite/<token>`) for the invitee's browser, good once for seven
+  days. Creation and replacement use `FRIENDS_URL` when configured. It does
+  not change the address a phone uses for pairing. Errors: `403 not_allowed` (only
   admins invite on this server: `canInvite` false), `409 too_many` (20
   waiting), `429 busy` (30 an hour, shared with the web).
 - `POST /api/app/invites/{id}/link` → `{ id, url, expiresAt }`: a fresh link

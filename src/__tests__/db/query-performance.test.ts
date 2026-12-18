@@ -176,7 +176,7 @@ const cases: [string, () => unknown | Promise<unknown>, boolean][] = [
   ['new flags', () => newKeysFor('u0', strings), true],
   ['extracted words', () => extractedWordsFor(strings), true],
   ['unavailable flags', () => goneKeys(strings), true],
-  ['media kinds', () => postKinds(strings), true],
+  ['media kinds', () => postKinds(strings, 'u0'), true],
   ['learning flags', () => stillLearning(strings), true],
   ['understanding progress', () => getUnderstandingStatus('u0'), true],
   [

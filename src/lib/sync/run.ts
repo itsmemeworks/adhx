@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { fetchBookmarks, type TwitterBookmark } from '@/lib/twitter/client'
 import { db } from '@/lib/db'
 import { bookmarks } from '@/lib/db/schema'
@@ -101,15 +101,10 @@ export async function runBookmarkSync(
 
     send('start', { syncId, total: null })
 
-    // Get existing bookmark IDs for this user (strict userId check)
-    const existingIds = new Set(
-      (
-        await db
-          .select({ id: bookmarks.id })
-          .from(bookmarks)
-          .where(and(eq(bookmarks.userId, userId), eq(bookmarks.platform, 'twitter')))
-      ).map((b) => b.id),
-    )
+    // Read only ids on the page X just returned. Older libraries can be
+    // large and an automatic check usually only needs the first 50. Quote
+    // context isn't a bookmark and mustn't stop an incremental import.
+    const existingIds = new Set<string>()
 
     // Track IDs we've inserted during this sync (for quote tweets that get saved separately)
     const insertedDuringSync = new Set<string>()
@@ -132,7 +127,7 @@ export async function runBookmarkSync(
     // still lead to older bookmarks missing from this account. The hourly
     // sync stops after the first page holding a bookmark already here: X
     // lists newest bookmarks first, so everything after it was seen before.
-    // Either way X serves only the newest 800.
+    // Treat 800 only as a retry heuristic. Follow X’s cursor even beyond it.
     let cursor: string | undefined
     let pageSize = PAGE_SIZE
     let retriedSmall = false
@@ -153,8 +148,28 @@ export async function runBookmarkSync(
       })
       if (stopped()) break
       pageNumber++
-      const unseen = result.bookmarks.filter((b) => !fetchedIds.has(b.id))
-      for (const b of unseen) fetchedIds.add(b.id)
+      const unseen = result.bookmarks.filter((b) => {
+        if (fetchedIds.has(b.id)) return false
+        fetchedIds.add(b.id)
+        return true
+      })
+      if (unseen.length) {
+        const saved = await db
+          .select({ id: bookmarks.id })
+          .from(bookmarks)
+          .where(
+            and(
+              eq(bookmarks.userId, userId),
+              eq(bookmarks.platform, 'twitter'),
+              inArray(
+                bookmarks.id,
+                unseen.map((b) => b.id),
+              ),
+              sql`coalesce(${bookmarks.source}, '') != 'quoted'`,
+            ),
+          )
+        for (const row of saved) existingIds.add(row.id)
+      }
       allTweets.push(...unseen)
       publishProgress()
       send('page', {

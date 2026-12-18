@@ -23,8 +23,8 @@ NAS, network, disk, production content or production traffic.
 | Share queue, downloads and remote work                                                  | Existing due-work, status and lease keys; owner/status for phone-queue counts, file-path and conversion-source indexes for cleanup. Failed inference has small partial recent-time indexes, avoiding scans of successful vector/text history on the processing page. |
 | Search vector refresh                                                                   | Model/time index with two individually limited timestamp/rowid ranges. Each merge sorts at most two pages, rather than sorting all remaining vectors repeatedly during cold loading.                                                                                 |
 | Keyword search                                                                          | FTS5 `MATCH` and `bm25` remain the search path. `post_text_keys(platform, post_id)` locates FTS rowids for existence checks, replacements, result labels and last-save deletion.                                                                                     |
-| Feed candidates and affinity                                                            | Recent shared saves have a partial time index excluding private/quoted copies. Affinity matches a deduplicated set of the viewer's saves/views rather than two correlated lookups per other save. Grouping and ranking still depend on history size.                 |
-| Reactions                                                                               | Existing post/time and owner indexes. Rank narrow identity/time rows, page them, then read note/avatar payloads for the selected rows. Exact totals still inspect matching history.                                                                                  |
+| Feed candidates and affinity                                                            | Read visible saves in descending time and rowid order until enough distinct posts are found. The member visibility index covers user, privacy, time and source for directory totals. Affinity uses a deduplicated set of saves and views.                            |
+| Reactions                                                                               | Use the post/time index to exclude older replies from the ranking. Break ties by rowid, count eligible threads once, then read reply counts, text and avatars for this page.                                                                                         |
 | Right now                                                                               | Recent shared-save index, exact-platform visibility/naming batches, explicit rowid tie order so index changes cannot reorder simultaneous saves before seeded grouping.                                                                                              |
 | Member directory, channel rebuilds, progress and admin totals                           | Owner/post/status indexes help joins, but exact aggregate totals and rebuilds still read the matching set. These are not constant-time operations.                                                                                                                   |
 
@@ -89,6 +89,27 @@ vector-processing timings. Supported fixture bounds are 2,000–200,000 saves,
 4–1,000 users and 1–1,024 dimensions. The fixture has two networks, overlapping
 savers, private copies, media, tags, views, yearly watch counts, sends, text and reaction history.
 It is deliberately not a production workload distribution.
+
+### 16 December 2026
+
+A local comparison against `ec264766` used 100,000 synthetic saves across
+100 users. Each figure is the median of three timed helper calls. The
+before and after columns use identical two-dimensional data. The final
+column repeats the new code with 768-dimensional vectors. All 25 checks
+passed at both sizes.
+
+| Operation        |    Before |     After | After, 768 dimensions |
+| ---------------- | --------: | --------: | --------------------: |
+| First feed page  | 240.10 ms |  86.27 ms |             177.66 ms |
+| People directory |  40.99 ms |  11.12 ms |              10.84 ms |
+| Reactions page   | 306.45 ms | 115.93 ms |             168.77 ms |
+
+Statement counts stayed at 77, 1 and 8 respectively. The main savings came
+from reading and sorting less data per query. Many copies of the same post
+can require additional feed batches. These timings exclude HTTP, playback
+and network latency. Rerun on the same machine before comparing changes.
+
+### Earlier measurements
 
 On 22 October 2026, a local Mac with SQLite 3.53.4, 100,000 saves and 100
 synthetic users showed these changes under identical two-dimensional

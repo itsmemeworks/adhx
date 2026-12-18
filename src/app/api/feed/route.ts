@@ -14,7 +14,7 @@ import { metrics } from '@/lib/sentry'
 import { withAuth } from '@/lib/api/with-auth'
 import { handleRouteError } from '@/lib/api/response'
 import { buildFeedItem, type FeedItemResponse } from '@/lib/feed/build-item'
-import { withSavers } from '@/lib/people/savers'
+import { ownedSave, withSavers } from '@/lib/people/savers'
 
 export type FilterType = 'all' | 'photos' | 'videos' | 'text' | 'articles'
 export type PlatformFilter = 'all' | 'twitter' | 'instagram' | 'tiktok'
@@ -65,10 +65,8 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
 
   try {
     // Build where conditions using SQL subqueries instead of loading all data
-    const conditions: SQL[] = []
-
-    // Filter by user ID for multi-user support
-    conditions.push(eq(bookmarks.userId, userId))
+    const mine = ownedSave(userId)
+    const conditions: SQL[] = [mine]
 
     // Direct id lookup short-circuits the read/pagination filters below.
     if (ids.length > 0) {
@@ -195,7 +193,7 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
 
     // Get total count and paginated results in parallel
-    const [totalResult, results] = await Promise.all([
+    const [totalResult, results, totalBookmarks, archivedCount, lastSync] = await Promise.all([
       db.select({ count: count() }).from(bookmarks).where(whereClause),
       db
         .select()
@@ -208,27 +206,37 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
         )
         .limit(limit)
         .offset(offset),
+      db.select({ count: count() }).from(bookmarks).where(mine),
+      db
+        .select({ count: count() })
+        .from(archivedPosts)
+        .innerJoin(
+          bookmarks,
+          and(
+            eq(bookmarks.userId, archivedPosts.userId),
+            eq(bookmarks.platform, archivedPosts.platform),
+            eq(bookmarks.id, archivedPosts.bookmarkId),
+          ),
+        )
+        .where(mine),
+      db
+        .select({ startedAt: syncLogs.startedAt })
+        .from(syncLogs)
+        .where(and(eq(syncLogs.status, 'completed'), eq(syncLogs.userId, userId)))
+        .orderBy(desc(syncLogs.startedAt))
+        .limit(1),
     ])
 
     const total = totalResult[0]?.count || 0
 
-    // Early return if no results
-    if (results.length === 0) {
-      // Get global stats for empty result
-      const [totalBookmarks, archivedCount] = await Promise.all([
-        db.select({ count: count() }).from(bookmarks).where(eq(bookmarks.userId, userId)),
-        db.select({ count: count() }).from(archivedPosts).where(eq(archivedPosts.userId, userId)),
-      ])
-      const totalCount = totalBookmarks[0]?.count || 0
-      const activeCount = totalCount - (archivedCount[0]?.count || 0)
-
-      return NextResponse.json({
-        items: [],
-        pagination: { page, limit, total: 0, totalPages: 0 },
-        stats: { total: totalCount, active: Math.max(0, activeCount) },
-        lastSyncAt: null,
-      })
+    const saved = totalBookmarks[0]?.count ?? 0
+    const overview = {
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      stats: { total: saved, active: saved - (archivedCount[0]?.count ?? 0) },
+      lastSyncAt: lastSync[0]?.startedAt ?? null,
     }
+
+    if (results.length === 0) return NextResponse.json({ items: [], ...overview })
 
     // Get IDs for batch fetching
     const bookmarkIds = results.map((b) => b.id)
@@ -308,11 +316,20 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
       )
     })
 
-    // Fetch quoted tweets for items that have quotedTweetId
-    const quotedTweetIds = items
-      .filter((item) => item.quotedTweetId)
-      .map((item) => item.quotedTweetId!)
-      .filter((id) => !bookmarkIds.includes(id)) // Don't refetch if already in result set
+    // Keep a one-level snapshot when both the quote and original are on this page.
+    // Reusing the mutable item would create a cycle when parentTweets is added.
+    const quotedItemMap = new Map<string, FeedItemResponse>()
+    const onPage = new Map(
+      items.filter((item) => item.platform === 'twitter').map((item) => [item.id, item]),
+    )
+    const missingQuotes = new Set<string>()
+    for (const item of items) {
+      if (!item.quotedTweetId) continue
+      const original = onPage.get(item.quotedTweetId)
+      if (original) quotedItemMap.set(original.id, { ...original })
+      else missingQuotes.add(item.quotedTweetId)
+    }
+    const quotedTweetIds = [...missingQuotes]
 
     if (quotedTweetIds.length > 0) {
       // Quotes are Twitter-only (quotedTweetId always references a tweet)
@@ -398,7 +415,6 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
 
       const quotedReadIds = new Set(quotedRead.map((r) => r.bookmarkId))
 
-      const quotedItemMap = new Map<string, FeedItemResponse>()
       for (const qb of quotedBookmarks) {
         quotedItemMap.set(
           qb.id,
@@ -412,12 +428,9 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
           ),
         )
       }
-
-      for (const item of items) {
-        if (item.quotedTweetId && quotedItemMap.has(item.quotedTweetId)) {
-          item.quotedTweet = quotedItemMap.get(item.quotedTweetId)!
-        }
-      }
+    }
+    for (const item of items) {
+      if (item.quotedTweetId) item.quotedTweet = quotedItemMap.get(item.quotedTweetId) ?? null
     }
 
     // Fetch parent tweets for items that are quoted by other bookmarks (Twitter-only)
@@ -429,7 +442,7 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
             .from(bookmarks)
             .where(
               and(
-                eq(bookmarks.userId, userId),
+                mine,
                 eq(bookmarks.platform, 'twitter'),
                 inArray(bookmarks.quotedTweetId, itemIds),
               ),
@@ -535,21 +548,6 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
       }
     }
 
-    // Get global stats
-    const [totalBookmarks, archivedCount, lastSync] = await Promise.all([
-      db.select({ count: count() }).from(bookmarks).where(eq(bookmarks.userId, userId)),
-      db.select({ count: count() }).from(archivedPosts).where(eq(archivedPosts.userId, userId)),
-      db
-        .select({ startedAt: syncLogs.startedAt })
-        .from(syncLogs)
-        .where(and(eq(syncLogs.status, 'completed'), eq(syncLogs.userId, userId)))
-        .orderBy(desc(syncLogs.startedAt))
-        .limit(1),
-    ])
-
-    const totalCount = totalBookmarks[0]?.count || 0
-    const activeCount = totalCount - (archivedCount[0]?.count || 0)
-
     // Track feed metrics
     metrics.feedLoaded(items.length, filter !== 'all' ? filter : undefined)
     if (search) {
@@ -569,17 +567,7 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
     return NextResponse.json({
       // Members who saved each post, by name (signed in: this route needs a session).
       items: withSavers(shown, userId),
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
-      stats: {
-        total: totalCount,
-        active: Math.max(0, activeCount),
-      },
-      lastSyncAt: lastSync[0]?.startedAt || null,
+      ...overview,
     })
   } catch (error) {
     return handleRouteError(error, {

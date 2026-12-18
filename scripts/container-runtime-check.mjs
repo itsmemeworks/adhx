@@ -37,16 +37,12 @@ async function seed() {
   assert.equal(process.getuid(), 1001, 'Runtime must run as the documented non-root UID')
   // Independent decoders: Node bundles its own, Debian serves native media
   // dependencies, and yt-dlp loads its Python wheel. Exercise the shipped image.
-  const [major, minor, patch] = process.versions.node.split('.').map(Number)
+  const [major, minor] = process.versions.node.split('.').map(Number)
   assert.ok(
-    major > 26 || (major === 26 && (minor > 12 || (minor === 12 && patch >= 1))),
-    'Node must include the October 2026 security fixes',
+    major > 26 || (major === 26 && minor >= 15),
+    'Node must include the December 2026 security fixes',
   )
-  const nativeBrotli = execFileSync('dpkg-query', ['-W', '-f=${Version}', 'libbrotli1'], {
-    encoding: 'utf8',
-    timeout: 10_000,
-  }).trim()
-  execFileSync('dpkg', ['--compare-versions', nativeBrotli, 'ge', '1.1.0-2+deb13u1'], {
+  execFileSync('sh', [path.join(import.meta.dirname, 'security/check-debian.sh')], {
     timeout: 10_000,
   })
   const pythonBrotli = execFileSync(

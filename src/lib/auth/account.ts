@@ -1,3 +1,4 @@
+import { notifyInviteChange } from '@/lib/admin/invite-events'
 import crypto from 'crypto'
 import { db, runInTransaction } from '@/lib/db'
 import {
@@ -695,6 +696,7 @@ export async function consumeLoginToken(
     .returning()
     .all()
 
+  if (row) notifyInviteChange()
   // Preserve the historical return payload: callers receive the token row as
   // it looked before consumption (usedAt null), while the stored row is marked.
   return row ? { ...row, usedAt: null } : null

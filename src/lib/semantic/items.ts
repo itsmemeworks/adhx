@@ -18,7 +18,7 @@ import {
 } from '@/lib/db/schema'
 import { buildFeedItem, type FeedItemResponse } from '@/lib/feed/build-item'
 import type { MatchSignal, MatchStrength, SearchHit } from './search'
-import { saversFor, visibleSaveFilter } from '@/lib/people/savers'
+import { ownedSave, saversFor, visibleSaveFilter } from '@/lib/people/savers'
 
 /**
  * Turn search hits into feed-shaped posts.
@@ -79,12 +79,7 @@ export async function loadSearchItems(
       ...(await db
         .select()
         .from(bookmarks)
-        .where(
-          and(
-            eq(bookmarks.userId, viewerUserId),
-            postKeyWhere(bookmarks.platform, bookmarks.id, part),
-          ),
-        )),
+        .where(and(ownedSave(viewerUserId), postKeyWhere(bookmarks.platform, bookmarks.id, part)))),
     )
   }
   for (const row of own) {

@@ -1,3 +1,4 @@
+import { ownedSave } from '@/lib/people/savers'
 import { and, eq } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
 import {
@@ -15,9 +16,7 @@ export function hasSave(userId: string, platform: string, id: string): boolean {
     db
       .select({ id: bookmarks.id })
       .from(bookmarks)
-      .where(
-        and(eq(bookmarks.userId, userId), eq(bookmarks.platform, platform), eq(bookmarks.id, id)),
-      )
+      .where(and(ownedSave(userId), eq(bookmarks.platform, platform), eq(bookmarks.id, id)))
       .limit(1)
       .all().length > 0
   )

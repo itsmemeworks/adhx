@@ -1,6 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { CHECK_INVITES_EVENT, INVITE_COUNTS_EVENT, type InviteCounts } from '../AccountMenu'
 import type { InvitesBoard } from '@/lib/admin/boards/moderation'
 import { SIGN_IN_LINKS_ID } from '@/lib/next-ui/routes'
 import { cn } from '@/lib/utils'
@@ -54,84 +56,261 @@ function lastsFor(ms: number, now = Date.now()): string {
   return `lasts ${mins} more min`
 }
 
+interface ReadyInvite {
+  id: string
+  url: string
+  group: boolean
+  expiresAt: number
+}
+
+function inviteMessage(invite: ReadyInvite) {
+  return [
+    invite.group
+      ? 'Join our ADHX. Open this in Safari or Chrome, pick a name and tap Join. Message me your name here so I know who to let in.'
+      : 'Join me on ADHX. Open this in Safari or Chrome, pick a name and tap Join. This link lets one person straight in. Please keep it to yourself.',
+    invite.url,
+    'Keep using the same browser. Our group can see your saves and notes unless you choose Just for me.',
+  ].join('\n\n')
+}
+
 export function InvitesView({ data }: { data: InvitesBoard }) {
   const { run, busy, error } = useAdminAction()
-  const [made, setMade] = useState<{ url: string; group: boolean } | null>(null)
+  const router = useRouter()
+  // Only this visit can re-copy an original. The server keeps a hash.
+  const [known, setKnown] = useState<Record<string, ReadyInvite>>({})
+  const [active, setActive] = useState<string>()
   const [copied, setCopied] = useState<string | null>(null)
+  const [fallback, setFallback] = useState<string | null>(null)
+  const [canShare, setCanShare] = useState(false)
   const admins = names(data.admins.map(displayName))
+  const made = active ? known[active] : undefined
+  const waiting = data.requests.length
+  const held = data.signIn.links.length
+  useEffect(() => {
+    setCanShare(typeof navigator.share === 'function')
+    const sync = (e: Event) => {
+      const { joins, signIns, changed } = (e as CustomEvent<InviteCounts>).detail
+      if (changed || joins !== waiting || signIns !== held) router.refresh()
+    }
+    window.addEventListener(INVITE_COUNTS_EVENT, sync)
+    return () => window.removeEventListener(INVITE_COUNTS_EVENT, sync)
+  }, [router, waiting, held])
 
-  async function copy(key: string, url: string, group = false) {
-    if (await copyText(url)) {
+  // Only a visible invitations page needs a live connection. An update
+  // asks the account menu to recheck this administrator before refreshing.
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return
+    let stream: EventSource | undefined
+    function connect() {
+      stream?.close()
+      if (document.hidden) return
+      stream = new EventSource('/api/admin/invites/stream')
+      stream.onopen = () => window.dispatchEvent(new CustomEvent(CHECK_INVITES_EVENT))
+      stream.addEventListener('refresh', () => {
+        window.dispatchEvent(new CustomEvent(CHECK_INVITES_EVENT, { detail: true }))
+      })
+    }
+    connect()
+    document.addEventListener('visibilitychange', connect)
+    return () => {
+      stream?.close()
+      document.removeEventListener('visibilitychange', connect)
+    }
+  }, [])
+
+  useEffect(() => {
+    setKnown((previous) => {
+      const entries = Object.entries(previous)
+      const keep = entries.filter(([id]) =>
+        data.links.some((l) => l.id === id && l.state === 'waiting'),
+      )
+      return keep.length === entries.length ? previous : Object.fromEntries(keep)
+    })
+  }, [data.links])
+
+  useEffect(() => {
+    if (!made) return
+    const timer = window.setTimeout(
+      () => {
+        setActive(undefined)
+        router.refresh()
+      },
+      Math.max(made.expiresAt - Date.now(), 0),
+    )
+    return () => window.clearTimeout(timer)
+  }, [made, router])
+
+  async function copy(key: string, value: string) {
+    setFallback(null)
+    if (await copyText(value)) {
       setCopied(key)
       setTimeout(() => setCopied((c) => (c === key ? null : c)), 2000)
     } else {
-      setMade({ url, group })
+      setCopied(null)
+      setFallback(key)
     }
+  }
+
+  async function share(invite: ReadyInvite) {
+    try {
+      await navigator.share({ text: inviteMessage(invite) })
+    } catch (e) {
+      if ((e as Error)?.name !== 'AbortError') setFallback('message')
+    }
+  }
+
+  function ready(res: Record<string, unknown> | null, group: boolean) {
+    if (
+      typeof res?.url !== 'string' ||
+      typeof res.id !== 'string' ||
+      typeof res.expiresAt !== 'string'
+    )
+      return
+    const invite = { id: res.id, url: res.url, group, expiresAt: Date.parse(res.expiresAt) }
+    if (!Number.isFinite(invite.expiresAt)) return
+    setActive(invite.id)
+    setCopied(null)
+    setFallback(null)
+    setKnown((k) => ({ ...k, [invite.id]: invite }))
   }
 
   async function makeLink(group: boolean) {
     const res = await run(group ? 'make-group' : 'make', '/api/invites', {
       body: group ? { group: true } : {},
     })
-    if (res && typeof res.url === 'string') {
-      setMade({ url: res.url, group })
-      await copy(group ? 'made-group' : 'made', res.url, group)
-    }
+    ready(res, group)
   }
 
   async function copyInvite(id: string, group: boolean) {
+    const existing = known[id]
+    if (existing && existing.expiresAt > Date.now()) {
+      setActive(id)
+      await copy(id, existing.url)
+      return
+    }
+    if (
+      !window.confirm(
+        'Replace this link? Everyone who still has the old link will need the new one. The expiry stays the same.',
+      )
+    )
+      return
     const res = await run(`link:${id}`, `/api/invites/${encodeURIComponent(id)}/link`, { body: {} })
-    if (res && typeof res.url === 'string') await copy(id, res.url, group)
+    ready(res, group)
+  }
+
+  async function cancel(id: string) {
+    if (
+      !window.confirm(
+        'Cancel this link? Nobody else can use it. People who have already joined or asked to join keep their place.',
+      )
+    )
+      return
+    const res = await run(`cancel:${id}`, `/api/invites/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+    if (res) {
+      if (id === active) setActive(undefined)
+      setKnown((k) => {
+        const next = { ...k }
+        delete next[id]
+        return next
+      })
+    }
   }
 
   return (
     <>
       <PageTitle
         title="Invites"
-        sub={`Everyone joins with a link, and links last 7 days. An invite link lets one person in; a group link lets up to ${data.groupMaxUses} people from a chat in, each waiting for you.`}
+        sub={`Group links last 7 days. Up to ${data.groupMaxUses} people can ask to join. Check each name with your friend before you let them in. A single invite lets the first person straight in.`}
         right={
           <span className="flex flex-wrap gap-2">
             <button
               type="button"
-              className={BTN}
+              className={PRIMARY_BTN}
               disabled={!!busy}
               onClick={() => void makeLink(true)}
             >
-              {copied === 'made-group' ? 'Link copied' : 'Make a group link'}
+              Make a group link
             </button>
             <button
               type="button"
-              className={PRIMARY_BTN}
+              className={BTN}
               disabled={!!busy}
               onClick={() => void makeLink(false)}
             >
-              {copied === 'made' ? 'Link copied' : 'Make an invite link'}
+              Invite one person
             </button>
           </span>
         }
       />
-      {(made || error) && (
-        <Card accent className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
-          {error ? (
-            <span className="text-nx-danger">{error}</span>
-          ) : (
-            <>
-              <span className="text-nx-ink-soft">
-                {made?.group
-                  ? 'New group link, people who join wait for you:'
-                  : 'New link, works once:'}
-              </span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{made?.url}</span>
-              <button
-                type="button"
-                className={BTN_SM}
-                onClick={() => made && void copy('made-copy', made.url, made.group)}
-              >
-                {copied === 'made-copy' || copied === 'made' || copied === 'made-group'
-                  ? 'Copied'
-                  : 'Copy link'}
+      {error && (
+        <p className="text-nx-danger" role="alert">
+          {error}
+        </p>
+      )}
+      <div role="status" className="empty:hidden xl:hidden">
+        {waiting > 0 && (
+          <a
+            href="#waiting"
+            className="flex min-h-11 items-center justify-between gap-2 rounded-2xl bg-nx-accent/10 px-4 py-2 text-sm font-bold text-nx-accent"
+          >
+            <span>{waiting === 1 ? '1 friend waiting' : `${waiting} friends waiting`}</span>
+            <span>Review ↓</span>
+          </a>
+        )}
+      </div>
+      {made && (
+        <Card accent className="flex min-w-0 flex-col gap-3 px-4 py-4 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong>{made.group ? 'Group link ready' : 'Single invite ready'}</strong>
+            <Chip tone="accent">
+              {made.group ? 'You approve each name' : 'One use · instant access'}
+            </Chip>
+            <span
+              className="text-nx-ink-soft"
+              suppressHydrationWarning
+            >{`Expires ${expiresIn(made.expiresAt)}`}</span>
+          </div>
+          <input
+            className="w-full min-w-0 rounded-xl bg-nx-plate p-3 font-mono text-[13px]"
+            aria-label="New invitation"
+            readOnly
+            value={made.url}
+            onFocus={(e) => e.target.select()}
+          />
+          <span className="text-nx-ink-soft">
+            Save a copy before leaving this page. You can replace it later.
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={PRIMARY_BTN}
+              onClick={() => void copy('message', inviteMessage(made))}
+            >
+              {copied === 'message' ? 'Message copied' : 'Copy message'}
+            </button>
+            <button type="button" className={BTN} onClick={() => void copy(made.id, made.url)}>
+              {copied === made.id ? 'Copied' : 'Copy link'}
+            </button>
+            {canShare && (
+              <button type="button" className={BTN} onClick={() => void share(made)}>
+                Share
               </button>
-            </>
+            )}
+          </div>
+          {fallback === 'message' && (
+            <textarea
+              aria-label="Invitation message"
+              className="w-full rounded-xl bg-nx-plate p-3"
+              rows={7}
+              readOnly
+              value={inviteMessage(made)}
+              onFocus={(e) => e.target.select()}
+            />
+          )}
+          {(fallback === made.id || fallback === 'message') && (
+            <span role="status">Select and copy the text above.</span>
           )}
         </Card>
       )}
@@ -176,7 +355,11 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
             })}
           </div>
         </Card>
-        <Card accent={data.requests.length > 0} className="flex flex-col gap-2.5 px-[18px] py-4">
+        <Card
+          id="waiting"
+          accent={data.requests.length > 0}
+          className="flex scroll-mt-24 flex-col gap-2.5 px-[18px] py-4"
+        >
           <CardHead title="Waiting for you" note={String(data.requests.length)} />
           {data.requests.length ? (
             data.requests.map((r) => (
@@ -184,7 +367,7 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
                 <div className="flex items-center gap-2.5">
                   <WaitingFace />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm font-extrabold">{r.username}</span>
+                    <span className="break-all text-sm font-extrabold">{r.username}</span>
                     <span className="text-xs text-nx-ink-faint" suppressHydrationWarning>
                       {[
                         r.invitedBy
@@ -202,7 +385,7 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
                 <span className="flex gap-2">
                   <button
                     type="button"
-                    className={BTN_SM}
+                    className={cn(BTN_SM, 'min-h-11')}
                     disabled={!!busy}
                     onClick={() =>
                       void run('decline', `/api/people/requests/${encodeURIComponent(r.id)}`, {
@@ -214,7 +397,7 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
                   </button>
                   <button
                     type="button"
-                    className={PRIMARY_SM}
+                    className={cn(PRIMARY_SM, 'min-h-11')}
                     disabled={!!busy}
                     onClick={() =>
                       void run('approve', `/api/people/requests/${encodeURIComponent(r.id)}`, {
@@ -322,24 +505,24 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
                             type="button"
                             className={BTN_SM}
                             disabled={!!busy}
-                            title="Makes a fresh link (the old one stops working)"
+                            title={
+                              known[l.id]
+                                ? 'Copy the same invitation'
+                                : 'Make a fresh link and stop the old one working'
+                            }
                             onClick={() => void copyInvite(l.id, !!l.group)}
                           >
-                            {copied === l.id ? 'Copied' : 'Copy link'}
+                            {known[l.id]
+                              ? copied === l.id
+                                ? 'Copied'
+                                : 'Copy link'
+                              : 'Replace link'}
                           </button>
                           <button
                             type="button"
                             className={BTN_SM}
                             disabled={!!busy}
-                            onClick={() =>
-                              void run(
-                                `cancel:${l.id}`,
-                                `/api/invites/${encodeURIComponent(l.id)}`,
-                                {
-                                  method: 'DELETE',
-                                },
-                              )
-                            }
+                            onClick={() => void cancel(l.id)}
                           >
                             Cancel
                           </button>
@@ -380,12 +563,14 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
           {data.signIn.links.map((s) => (
             <div
               key={s.tokenHash}
-              className="flex items-center gap-2.5 rounded-[14px] bg-nx-plate p-2.5"
+              className="flex flex-wrap items-center gap-2.5 rounded-[14px] bg-nx-plate p-2.5"
             >
               {s.face ? <Face who={s.face} size={32} /> : <WaitingFace size={32} />}
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate text-sm font-extrabold">
-                  {`${s.face ? displayName(s.face) : s.email} asked to sign in`}
+                  {s.intent === 'change'
+                    ? `Confirm email for ${s.email}`
+                    : `${s.face ? displayName(s.face) : s.email} asked to sign in`}
                 </span>
                 <span className="text-xs text-nx-ink-faint" suppressHydrationWarning>
                   {`${agoShort(s.createdAt)} · ${lastsFor(s.expiresAt)}`}
@@ -396,8 +581,23 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
                 className={BTN_SM}
                 onClick={() => void copy(s.tokenHash, s.url)}
               >
-                {copied === s.tokenHash ? 'Copied' : 'Copy link'}
+                {copied === s.tokenHash
+                  ? 'Copied'
+                  : s.intent === 'change'
+                    ? 'Copy confirmation'
+                    : 'Copy link'}
               </button>
+              {fallback === s.tokenHash && (
+                <label className="flex w-full flex-col gap-1 text-xs">
+                  <span>Private link. Copy it only to the person above.</span>
+                  <input
+                    className="w-full rounded-lg bg-nx-bg p-2"
+                    readOnly
+                    value={s.url}
+                    onFocus={(e) => e.target.select()}
+                  />
+                </label>
+              )}
             </div>
           ))}
         </Card>
