@@ -8,6 +8,21 @@ import { E2E_DB_PATH } from './env'
 import { addSessionCookie } from './helpers'
 
 test.use({ storageState: { cookies: [], origins: [] } })
+
+// Do not time Playwright's polling interval or log a URL, ID or private message.
+// Use the same browser clock across both a hard navigation and a client transition.
+const measure = process.env.ADHX_TIMINGS === '1'
+const browserClock = (page: Page) => page.evaluate(() => performance.timeOrigin + performance.now())
+
+async function firstPlay(page: Page, mark: string, start: number) {
+  await page.waitForFunction((name) => performance.getEntriesByName(name, 'mark').length > 0, mark)
+  const end = await page.evaluate((name) => {
+    const [entry] = performance.getEntriesByName(name, 'mark')
+    return performance.timeOrigin + entry.startTime
+  }, mark)
+  return Math.round(end - start)
+}
+
 async function fits(page: Page, label: string) {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
@@ -106,6 +121,28 @@ test('a personal welcome, private delivery and history after watching', async ({
     expect(result.status()).toBe(201)
     const data = await result.json()
     invitation = data.id
+    const timings: Record<string, number> = {}
+    if (measure) {
+      await page.addInitScript(
+        ([first, second]) => {
+          document.addEventListener(
+            'playing',
+            (e) => {
+              if (!(e.target instanceof HTMLVideoElement)) return
+              const src = e.target.currentSrc
+              const name = src.includes('/' + first + '/')
+                ? 'first-pick'
+                : src.includes('/' + second + '/')
+                  ? 'second-pick'
+                  : null
+              if (name && !performance.getEntriesByName(name, 'mark').length) performance.mark(name)
+            },
+            true,
+          )
+        },
+        [ids[1], ids[0]],
+      )
+    }
     await page.goto(data.url)
     await page.getByLabel('Your name').fill(username)
     await page.getByRole('button', { name: /Join/ }).click()
@@ -117,7 +154,7 @@ test('a personal welcome, private delivery and history after watching', async ({
     const startup: string[] = []
     const onStartup = (r: { url(): string }) => startup.push(new URL(r.url()).pathname)
     page.on('request', onStartup)
-    const firstAt = Date.now()
+    const firstAt = measure ? await browserClock(page) : 0
     await enter.click()
     expect(
       (await (await lineup).json()).items.slice(0, 3).map((p: { id: string }) => p.id),
@@ -130,7 +167,7 @@ test('a personal welcome, private delivery and history after watching', async ({
     await expect
       .poll(() => first.evaluate((n) => (n as HTMLVideoElement).readyState))
       .toBeGreaterThanOrEqual(2)
-    if (process.env.ADHX_QA_DIR) console.log('First ready (ms)', Date.now() - firstAt)
+    if (measure) timings.firstPlay = await firstPlay(page, 'first-pick', firstAt)
     page.off('request', onStartup)
     // A client navigation can reuse the invitation's account check. A new
     // document needs one, shared between the shell and the reading settings.
@@ -145,7 +182,7 @@ test('a personal welcome, private delivery and history after watching', async ({
     expect(uiFace).toBe(true)
     await first.evaluate((n) => (n as HTMLVideoElement).pause())
     await fits(page, 'welcome')
-    const swipeAt = Date.now()
+    const swipeAt = measure ? await browserClock(page) : 0
     const pick = page.getByRole('button', { name: 'Play pick 2 of 3' })
     if (hasTouch) await pick.tap()
     else await pick.click()
@@ -158,7 +195,7 @@ test('a personal welcome, private delivery and history after watching', async ({
           .evaluate((n) => (n as HTMLVideoElement).readyState),
       )
       .toBeGreaterThanOrEqual(2)
-    if (process.env.ADHX_QA_DIR) console.log('Second ready (ms)', Date.now() - swipeAt)
+    if (measure) timings.nextPick = await firstPlay(page, 'second-pick', swipeAt)
     const second = page.locator('video[src*="' + ids[0] + '"]').first()
     await expect(second).toBeVisible()
     await second.evaluate((n) => (n as HTMLVideoElement).pause())
@@ -197,7 +234,7 @@ test('a personal welcome, private delivery and history after watching', async ({
     expect(await send.json()).toMatchObject({ sent: [username] })
     const arrival = page.getByRole('button', { name: 'New in Sent to me' })
     await expect(arrival).toBeVisible()
-    if (process.env.ADHX_QA_DIR) console.log('Inbox arrival (ms)', Date.now() - sentAt)
+    if (measure) timings.arrival = Date.now() - sentAt
     const welcome = await page.getByRole('region', { name: 'Your welcome' }).boundingBox()
     const prompt = await arrival.boundingBox()
     if (welcome && prompt) expect(prompt.y).toBeGreaterThanOrEqual(welcome.y + welcome.height - 1)
@@ -248,7 +285,7 @@ test('a personal welcome, private delivery and history after watching', async ({
     await box.press('Enter')
     expect((await (await filtered).json()).items).toHaveLength(1)
     await expect(page.getByText(/This one is for Thursday/).first()).toBeVisible()
-    if (process.env.ADHX_QA_DIR) console.log('Filtered history (ms)', Date.now() - searchAt)
+    if (measure) timings.inboxSearch = Date.now() - searchAt
     await hold()
     await fits(page, 'filtered')
     // With one matching post, a single skip reaches the end. Exercise the
@@ -299,7 +336,14 @@ test('a personal welcome, private delivery and history after watching', async ({
     await page.getByRole('button', { name: 'Save and send to @' + E2E_CURATOR_USERNAME }).click()
     expect((await queued).status()).toBe(202)
     await expect(page.getByText('Queued', { exact: true })).toBeVisible()
-    if (process.env.ADHX_QA_DIR) console.log('Share receipt (ms)', Date.now() - submitAt)
+    if (measure) {
+      timings.queueReceipt = Date.now() - submitAt
+      console.log('Friends timings (ms)', test.info().project.name, JSON.stringify(timings))
+      await test.info().attach('friends-timings.json', {
+        body: JSON.stringify(timings),
+        contentType: 'application/json',
+      })
+    }
     await expect(page.getByText(/Saved privately and sent to/)).toBeVisible({ timeout: 25000 })
     const check = await admin.request.get('/api/feed/blend?mode=sent&q=friday')
     expect((await check.json()).items[0]?.id).toBe(ids[2])

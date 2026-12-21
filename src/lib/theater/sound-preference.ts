@@ -8,26 +8,33 @@ export function parseStoredSoundPreference(value: string | null): boolean | null
   return null
 }
 
-export function readStoredSoundPreference(storage: Storage, key: string): boolean | null {
+// In a restricted webview, even reading the Storage property can throw.
+type SoundStorage = 'localStorage' | 'sessionStorage'
+
+export function readStoredSoundPreference(storage: SoundStorage, key: string): boolean | null {
   try {
-    return parseStoredSoundPreference(storage.getItem(key))
+    return parseStoredSoundPreference(window[storage].getItem(key))
   } catch {
     // Storage may be unavailable in private browsing.
   }
   return null
 }
 
-export function writeStoredSoundPreference(storage: Storage, key: string, soundOn: boolean): void {
+export function writeStoredSoundPreference(
+  storage: SoundStorage,
+  key: string,
+  soundOn: boolean,
+): void {
   try {
-    storage.setItem(key, soundOn ? 'on' : 'off')
+    window[storage].setItem(key, soundOn ? 'on' : 'off')
   } catch {
     // Account persistence still works when browser storage is unavailable.
   }
 }
 
-export function removeStoredSoundPreference(storage: Storage, key: string): void {
+export function removeStoredSoundPreference(storage: SoundStorage, key: string): void {
   try {
-    storage.removeItem(key)
+    window[storage].removeItem(key)
   } catch {
     // Storage may be unavailable in private browsing.
   }

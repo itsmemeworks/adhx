@@ -674,6 +674,8 @@ reactions?: [{ id, saver, emoji?, text?, at }] }`, reconciled after SSE changes
 
 ## The friends feed on the phone
 
+On Android the confirm button stays above the on-screen keyboard. Type a private message with the keyboard open and check that you can still see the recipient and tap **Send privately** without first closing the keyboard. Cancelling before confirmation should leave no delivery. Time a warm share from the share target opening to its return, excluding time spent choosing the recipient and typing.
+
 These captures use test accounts and generated clips on the iOS simulator and Android emulator.
 
 <table>
@@ -703,9 +705,34 @@ These captures use test accounts and generated clips on the iOS simulator and An
   A private-only post offers an independent private save of the original link.
 - Search uses `quick=1` for first results and `canRefine` to decide whether
   to follow up. A later query or page cancels stale results. iPhone prepares
-  the next eligible clip's asset metadata. Android uses one Media3 player and
-  prepares up to 750 ms of the next eligible clip in memory. Both skip
-  private-only media and avoid speculative work on metered connections.
+  the next eligible clip's asset metadata. Android uses one Media3 player.
+  It starts preparing the selected shared clip while the first player surface
+  opens and hands that source straight to playback. After the first frame it
+  can prepare up to 750 ms of one following clip in memory. Both platforms
+  skip private-only media and avoid speculative work on metered connections.
+
+### Checking how fast the friends feed feels
+
+Use two synthetic accounts, three shared clips and one private clip. Aim for
+the first frame, share-sheet return and a new send to appear within one second.
+Aim for a search result within 500 ms and a prepared clip ready as soon as the
+swipe settles. Record the delay from finger lift as well as the time from the
+end of the animation to a new frame. Exclude time spent reading, choosing a
+recipient or typing. A share receipt means the server accepted the job.
+
+Run `ADHX_TIMINGS=1 pnpm exec playwright test e2e/friends-deliveries.spec.ts --repeat-each=3`
+for a local check. Each run prints and attaches five durations in milliseconds.
+First play and next pick use the browser's first `playing` event for each clip.
+Arrival, Sent to me search and queue receipt include the time for the test
+to observe the visible result. Test output omits messages, account IDs and URLs.
+Use the median and note outliers. Keep timings out of pass/fail checks on
+shared runners. The fixture uses a small silent video and a development server.
+
+Before rollout, repeat on physical phones with a release build. Use a fresh
+session on Wi-Fi and mobile data, then repeat while signed in. Check that a
+private delivery stays out of speculative loads and that video requests for
+that delivery fail after withdrawal. Record slow starts separately from
+warm swipes. A simulator or a bandwidth limit cannot reproduce radio behaviour.
 
 The phone side of [`friends-feed.md`](friends-feed.md). Android has all of
 it; on a server without these endpoints (404) the app falls back as noted.

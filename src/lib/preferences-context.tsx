@@ -83,7 +83,7 @@ export function PreferencesProvider({
     const controller = new AbortController()
     async function fetchPreferences() {
       const localSoundOn = readStoredSoundPreference(
-        localStorage,
+        'localStorage',
         THEATER_SOUND_DEFAULT_STORAGE_KEY,
       )
       try {
@@ -100,7 +100,7 @@ export function PreferencesProvider({
           const data = await response.json()
           if (controller.signal.aborted) return
           const soundOn = data.soundOn === 'true'
-          writeStoredSoundPreference(localStorage, THEATER_SOUND_DEFAULT_STORAGE_KEY, soundOn)
+          writeStoredSoundPreference('localStorage', THEATER_SOUND_DEFAULT_STORAGE_KEY, soundOn)
           setPreferences({
             bionicReading: data.bionicReading === 'true',
             bodyFont: (data.bodyFont as BodyFont) || 'ibm-plex',
@@ -142,7 +142,7 @@ export function PreferencesProvider({
         // Publish the interaction immediately so open Theaters follow it.
         // Never write this choice again after the network round-trip: a
         // player action in another tab may be newer by then.
-        writeStoredSoundPreference(localStorage, THEATER_SOUND_CHOICE_STORAGE_KEY, soundOnValue)
+        writeStoredSoundPreference('localStorage', THEATER_SOUND_CHOICE_STORAGE_KEY, soundOnValue)
       }
 
       try {
@@ -157,7 +157,11 @@ export function PreferencesProvider({
           throw new Error('Failed to update preference')
         }
         if (soundOnValue !== null) {
-          writeStoredSoundPreference(localStorage, THEATER_SOUND_DEFAULT_STORAGE_KEY, soundOnValue)
+          writeStoredSoundPreference(
+            'localStorage',
+            THEATER_SOUND_DEFAULT_STORAGE_KEY,
+            soundOnValue,
+          )
         }
       } catch (error) {
         console.error('Failed to update preference:', error)

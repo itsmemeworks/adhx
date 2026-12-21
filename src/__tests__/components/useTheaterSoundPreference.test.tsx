@@ -15,6 +15,42 @@ describe('useTheaterSoundPreference', () => {
     localStorage.clear()
   })
 
+  it('plays and lets the viewer mute when access to both storage objects throws', async () => {
+    const blocked = () => {
+      throw new DOMException('Storage blocked', 'SecurityError')
+    }
+    const local = vi.spyOn(window, 'localStorage', 'get').mockImplementation(blocked)
+    const tab = vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(blocked)
+    try {
+      const { result } = renderHook(() =>
+        useTheaterSoundPreference({ ready: true, soundOnByDefault: true }),
+      )
+      await waitFor(() => expect(result.current[0]).toBe(false))
+      act(() => result.current[1](true))
+      expect(result.current[0]).toBe(true)
+    } finally {
+      tab.mockRestore()
+      local.mockRestore()
+    }
+  })
+
+  it('retains a tab choice when even reading localStorage is denied', async () => {
+    const local = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('Storage blocked', 'SecurityError')
+    })
+    try {
+      sessionStorage.setItem('adhx-theater-sound', 'on')
+      const { result } = renderHook(() =>
+        useTheaterSoundPreference({ ready: true, soundOnByDefault: false }),
+      )
+      await waitFor(() => expect(result.current[0]).toBe(false))
+      act(() => result.current[1](true))
+      expect(sessionStorage.getItem('adhx-theater-sound')).toBe('off')
+    } finally {
+      local.mockRestore()
+    }
+  })
+
   it('uses the account default only when the browser has no explicit sound choice', () => {
     expect(resolveInitialTheaterSound(null, null, true)).toBe(true)
     expect(resolveInitialTheaterSound(null, null, false)).toBe(false)

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -163,11 +165,21 @@ fun ShareSheetScreen(
         AnimatedVisibility(
             visibleState = visible,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = slideInVertically(tween(200)) { it } + fadeIn(tween(160)),
+            exit = slideOutVertically(tween(160)) { it } + fadeOut(tween(130)),
         ) {
             val card = ui.phase == Phase.Saving || ui.phase == Phase.Saved || ui.phase == Phase.AlreadySaved
-            Sheet(frosted = frosted, onDismiss = close, brand = !card) {
+            Sheet(frosted = frosted, onDismiss = close, brand = !card, footer = {
+                if (card || ui.phase == Phase.Offline) {
+                    PrimaryButton(
+                        if (draft.audience == SaveAudience.FRIEND) "Send privately" else "Done",
+                        onClick = confirm,
+                        enabled = draft.ready,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CardInner,
+                    )
+                }
+            }) {
                 when (ui.phase) {
                     Phase.Saving, Phase.Saved, Phase.AlreadySaved, Phase.Offline -> {
                         val saved = ui.post != null
@@ -183,8 +195,6 @@ fun ShareSheetScreen(
                         }
                         SaveAudiencePicker(draft, vm::choose, withNote = true)
                         if (saved && canSend(ui)) SendButton(ui, vm::send)
-                        PrimaryButton(if (draft.audience == SaveAudience.FRIEND) "Send privately" else "Done",
-                            onClick = confirm, enabled = draft.ready, modifier = Modifier.fillMaxWidth(), shape = CardInner)
                         if (saved && ui.server != null && ui.draft == null) {
                             OutlineButton("Open in ADHX", onClick = {
                                 if (vm.finish(null, cancelled = true)) {
@@ -229,7 +239,15 @@ private val CardInner = SquircleShape(SquircleShape.nested(28.dp, 20.dp))
 private val BrandInner = SquircleShape(SquircleShape.nested(28.dp, 18.dp))
 
 @Composable
-private fun Sheet(frosted: Boolean, onDismiss: () -> Unit, brand: Boolean = true, content: @Composable () -> Unit) {
+private fun Sheet(
+    frosted: Boolean,
+    onDismiss: () -> Unit,
+    brand: Boolean,
+    footer: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val pad = if (brand) 18.dp else 20.dp
+    val spacing = Arrangement.spacedBy(if (brand) 14.dp else 16.dp)
     val density = LocalDensity.current
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val dragState = rememberDraggableState { delta -> dragOffset = (dragOffset + delta).coerceAtLeast(0f) }
@@ -238,6 +256,7 @@ private fun Sheet(frosted: Boolean, onDismiss: () -> Unit, brand: Boolean = true
     val glass by animateFloatAsState(if (frosted) 0.8f else 0.94f, label = "glass")
     Column(
         modifier = Modifier
+            .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp)
@@ -263,13 +282,18 @@ private fun Sheet(frosted: Boolean, onDismiss: () -> Unit, brand: Boolean = true
             .border(1.dp, Color.White.copy(alpha = 0.1f), SquircleShape(28.dp))
             // Taps on the sheet itself don't fall through to the dimmed area.
             .pointerInput(Unit) { detectTapGestures { } }
-            .verticalScroll(rememberScrollState())
-            .padding(if (brand) 18.dp else 20.dp),
-        verticalArrangement = Arrangement.spacedBy(if (brand) 14.dp else 16.dp),
+            .padding(pad),
+        verticalArrangement = spacing,
     ) {
-        // The saving and saved card carries the mark beside the poster, as on the boards.
-        if (brand) AdhxBrand(markSize = 24.dp)
-        content()
+        // Reserve space for confirmation even while typing on a small screen.
+        Column(
+            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = spacing,
+        ) {
+            if (brand) AdhxBrand(markSize = 24.dp)
+            content()
+        }
+        footer()
     }
 }
 

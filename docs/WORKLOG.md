@@ -13,7 +13,9 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 - Sent to me keeps searchable history after a skip and stable pagination if a send is withdrawn. Foreground streams wake the recipient. Weekly highlights chooses up to seven shared posts on demand.
 - Defer optional fonts and tab prefetching during playback. Share the account check, reuse first-page feed work, return quick search matches and prepare one eligible next clip. Regression tests cover permissions, withdrawal, recovery, filters and first play.
 - Linux WebKit exposed a blocked search after the last delivery. Keep search on the end screen, pause on a final skip and restart the player for a one-post replay.
-- Verified with synthetic accounts on Chromium, mobile WebKit, an iPhone simulator and an Android emulator. Physical devices and remote latency remain to check before rollout.
+- Watch it anyway no longer repeats a failed save. Ask again before saving a preview, including when browser storage is blocked.
+- Keep Android confirmation above the keyboard, shorten the player transition and prepare the selected shared clip as the player starts.
+- Verified with synthetic accounts on Chromium, mobile WebKit, an iPhone simulator, an Android emulator and a Samsung handset. Check a physical iPhone and real mobile data before rollout.
 
 ## 2026-12-18 · Invitations and the first phone connection
 

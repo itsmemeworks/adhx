@@ -53,6 +53,7 @@ import {
   clock,
   dwellSeconds,
   insertAfter,
+  placePaste,
   nextIndex,
   playHref,
   prevIndex,
@@ -126,6 +127,26 @@ afterEach(() => {
 })
 
 describe('theater queue', () => {
+  it('keeps the current preview in place on save, including the last post', () => {
+    const preview = { ...v3, fromSource: true }
+    const saved = { ...v3, saved: true, post: { ...v3.post, isPrivate: true } }
+    const placed = placePaste([p2, preview], 1, saved)
+    expect(placed.index).toBe(1)
+    expect(placed.items).toEqual([p2, { ...saved, fromSource: true }])
+    expect(preview.saved).toBe(false)
+  })
+
+  it('returns to the right earlier post instead of opening its successor', () => {
+    const placed = placePaste([v3, p2, v1], 2, { ...v3, saved: true })
+    expect(placed.index).toBe(0)
+    expect(placed.items).toEqual([{ ...v3, saved: true }, p2, v1])
+  })
+
+  it('places a save once at the next position or starts an empty queue', () => {
+    expect(placePaste([], 0, v1)).toEqual({ items: [v1], index: 0 })
+    expect(placePaste([p2, v3, v1], 0, v1)).toEqual({ items: [p2, v1, v3], index: 1 })
+  })
+
   it('reads and writes play links, rejecting junk', () => {
     expect(
       playHref(
@@ -319,6 +340,20 @@ describe('TheaterV2', () => {
         : answer(url, init),
     )
   }
+
+  it('keeps the original open when ownership arrives late, but closes it for a new preview', async () => {
+    const preview = { ...source, shared: true }
+    const view = render(<TheaterV2 source={preview} lead={v3} />)
+    const original = { name: 'The original post on X' }
+    fireEvent.click(await screen.findByRole('button', original))
+    const sheet = screen.getByRole('dialog', original)
+    view.rerender(<TheaterV2 source={preview} lead={{ ...v3, saved: true }} />)
+    expect(screen.getByRole('dialog', original)).toBe(sheet)
+    expect(screen.getByRole('button', { name: 'Saved. Add to a channel' })).toBeInTheDocument()
+    view.rerender(<TheaterV2 source={preview} lead={v1} />)
+    expect(screen.queryByRole('dialog', original)).toBeNull()
+    expect(screen.getByTestId('stage')).toHaveTextContent('1')
+  })
 
   it('notifies the media player after a manual save succeeds', async () => {
     signedIn()

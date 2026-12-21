@@ -40,7 +40,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -248,7 +250,7 @@ fun PlayerScreen(
     val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))) { posts.size + if (end != null) 1 else 0 }
     // With animations off (Remove animations), pages jump instead of sliding.
     val still = rememberReducedMotion()
-    suspend fun goTo(page: Int) = if (still) pager.scrollToPage(page) else pager.animateScrollToPage(page)
+    suspend fun goTo(page: Int) = if (still) pager.scrollToPage(page) else pager.animateScrollToPage(page, animationSpec = tween(140))
     // Sound and Fit video are remembered on the phone: once sound is on, every
     // video plays with it until it's turned off (Settings shows the same switch).
     val prefs = SettingsPrefs.get(context)
@@ -266,7 +268,10 @@ fun PlayerScreen(
     var sharing by remember { mutableStateOf<String?>(null) }
     var shareProgress by remember { mutableStateOf<Float?>(null) }
     var clips by remember { mutableStateOf<ClipPlayer?>(null) }
-    val player = clips?.player
+    // Effects from the initial, playerless composition must not clear a source
+    // prepared by ON_START before the associated player is on screen.
+    val activeClips = clips
+    val player = activeClips?.player
     val playback = remember { Playback() }
     // Picking up where you left off (board 14.2): the post the player has, and a spot it offers.
     val credential = ConnectionStore.get(context).current()
@@ -340,13 +345,22 @@ fun PlayerScreen(
         p.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.let { resume.leave(key, p.currentPosition, it) }
     }
 
+    val settled = pager.settledPage
+    val current = posts.getOrNull(settled)
+    val firstVisible by rememberUpdatedState(current)
     // While the app can be seen (full screen or as a small window): the
     // decoder is let go once it can't.
     DisposableEffect(lifecycle, credential?.server, credential?.key) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
-                    if (clips == null) clips = ClipPlayer(context)
+                    if (clips == null) {
+                        // Use the wait for the first player surface to start the selected
+                        // clip. The normal selection below consumes this same source.
+                        clips = ClipPlayer(context).also {
+                            it.warm(warmableClip(server, firstVisible), pager.settledPage)
+                        }
+                    }
                     // Counts left from last time (or from before a restart).
                     watch.flush()
                 }
@@ -368,8 +382,6 @@ fun PlayerScreen(
         }
     }
 
-    val settled = pager.settledPage
-    val current = posts.getOrNull(settled)
     // Only playing media turns sideways: a video, a sound or photos, with nothing over them
     // (sheets, the picker and the reader keep the phone upright). Words and the end page stay upright.
     MayTurn(current != null && (PostKind.plays(current.kind) || current.kind == PostKind.PHOTO))
@@ -540,7 +552,7 @@ fun PlayerScreen(
             watch.begin(null)
             resumeOffer = null
             p.stop()
-            clips?.select(null, settled)
+            activeClips?.select(null, settled)
             return@LaunchedEffect
         }
         // The same post again (Try again, or back in the app): carry on. A new one
@@ -553,7 +565,7 @@ fun PlayerScreen(
             !samePost -> key?.let { resume.spot(it) }
             else -> null
         }
-        clips?.select(mediaUrl, settled)
+        activeClips?.select(mediaUrl, settled)
         p.prepare()
         val carryOn = from ?: wasAt.takeIf { samePost && resumeOffer == null }
         if (carryOn != null && carryOn > 1000) p.seekTo(carryOn)
@@ -623,10 +635,10 @@ fun PlayerScreen(
     val ahead = if (playingNow && playback.ready && playback.drawn && !overVideo &&
         !repeat && !inPip && resumeOffer == null && playingKey == current?.key)
         nextClip(server, current, posts.getOrNull(settled + 1)) else null
-    LaunchedEffect(clips, ahead, settled) {
+    LaunchedEffect(activeClips, ahead, settled) {
         // Wait for the first frame, and don't spend bandwidth while flicking through.
         if (ahead != null) delay(200)
-        clips?.warm(ahead, settled + 1)
+        activeClips?.warm(ahead, settled + 1)
     }
     DisposableEffect(pip, video?.key, playingNow, inPip, posts.size) {
         pip?.offer(
@@ -746,6 +758,11 @@ fun PlayerScreen(
     ) {
         VerticalPager(
             state = pager,
+            // Selection and playback start when the pager settles. Keep the final snap short.
+            flingBehavior = PagerDefaults.flingBehavior(
+                state = pager,
+                snapAnimationSpec = tween(if (still) 0 else 64),
+            ),
             beyondViewportPageCount = 1,
             key = { posts.getOrNull(it)?.key ?: it },
             modifier = Modifier.fillMaxSize(),

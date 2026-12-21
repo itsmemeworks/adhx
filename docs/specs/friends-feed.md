@@ -34,6 +34,8 @@ ADHX is a private feed of the best of every social network, picked by your close
 4. On an owned save, request `?platform=…&id=…&direct=1` to see `privateSend` and each recipient’s `direct` state. Confirm `{platform,id,to:[username],direct:true,note?}` for one recipient. Use `revoke:true` to remove that grant. Normal sends retain their existing limits. The sender's note, tags and activity stay private. Direct-only cards expose no group reaction or reshare controls.
 5. A delivery never satisfies `visibleSave`, `ownedSave` or a channel query. `liveDelivery` checks a specific recipient, sender, source and moderation. `directOnly` files recheck the grant even with a phone file token. Deleting the source removes its grants. Making a welcome clip private withdraws that pick. A later public copy cannot expose the original private message or the recipient's private view.
 
+On the web, **Watch it anyway** after a failed paste opens a preview without saving again. Choosing Save on that preview starts a fresh audience choice and uses a new request ID. Saving while reading New, Sent to me or Weekly highlights must not insert an unrelated post into those feeds.
+
 Seen receipts carry the newest displayed send time in `sentThrough` (epoch ms). A regular view uses zero. An outbox retry only acknowledges sends through that time. Legacy clients that omit this field keep the original post-wide behaviour. Keep `privateView` on a private receipt, including when retrying after withdrawal.
 
 ## Shared helpers (server)

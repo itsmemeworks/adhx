@@ -22,6 +22,15 @@ class NextClipTest {
             assertNull(nextClip(server, clip, next.copy(media = listOf(PhoneMedia("video", url)))))
     }
 
+    @Test fun firstSurfaceCanPrepareOnlyAnEligibleVideo() {
+        assertEquals(server + file, warmableClip(server, next))
+        assertNull(warmableClip(server, null))
+        assertNull(warmableClip(server, next.copy(directOnly = true)))
+        assertNull(warmableClip(server, next.copy(isPrivate = true)))
+        assertNull(warmableClip(server, next.copy(kind = PostKind.PHOTO)))
+        assertNull(warmableClip(server, next.copy(media = listOf(PhoneMedia("video", "https://other.example$file")))))
+    }
+
     @Test fun privateItemsNeverTriggerPreparation() {
         assertNull(nextClip(server, clip, next.copy(directOnly = true)))
         assertNull(nextClip(server, clip, next.copy(isPrivate = true)))

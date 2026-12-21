@@ -74,7 +74,12 @@ function Resolved({
   const { me, loading } = useAuthMe()
   const userId = !loading && me?.authenticated ? me.user?.id : null
   const key = item ? `${item.platform || 'twitter'}:${item.bookmarkId}` : null
-  const [owned, setOwned] = useState<{ key: string; userId: string; tags: string[] } | null>(null)
+  const [owned, setOwned] = useState<{
+    key: string
+    userId: string
+    tags: string[]
+    isPrivate: boolean
+  } | null>(null)
   useEffect(() => {
     if (!item?.bookmarkId || !key || !userId) return
     const controller = new AbortController()
@@ -93,7 +98,7 @@ function Resolved({
         const data = (await response.json()) as { items?: FeedItem[] }
         if (controller.signal.aborted) return
         const saved = data.items?.find((post) => `${post.platform || 'twitter'}:${post.id}` === key)
-        setOwned(saved ? { key, userId, tags: saved.tags } : null)
+        setOwned(saved ? { key, userId, tags: saved.tags, isPrivate: !!saved.isPrivate } : null)
       })
       .catch(() => {})
     return () => controller.abort()
@@ -102,7 +107,10 @@ function Resolved({
   const lead = useMemo<SearchResultItem | null>(() => {
     if (!item) return null
     const post = theaterItemToFeedItem(item)
-    if (saved && owned) post.tags = owned.tags
+    if (saved && owned) {
+      post.tags = owned.tags
+      post.isPrivate = owned.isPrivate
+    }
     return { post, saved, matched: [], stage: item }
   }, [item, saved, owned])
   useSaveOnOpen(item, lead)
@@ -122,6 +130,13 @@ function useSaveOnOpen(item: TheaterItem | null, lead: SearchResultItem | null) 
   useEffect(() => {
     if (!item || !lead || loading || done.current) return
     const params = new URLSearchParams(window.location.search)
+    // Watching after a failed save isn't permission to retry with the
+    // account default. Keep the flag across refreshes and sign-in changes.
+    if (params.get('watch') === '1') {
+      done.current = true
+      consumePreviewOpenIntent()
+      return
+    }
     const saveIntentOnLoad = params.get('save') === '1'
     const authenticated = !!me?.authenticated
     const ctx = readSharedOpenContext()

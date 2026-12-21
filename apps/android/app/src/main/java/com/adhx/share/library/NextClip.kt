@@ -18,10 +18,15 @@ import com.adhx.share.net.ServerAuthInterceptor
 
 /** Never speculate past an intervening post, outside this ADHX, or on a private file. */
 internal fun nextClip(server: String, current: PhonePost?, next: PhonePost?): String? {
-    if (current == null || next == null || current.key == next.key ||
-        current.kind != PostKind.VIDEO || next.kind != PostKind.VIDEO ||
-        current.isPrivate || current.directOnly || next.isPrivate || next.directOnly) return null
-    val url = next.media.firstOrNull()?.url?.let { AdhxApi.resolve(server, it) } ?: return null
+    if (current == null || current.key == next?.key || current.kind != PostKind.VIDEO ||
+        current.isPrivate || current.directOnly) return null
+    return warmableClip(server, next)
+}
+
+/** Only a shared, retained video on this ADHX may be prepared early. */
+internal fun warmableClip(server: String, post: PhonePost?): String? {
+    if (post == null || post.kind != PostKind.VIDEO || post.isPrivate || post.directOnly) return null
+    val url = post.media.firstOrNull()?.url?.let { AdhxApi.resolve(server, it) } ?: return null
     return url.takeIf { ServerAuthInterceptor.sameServer(it, server) &&
         it.encodedPath.startsWith("/api/files/") }?.toString()
 }

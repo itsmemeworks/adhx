@@ -13,8 +13,8 @@ import { PasteToast } from '../loader'
 import { useBusyLogo } from '../logo-busy'
 
 /**
- * Paste a post link anywhere (outside a text field) — or tap Paste — and it
- * queued with the chosen audience. Leave as soon as it’s accepted. A
+ * Paste a post link outside a text field or tap Paste, then choose who can
+ * see the save. Leave as soon as the queue accepts it. A
  * bounded receipt check offers to play it if you’re still here.
  */
 
@@ -275,7 +275,7 @@ export function usePasteToSave({
                 </span>
                 <button
                   type="button"
-                  onClick={() => toast.watchPath && navigateToAppPath(toast.watchPath)}
+                  onClick={() => toast.watchPath && navigateToAppPath(toast.watchPath, 'watch')}
                   className="h-9 shrink-0 rounded-[8px] bg-nx-accent px-3.5 text-[13px] font-extrabold text-black"
                 >
                   Watch it anyway
@@ -289,7 +289,7 @@ export function usePasteToSave({
     </div>
   )
 
-  return { toast: node, pasteFromClipboard, save: (url: string) => void save(url) }
+  return { toast: node, pasteFromClipboard, save }
 }
 
 /**

@@ -92,6 +92,7 @@ import {
   clock,
   dwellSeconds,
   insertAfter,
+  placePaste,
   isVideoItem,
   nextIndex,
   prevIndex,
@@ -101,6 +102,7 @@ import {
   feedPlayHref,
   feedUrl,
   friendPlayHref,
+  recentPlayHref,
   isChannelSource,
   queuePosition,
   queueUrl,
@@ -558,8 +560,16 @@ export function TheaterV2({
     }
   }, [source.moment])
 
-  // ——— Load the queue from the search this session came from ———
+  // The ownership lookup can finish while the original is open or after
+  // moving on. Update that post without resetting the panel or the queue.
+  const previewKey = useRef<string | null>(null)
   useEffect(() => {
+    const key = source.shared && lead ? resultKey(lead) : null
+    if (key && lead && previewKey.current === key) {
+      setItems((list) => list.map((item) => (resultKey(item) === key ? lead : item)))
+      return
+    }
+    previewKey.current = key
     const epoch = ++pageEpoch.current
     setPanel(null)
     feedCursor.current = null
@@ -1343,9 +1353,13 @@ export function TheaterV2({
     if (i !== null) goTo(i)
   }, [isVideo, video.progress, items, index, videosOnly, goTo])
 
-  // Paste a link while watching: it's saved and plays next.
+  // A repeat paste can refer to this post or one we have already seen.
   const paste = usePasteToSave({
     onSaved: (post) => {
+      // These feeds own their membership and order. Offer Play in the receipt
+      // without inserting an unrelated save or displacing a private delivery.
+      if (finite || source.feed === 'new' || directOnly) return
+      const epoch = pageEpoch.current
       const params = new URLSearchParams({
         id: post.id,
         idPlatform: post.platform,
@@ -1355,17 +1369,23 @@ export function TheaterV2({
         .then((r) => (r.ok ? (r.json() as Promise<{ items: FeedItem[] }>) : { items: [] }))
         .then(({ items: found }) => {
           const [post0] = found
-          if (!post0) return
+          if (!post0 || epoch !== pageEpoch.current) return
           const pasted: SearchResultItem = { post: post0, saved: true, matched: [] }
+          if (resultKey(pasted) !== post.key) return
           const at = indexRef.current
-          const wasEmpty = itemsRef.current.length === 0
-          replaceItems(insertAfter(itemsRef.current, at, [pasted]))
+          const list = itemsRef.current
+          const next = placePaste(list, at, pasted)
           setSavedNow((s) => new Set(s).add(post.key))
-          goTo(wasEmpty ? 0 : at + 1)
+          setPrivateNow((m) => new Map(m).set(post.key, !!post0.isPrivate))
+          replaceItems(next.items)
+          if (!list.length || next.index !== at) goTo(next.index)
         })
         .catch(() => {})
     },
-    savedAction: () => ({ label: 'Add to channel', onClick: () => void save() }),
+    savedAction: (post) =>
+      post.key === currentKey && saved
+        ? { label: 'Add to channel', onClick: () => void save() }
+        : { label: 'Play', onClick: () => router.push(recentPlayHref(post.key)) },
   })
 
   const moreLikeThis = useCallback(async (): Promise<boolean> => {
@@ -1658,7 +1678,18 @@ export function TheaterV2({
   /** Save (if needed) and open "add to a channel". */
   const save = useCallback(
     async (choice?: Audience) => {
-      if (!saved && !choice && member && !directOnly && !source.shared) {
+      if (!saved && !choice && member && !directOnly) {
+        if (source.shared && current?.stage) {
+          const url = sourceUrl(
+            current.post.platform ?? 'twitter',
+            current.post.author,
+            current.post.id,
+            kind === 'photo' ? 'photo' : null,
+          )
+          if (url) paste.save(url)
+          else flash('This post is no longer available.')
+          return
+        }
         setPanel('audience')
         return
       }
@@ -1690,7 +1721,19 @@ export function TheaterV2({
           .catch(() => setChannels([]))
       }
     },
-    [ensureSaved, channels, member, saved, directOnly, currentKey, source.shared],
+    [
+      ensureSaved,
+      channels,
+      member,
+      saved,
+      directOnly,
+      currentKey,
+      source.shared,
+      current,
+      kind,
+      paste.save,
+      flash,
+    ],
   )
 
   const currentTags = useMemo(
