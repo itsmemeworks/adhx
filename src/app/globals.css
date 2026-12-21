@@ -72,25 +72,24 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-family: var(--reading-face, var(--font-inter)), sans-serif;
   }
 
-  /* Body font selection - applied via FontProvider */
+  /* Body font selection applied via FontProvider. Inter is the fallback. */
   html.font-ibm-plex body {
-    font-family: var(--font-ibm-plex), sans-serif;
-  }
-  html.font-inter body {
-    font-family: var(--font-inter), sans-serif;
+    --reading-face: var(--font-ibm-plex);
   }
   html.font-lexend body {
-    font-family: var(--font-lexend), sans-serif;
+    --reading-face: var(--font-lexend);
   }
   html.font-atkinson body {
-    font-family: var(--font-atkinson), sans-serif;
+    --reading-face: var(--font-atkinson);
   }
 
-  /* Default to Inter */
-  html:not(.font-ibm-plex):not(.font-lexend):not(.font-atkinson) body {
-    font-family: var(--font-inter), sans-serif;
+  /* The post, quote and article stages apply the chosen reading face to
+   * their own text. A video only needs the UI font for the page shell. */
+  body:has(> [data-playback]) {
+    @apply font-nx-sans;
   }
 }
 

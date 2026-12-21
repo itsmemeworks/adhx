@@ -76,10 +76,12 @@ export async function posterFrame(
   durationMs: number | null,
   out: string,
 ): Promise<string | null> {
-  const bin = await ffmpegPath()
   let best: { path: string; light: number } | null = null
   const tried: string[] = []
   try {
+    // A missing decoder should take the same first-frame fallback as an
+    // unreadable video. In particular a thumbnail GET must not return 500.
+    const bin = await ffmpegPath()
     for (const [i, at] of posterTimes(durationMs).entries()) {
       const candidate = `${out}.${i}.jpg`
       tried.push(candidate)

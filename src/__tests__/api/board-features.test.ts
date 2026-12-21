@@ -110,6 +110,7 @@ type Reason = {
 }
 type Item = {
   id: string
+  media: { thumbnailUrl: string }[] | null
   why: string
   whyReasons: Reason[]
   savers: { username: string; note?: string }[]
@@ -218,6 +219,83 @@ describe('send straight to your people', () => {
     expect(sent.status).toBe(404)
     expect(sent.body.code).toBe('not_found')
     expect(testInstance.db.select().from(schema.postSends).all()).toHaveLength(0)
+  })
+
+  it('keeps a shared clip and sends privately in one transaction without copying a personal note or tags', async () => {
+    viewer = BEN
+    save(ANA, 'picked', 1, { note: 'my note', rawJson: 'debug', summary: 'my summary' })
+    testInstance.db
+      .insert(schema.bookmarkMedia)
+      .values({
+        id: 'picked_v',
+        userId: ANA,
+        platform: 'twitter',
+        bookmarkId: 'picked',
+        mediaType: 'video',
+        originalUrl: 'https://example.org/picked',
+      })
+      .run()
+    testInstance.db
+      .insert(schema.bookmarkTags)
+      .values({
+        userId: ANA,
+        platform: 'twitter',
+        bookmarkId: 'picked',
+        tag: 'mine',
+        createdAt: new Date().toISOString(),
+      })
+      .run()
+    const intent = {
+      keep: true,
+      platform: 'twitter',
+      id: 'picked',
+      private: true,
+      to: 'jo',
+      message: 'meet here',
+    }
+    expect((await send({ ...intent, id: 'secret' })).status).toBe(404)
+    expect((await send({ ...intent, private: false })).status).toBe(400)
+    expect((await send({ ...intent, to: 'mum' })).status).toBe(404)
+    expect((await send(intent)).body).toEqual({
+      saved: true,
+      sent: true,
+      private: true,
+      alreadySaved: false,
+    })
+    expect((await send(intent)).body).toMatchObject({
+      saved: true,
+      sent: false,
+      alreadySaved: true,
+    })
+    expect(
+      (await send({ keep: true, platform: 'twitter', id: 'picked', private: false })).status,
+    ).toBe(409)
+    const own = testInstance.db
+      .select()
+      .from(schema.bookmarks)
+      .all()
+      .filter((r) => r.userId === BEN)
+    expect(own).toMatchObject([
+      { isPrivate: true, id: 'picked', note: null, rawJson: null, summary: null },
+    ])
+    expect(
+      testInstance.db
+        .select()
+        .from(schema.bookmarkTags)
+        .all()
+        .filter((r) => r.userId === BEN),
+    ).toEqual([])
+    expect(
+      testInstance.db
+        .select()
+        .from(schema.bookmarkMedia)
+        .all()
+        .filter((r) => r.userId === BEN),
+    ).toMatchObject([{ id: 'picked_v' }])
+    expect(testInstance.db.select().from(schema.postSends).all()).toMatchObject([
+      { fromUserId: BEN, toUserId: JO, direct: true, note: 'meet here' },
+    ])
+    expect(testInstance.db.select().from(schema.activity).all()).toEqual([])
   })
 
   it('never sends your own private-only post, and says so', async () => {
@@ -332,6 +410,7 @@ describe('send straight to your people', () => {
       kind: 'sent',
       text: 'Pete sent you this',
       username: 'pete',
+      at: expect.any(Number),
     })
   })
 
@@ -860,5 +939,365 @@ describe('keep a From everyone channel', () => {
       json('/api/app/channels/group/nope/keep', 'DELETE', undefined, auth),
     )
     expect(missing.status).toBe(404)
+  })
+})
+
+describe('one person, a personal welcome and a permanent inbox', () => {
+  const platform = 'twitter'
+  function clip(id: string, isPrivate = false, owner = PETE) {
+    save(owner, id, 600, {
+      isPrivate,
+      category: 'video',
+      note: 'owner-only words',
+      summary: 'hidden summary',
+      text: 'lob off the glass',
+    })
+    testInstance.db
+      .insert(schema.bookmarkMedia)
+      .values({
+        userId: owner,
+        bookmarkId: id,
+        id: owner + '_' + id,
+        platform,
+        mediaType: 'video',
+        originalUrl: 'https://example.org/signed-source',
+      })
+      .run()
+    testInstance.db
+      .insert(schema.bookmarkTags)
+      .values({ userId: owner, bookmarkId: id, tag: 'surprise-party' })
+      .run()
+  }
+  async function inbox(user: string, q = '', limit = 20, cursor: string | null = null) {
+    const { blendPage } = await import('@/lib/feed/blend-db')
+    return blendPage(user, 'sent', { limit, query: q, cursor })
+  }
+  beforeEach(() => {
+    viewer = PETE
+    vi.stubEnv('SESSION_SECRET', 'session-for-adhx-privacy-tests-only')
+    testInstance.sqlite.prepare("UPDATE users SET role='admin' WHERE id=?").run(PETE)
+  })
+
+  it('ignores late receipts for older deliveries of the same post, including a normal view before a send', async () => {
+    const { sendPost, inboxDeliveries } = await import('@/lib/sends/sends')
+    const { markSeen, parseViewBody } = await import('@/lib/feed/views')
+    const ref = { platform, id: 'again' }
+    clip(ref.id)
+    const at = Date.now() - 10000
+    const body = { ...ref, to: ['ana'], note: null }
+    sendPost(PETE, body, new Date(at))
+    sendPost(JO, body, new Date(at + 1))
+    const read = (...times: number[]) => {
+      const parsed = parseViewBody({ posts: times.map((sentThrough) => ({ ...ref, sentThrough })) })
+      if ('error' in parsed) throw new Error(parsed.error)
+      markSeen(ANA, parsed.posts)
+    }
+    read(0)
+    expect(inboxDeliveries(ANA)).toHaveLength(2)
+    read(at)
+    expect(inboxDeliveries(ANA)).toHaveLength(1)
+    read(at + 1, at)
+    expect(inboxDeliveries(ANA)).toHaveLength(0)
+    expect((await inbox(ANA)).items[0].whyReasons.map((r) => r.at)).toEqual([at + 1, at])
+    expect(parseViewBody({ posts: [{ ...ref, sentThrough: -1 }] })).toHaveProperty('error')
+  })
+
+  it('grants only the chosen person access, without turning them into a saver or revealing owner metadata', async () => {
+    const { mayPlayPrivate, ownsSave, validFileToken } = await import('@/lib/keep/file-access')
+    const { loadSearchItems } = await import('@/lib/semantic/items')
+    const { keysToHits } = await import('@/lib/channels/channels')
+    const { inboxDeliveries, inboxSnapshot } = await import('@/lib/sends/sends')
+    const { GET } = await import('@/app/api/posts/send/route')
+    clip('safe', true)
+    testInstance.db
+      .insert(schema.bookmarkMedia)
+      .values({
+        userId: PETE,
+        bookmarkId: 'safe',
+        id: PETE + '_another',
+        platform,
+        mediaType: 'video',
+        originalUrl: 'https://example.org/signed-source-2',
+        previewUrl: 'https://example.org/signed-source-poster',
+      })
+      .run()
+    const req = { platform, id: 'safe', to: ['ana'], direct: true, note: 'try this on Sunday' }
+    const options = await (
+      await GET(json('/api/posts/send?platform=twitter&id=safe&direct=1', 'GET'))
+    ).json()
+    expect(options).toMatchObject({ sendable: true, privateSend: true })
+    expect(options.people.map((p: { username: string }) => p.username)).not.toContain('mum')
+    expect((await send({ ...req, to: ['ana', 'jo'] })).status).toBe(400)
+    expect((await send({ ...req, to: ['mum'] })).body.sent).toEqual([])
+    expect((await send({ ...req, to: ['pete'] })).body.sent).toEqual([])
+    expect((await send(req)).body.sent).toEqual(['ana'])
+    expect((await send(req)).body.skipped[0].reason).toBe('sent')
+    expect(inboxDeliveries(ANA)).toHaveLength(1)
+    const before = inboxSnapshot(ANA).inboxVersion
+    const other = inboxSnapshot(JO)
+    expect(inboxDeliveries(JO)).toEqual([])
+    expect(mayPlayPrivate(ANA, platform, 'safe')).toBe(true)
+    expect(mayPlayPrivate(JO, platform, 'safe')).toBe(false)
+    expect(mayPlayPrivate(ANA, 'instagram', 'safe')).toBe(false)
+    expect(ownsSave(ANA, platform, 'safe')).toBe(false)
+    expect(await loadSearchItems(keysToHits(['twitter:safe']), ANA)).toEqual([])
+    viewer = ANA
+    expect((await send({ ...req, to: ['jo'] })).status).toBe(404)
+    const items = await newFeed()
+    expect(items[0]).toMatchObject({
+      id: 'safe',
+      directOnly: true,
+      savers: [],
+      tags: [],
+      whyReasons: [{ kind: 'sent', username: 'pete', direct: true, note: req.note }],
+    })
+    expect(JSON.stringify(items)).not.toMatch(
+      /owner-only|surprise-party|signed-source|u_pete|hidden summary/,
+    )
+    expect(items[0].media?.[1].thumbnailUrl).toMatch(/^\/api\/files\/twitter\/safe\/poster\?/)
+    const phone = createAccessKey(ANA, 'test', 'phone')!
+    const { GET: phoneFeed } = await import('@/app/api/app/feed/route')
+    const fromPhone = await phoneFeed(
+      json('/api/app/feed?mode=sent&q=sunday', 'GET', undefined, {
+        authorization: 'Bearer ' + phone.key,
+      }),
+    )
+    const card = (await fromPhone.json()).items[0]
+    expect(card).toMatchObject({ directOnly: true, id: 'safe', savers: [] })
+    expect(card.media[1].posterUrl).toContain('/api/files/twitter/safe/poster?')
+    expect(JSON.stringify(card)).not.toContain('signed-source')
+    const token = new URL(card.media[0].url, BASE).searchParams.get('k')
+    expect(validFileToken(platform, 'safe', token)).toBe(true)
+    const { markSeen } = await import('@/lib/feed/views')
+    markSeen(ANA, [req])
+    expect(await newFeed()).toEqual([])
+    expect(inboxDeliveries(ANA)).toEqual([])
+    expect(inboxSnapshot(ANA).inboxVersion).toBe(before)
+    for (const query of ['@pete', 'sunday', 'GLASS'])
+      expect((await inbox(ANA, query)).total).toBe(1)
+    for (const query of ['owner-only', 'surprise', 'signed-source'])
+      expect((await inbox(ANA, query)).total).toBe(0)
+    expect((await inbox(BEN)).total).toBe(0)
+    viewer = PETE
+    expect((await send({ ...req, revoke: true })).body.sent).toEqual(['ana'])
+    expect(inboxSnapshot(ANA)).toEqual({ inbox: [], inboxVersion: before + 1 })
+    expect(inboxSnapshot(JO)).toEqual(other)
+    expect(validFileToken(platform, 'safe', token)).toBe(false)
+    expect(mayPlayPrivate(ANA, platform, 'safe')).toBe(false)
+    expect((await inbox(ANA)).total).toBe(0)
+    const { onAPost } = await import('@/lib/people/on-a-post')
+    clip('safe', false, JO)
+    markSeen(ANA, [req])
+    markSeen(BEN, [{ ...req, privateView: true }]) // offline receipt after withdrawal
+    markSeen(JO, [req])
+    expect(onAPost(PETE, platform, 'safe')?.watched.map((w) => w.username)).toEqual(['jo'])
+  })
+
+  it('does not restore private access after deleting and saving again, and rechecks bans and moderation', async () => {
+    const { mayPlayPrivate } = await import('@/lib/keep/file-access')
+    clip('removed', true)
+    const req = { platform, id: 'removed', to: ['ana'], direct: true }
+    await send(req)
+    const sqlite = testInstance.sqlite
+    sqlite.prepare("UPDATE users SET approval='pending' WHERE id=?").run(PETE)
+    expect((await inbox(ANA)).total).toBe(0)
+    sqlite.prepare("UPDATE users SET approval='approved' WHERE id=?").run(PETE)
+    sqlite
+      .prepare("INSERT INTO user_bans(user_id,created_at,created_by) VALUES (?,datetime('now'),?)")
+      .run(PETE, JO)
+    expect(mayPlayPrivate(ANA, platform, 'removed')).toBe(false)
+    sqlite.prepare('DELETE FROM user_bans WHERE user_id=?').run(PETE)
+    sqlite
+      .prepare(
+        "INSERT INTO moderated_posts(platform,bookmark_id,hidden,created_at,created_by) VALUES ('twitter','removed',1,datetime('now'),?)",
+      )
+      .run(PETE)
+    expect((await inbox(ANA)).total).toBe(0)
+    sqlite.prepare('DELETE FROM moderated_posts').run()
+    expect(mayPlayPrivate(ANA, platform, 'removed')).toBe(true)
+    sqlite.prepare('DELETE FROM bookmarks WHERE user_id=? AND id=?').run(PETE, 'removed')
+    save(PETE, 'removed', 2, { isPrivate: true })
+    expect(mayPlayPrivate(ANA, platform, 'removed')).toBe(false)
+    expect((await inbox(ANA)).total).toBe(0)
+  })
+
+  it('paginates by post, retains each personal message and searches beyond the first page', async () => {
+    for (let i = 0; i < 5; i++) {
+      save(PETE, 'p' + i, 10)
+      await send({ platform, id: 'p' + i, to: ['ana'], note: 'words' + i })
+    }
+    viewer = JO
+    await send({ platform, id: 'p3', to: ['ana'], note: 'another sender' })
+    const page = await inbox(ANA, '', 2)
+    const page2 = await inbox(ANA, '', 2, page.nextCursor)
+    const last = await inbox(ANA, '', 2, page2.nextCursor)
+    expect(page.total).toBe(5)
+    expect(last.nextCursor).toBeNull()
+    expect(new Set([...page.items, ...page2.items, ...last.items].map((p) => p.id)).size).toBe(5)
+    expect((await inbox(ANA, 'words0')).items[0].id).toBe('p0')
+    const reasons = (await inbox(ANA, 'another')).items[0].whyReasons
+    expect(reasons.map((r) => r.note).sort()).toEqual(['another sender', 'words3'])
+    expect(reasons.every((r) => r.at && r.username)).toBe(true)
+  })
+
+  it('continues Sent to me past a withdrawn page boundary even with tied send times', async () => {
+    const { sendPost } = await import('@/lib/sends/sends')
+    const { blendPage } = await import('@/lib/feed/blend-db')
+    const { parseBlendQuery } = await import('@/lib/feed/blend')
+    const at = Date.now() - 30_000
+    const ids = ['alpha', 'b'.repeat(128), 'charlie', 'delta', 'echo']
+    const intent = (id: string) => ({ platform, id, to: ['ana'], direct: true, note: 'visit' })
+    for (const id of ids) {
+      clip(id, true)
+      sendPost(PETE, intent(id), new Date(at))
+    }
+    const first = await blendPage(ANA, 'sent', { limit: 2, query: 'visit', now: at + 10 })
+    expect(first.items.map((p) => p.id)).toEqual(ids.slice(0, 2))
+    const cursor = first.nextCursor!
+    expect(parseBlendQuery(new URLSearchParams({ mode: 'sent', cursor }))).toMatchObject({
+      mode: 'sent',
+      cursor,
+    })
+    sendPost(PETE, { ...intent(ids[1]), revoke: true }, new Date(at + 20))
+    clip('later', true)
+    sendPost(PETE, intent('later'), new Date(at + 30))
+    const second = await inbox(ANA, 'visit', 2, cursor)
+    expect(second.items.map((p) => p.id)).toEqual(['charlie', 'delta'])
+    expect(second.total).toBe(4)
+    expect(second.caughtUp).toBe(false)
+    expect((await inbox(BEN, 'visit', 2, cursor)).items).toEqual([])
+    viewer = ANA
+    const { GET: webFeed } = await import('@/app/api/feed/blend/route')
+    const { GET: phoneFeed } = await import('@/app/api/app/feed/route')
+    const phone = createAccessKey(ANA, 'test', 'phone')!
+    const params = new URLSearchParams({ mode: 'sent', q: 'visit', limit: '2', cursor })
+    const web = await webFeed(json('/api/feed/blend?' + params, 'GET'))
+    const fromApp = await phoneFeed(
+      json('/api/app/feed?' + params, 'GET', undefined, {
+        authorization: 'Bearer ' + phone.key,
+      }),
+    )
+    for (const response of [web, fromApp]) {
+      expect(response.status).toBe(200)
+      const data = await response.json()
+      expect(data.items.map((p: { id: string }) => p.id)).toEqual(['charlie', 'delta'])
+      expect(data.nextCursor).toBe(second.nextCursor)
+    }
+    const last = await inbox(ANA, 'visit', 2, second.nextCursor)
+    expect(last.items.map((p) => p.id)).toEqual(['echo'])
+    expect(last.nextCursor).toBeNull()
+    expect(last.caughtUp).toBe(true)
+    expect((await inbox(ANA, 'visit', 1)).items[0].id).toBe('later')
+  })
+
+  it('sends up to three shared clips in the chosen order on admission and never puts them on a public invite', async () => {
+    const { createInvite, redeemInvite, readInvite } = await import('@/lib/auth/invites')
+    const { welcomeOptions } = await import('@/lib/sends/welcome')
+    const { blendPage } = await import('@/lib/feed/blend-db')
+    const picks = ['three', 'one', 'two'].map((id) => ({ id, platform, note: 'only to you ' + id }))
+    for (const p of picks) clip(p.id)
+    clip('other', false, BEN)
+    clip('private', true)
+    clip('gone')
+    testInstance.db
+      .insert(schema.keepJobs)
+      .values({
+        platform,
+        postId: 'gone',
+        status: 'unavailable',
+        updatedAt: new Date().toISOString(),
+      })
+      .run()
+    save(PETE, 'justtext', 1)
+    expect(welcomeOptions(PETE, 'glass')).toHaveLength(3)
+    for (const bad of [
+      [...picks, picks[0]],
+      [picks[0], picks[0]],
+      [{ id: 'private', platform }],
+      [{ id: 'justtext', platform }],
+      [{ id: 'gone', platform }],
+      [{ id: 'other', platform }],
+      [null],
+      { id: 'one' },
+    ]) {
+      expect(createInvite(PETE, { picks: bad })).toEqual({ ok: false, reason: 'bad_picks' })
+    }
+    testInstance.sqlite.prepare("DELETE FROM bookmarks WHERE id='gone' AND user_id=?").run(PETE)
+    const made = createInvite(PETE, { picks })
+    if (!made.ok) throw Error('no invite')
+    expect(JSON.stringify(readInvite(made.token))).not.toMatch(
+      /only to you|welcome_picks|welcomePicks|three/,
+    )
+    const join = redeemInvite(made.token, 'newbee')
+    if (!join.ok) throw Error('no member')
+    const home = await blendPage(join.userId, 'lineup', { limit: 10 })
+    expect(home.items.map((p) => p.id)).toEqual(['three', 'one', 'two', 'other'])
+    expect(home.items.map((p) => p.whyReasons[0].welcome)).toEqual([1, 2, 3, undefined])
+    expect(home.items[0].whyReasons[0].note).toBe('only to you three')
+    expect(home.items[0].savers?.[0]?.note).not.toBe('only to you three')
+    expect((await inbox(join.userId)).total).toBe(3)
+    testInstance.sqlite
+      .prepare("UPDATE bookmarks SET is_private=1 WHERE user_id=? AND id='two'")
+      .run(PETE)
+    expect((await inbox(join.userId)).total).toBe(2)
+  })
+
+  it('holds group picks until approval, skips withdrawn clips and supports individual replacements', async () => {
+    const { createInvite, redeemInvite } = await import('@/lib/auth/invites')
+    const { answerJoinRequest } = await import('@/lib/people/view')
+    for (const id of ['oldclip', 'stillhere', 'newclip']) clip(id)
+    const made = createInvite(PETE, {
+      group: true,
+      picks: ['oldclip', 'stillhere'].map((id) => ({ platform, id, note: 'group welcome' })),
+    })
+    if (!made.ok) throw Error('no invite')
+    for (const [i, username] of ['first', 'second', 'third', 'fourth'].entries()) {
+      const join = redeemInvite(made.token, username)
+      if (!join.ok) throw Error('no member')
+      const request = testInstance.sqlite
+        .prepare('SELECT id FROM invites WHERE used_by=?')
+        .get(join.userId) as { id: string }
+      expect((await inbox(join.userId)).total).toBe(0)
+      testInstance.sqlite
+        .prepare("UPDATE bookmarks SET is_private=1 WHERE user_id=? AND id='oldclip'")
+        .run(PETE)
+      expect(
+        (
+          await answerJoinRequest(PETE, request.id, {
+            decision: 'approve',
+            picks: [{ platform, id: 'oldclip' }],
+          })
+        ).status,
+      ).toBe(400)
+      const decision = i === 3 ? 'decline' : 'approve'
+      const picks =
+        i === 1 ? [{ platform, id: 'newclip', note: 'just for you' }] : i === 2 ? [] : undefined
+      expect((await answerJoinRequest(PETE, request.id, { decision, picks })).status).toBe(200)
+      expect((await inbox(join.userId)).items.map((p) => p.id)).toEqual(
+        i === 0 ? ['stillhere'] : i === 1 ? ['newclip'] : [],
+      )
+    }
+  })
+
+  it('builds a finite seven-day mix, strictly from other shared saves, with unseen and different people first', async () => {
+    const { blendPage } = await import('@/lib/feed/blend-db')
+    const { markSeen } = await import('@/lib/feed/views')
+    for (let i = 0; i < 10; i++) save(PETE, 'clip' + i, i + 1)
+    save(BEN, 'ben', 155)
+    save(JO, 'watched', 1)
+    markSeen(ANA, [{ id: 'watched', platform }])
+    save(ANA, 'myown', 0)
+    save(PETE, 'too-old', 170)
+    save(MUM, 'banned', 1)
+    save(PETE, 'secret', 1, { isPrivate: true })
+    await send({ platform, id: 'secret', to: ['ana'], direct: true })
+    const week = await blendPage(ANA, 'weekly', { limit: 20 })
+    expect(week.total).toBe(7)
+    expect(week.nextCursor).toBeNull()
+    expect(week.items.slice(0, 2).map((p) => p.id)).toContain('ben')
+    expect(week.items.every((p) => p.id.startsWith('clip') || p.id === 'ben')).toBe(true)
+    expect(
+      (await blendPage(ANA, 'weekly', { limit: 7, now: Date.now() + 8 * 24 * H })).items,
+    ).toEqual([])
   })
 })

@@ -18,6 +18,31 @@ internal class Playback {
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
 
+    /** A slow first frame isn't a failed decoder. Let the same video recover
+     * without another tap, but never hide a confirmed removal or error. */
+    private var timedOut = false
+    fun slowStart() {
+        if (ready || trouble != null) return
+        timedOut = true
+        problem = CantPlay.GENERIC
+        trouble = Trouble.CANT_LOAD
+    }
+
+    fun arrived() {
+        ready = true
+        if (timedOut && trouble == Trouble.CANT_LOAD) {
+            problem = null
+            trouble = null
+        }
+        timedOut = false
+    }
+
+    fun failed(message: String) {
+        timedOut = false
+        problem = message
+        trouble = Trouble.CANT_LOAD
+    }
+
     /** How far through it is, 0–1 (0 until the length is known). */
     val fraction: Float
         get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -26,6 +51,7 @@ internal class Playback {
     fun resetForPlayer(available: Boolean): Boolean {
         if (!available) return false
         ready = false
+        timedOut = false
         drawn = false
         paused = false
         problem = null

@@ -16,7 +16,7 @@ import com.adhx.share.net.AdhxApi
 import com.adhx.share.net.ApiResult
 import com.adhx.share.net.KeepStatus
 import com.adhx.share.net.SaveResponse
-import com.adhx.share.net.Saver
+import com.adhx.share.ui.AudienceDraft
 import com.adhx.share.net.StatusResponse
 import com.adhx.share.ui.Copy
 import com.adhx.share.work.SaveQueue
@@ -52,10 +52,8 @@ data class ShareUi(
     val message: String? = null,
     /** "Just for me": no one else sees, counts or is told about this save. */
     val justForMe: Boolean = false,
-    /** The switch is being sent to the server. */
-    val switching: Boolean = false,
-    /** Who will see it (your people), once known. */
-    val people: List<Saver> = emptyList(),
+    // Survives rotation, never saved across accounts or written before Done.
+    val draft: AudienceDraft? = null,
     val sending: Sending = Sending.Idle,
     /** The kept files, fetched and ready for the system share sheet. */
     val toSend: ShareKept.Ready? = null,
@@ -126,54 +124,48 @@ class ShareViewModel(app: Application) : AndroidViewModel(app) {
                             item.state == ShareState.FAILED && (item.errorStatus == 422 || item.errorCode == "not_a_post" || item.errorCode == "no_link") -> Phase.NotAPost
                             item.state == ShareState.FAILED -> Phase.Failed
                             item.state == ShareState.QUEUED -> Phase.Offline
-                            post != null && !item.publishPending && item.queueId == null ->
+                            post != null ->
                                 if (item.alreadySaved) Phase.AlreadySaved else Phase.Saved
                             else -> Phase.Saving
                         },
                         post = post,
                         platform = item.platform ?: it.platform,
-                        justForMe = if (item.publishPending) item.privateChoice ?: item.privateDefault ?: it.justForMe else item.isPrivate,
-                        switching = item.publishPending && post != null,
+                        justForMe = when {
+                            item.audienceConfirmed == false && item.alreadySaved -> item.isPrivate
+                            item.publishPending -> item.privateChoice ?: item.privateDefault ?: it.justForMe
+                            else -> item.isPrivate
+                        },
                         message = item.error,
                     )
                 }
-                if (!polling && post != null && !item.publishPending && item.queueId == null) {
+                if (!polling && post != null) {
                     polling = true
                     pollStatus(connection, post, itemId)
-                    loadPeople(connection)
                 }
             }
         }
     }
 
-    /** Persist the switch before scheduling its acknowledgement, even while metadata is still arriving. */
-    fun setJustForMe(on: Boolean) {
-        val context: Context = getApplication<Application>()
-        val id = itemId ?: return
-        val history = HistoryStore.get(context)
-        val current = history.find(id) ?: return
-        if (_ui.value.justForMe == on) return
-        try { history.update(id) { it.choosePrivate(on) } }
-        catch (_: HistoryWriteException) { storageFailed(); return }
-        _ui.update { it.copy(justForMe = on) }
-        // Append behind current work rather than cancelling a POST whose receipt is still arriving.
-        SaveQueue.enqueue(context, current.link, id)
-    }
+    fun choose(draft: AudienceDraft) = _ui.update { it.copy(draft = draft) }
 
-    /**
-     * "Add a note": remembered with the share, then sent behind the save
-     * (with it, when the save hasn't gone out yet). Blank or unchanged does nothing.
-     */
-    fun commitNote(text: String) {
-        val note = text.trim().take(AdhxApi.NOTE_MAX).takeIf { it.isNotEmpty() } ?: return
+    /** Only explicit Done publishes. Back, swipe and outside taps keep a new save private. */
+    fun finish(draft: AudienceDraft?, cancelled: Boolean): Boolean {
+        if (!cancelled && draft?.ready != true) return false
+        val id = itemId ?: return true
         val context: Context = getApplication<Application>()
-        val id = itemId ?: return
         val history = HistoryStore.get(context)
-        val current = history.find(id) ?: return
-        if (current.note == note) return
-        try { history.update(id) { it.copy(note = note, notePending = true) } }
-        catch (_: HistoryWriteException) { storageFailed(); return }
+        val current = history.find(id) ?: return true
+        val store = ConnectionStore.get(context)
+        val connection = store.current() ?: return true
+        if (!store.ownsHistory(current, connection) || current.state == ShareState.FAILED) return true
+        try {
+            history.update(id) { it.confirm(draft?.choice, draft?.to, draft?.words, cancelled) }
+        } catch (_: HistoryWriteException) {
+            storageFailed()
+            return cancelled
+        }
         SaveQueue.enqueue(context, current.link, id)
+        return true
     }
 
     /** Send: the kept file through the share sheet. Before it's kept, it waits for the copy and goes by itself. */
@@ -228,16 +220,6 @@ class ShareViewModel(app: Application) : AndroidViewModel(app) {
     private fun storageFailed() {
         _ui.update { it.copy(phase = Phase.Failed,
             message = "Couldn’t remember that choice on this phone. Free some space and try again.") }
-    }
-
-    /** Your people's names for "Ana, Ben and Jo will see it" (from the channels list; quietly none on older servers). */
-    private fun loadPeople(connection: Connection) {
-        viewModelScope.launch {
-            val result = AdhxApi(connection).channels()
-            if (result is ApiResult.Ok) {
-                _ui.update { it.copy(people = result.value.friends.map { f -> f.asSaver }) }
-            }
-        }
     }
 
     /** Ask how the copy is coming along every 1.5 s while the sheet is open. */

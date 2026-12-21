@@ -24,5 +24,9 @@ export async function GET(request: NextRequest) {
   const raw = request.nextUrl.searchParams.get('watch')
   const watch = raw && SLUG.test(raw) ? raw : undefined
   const viewerId = (await getCurrentUserId()) ?? ''
+  if (request.nextUrl.searchParams.get('scope') === 'inbox') {
+    if (!viewerId) return new Response(null, { status: 401 })
+    return momentStreamResponse({ request, viewerId, notify: true, inbox: true })
+  }
   return momentStreamResponse({ request, watch, viewerId })
 }

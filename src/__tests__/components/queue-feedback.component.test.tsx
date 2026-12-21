@@ -139,6 +139,61 @@ it.each(['network', 'http'])(
   },
 )
 
+it('uses the server’s full post id format when a forwarded clip is watched', async () => {
+  const fetcher = vi.fn<typeof fetch>(async () => json({}))
+  vi.stubGlobal('fetch', fetcher)
+  const hook = renderHook(() => useSeenPosts(true, 'ana'))
+  const id = 'a.b~' + 'long'.repeat(20)
+  act(() => {
+    hook.result.current('bluesky:' + id, true, 800)
+    hook.result.current('bluesky:bad?post', true, 801)
+  })
+  await tick(4000)
+  expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).posts).toEqual([
+    { platform: 'bluesky', id, privateView: true, sentThrough: 800 },
+  ])
+})
+
+it('sends a fresh receipt for the same post while the previous receipt is in flight', async () => {
+  let resolve!: (r: Response) => void
+  const first = new Promise<Response>((r) => {
+    resolve = r
+  })
+  const fetcher = vi.fn<typeof fetch>().mockReturnValueOnce(first).mockResolvedValue(json({}))
+  vi.stubGlobal('fetch', fetcher)
+  const hook = renderHook(() => useSeenPosts(true, 'ana'))
+  act(() => hook.result.current('twitter:again', false, 0))
+  await tick(4000)
+  act(() => hook.result.current('twitter:again', true, 85))
+  await act(async () => {
+    resolve(json({}))
+    await first
+  })
+  await tick(4000)
+  act(() => hook.result.current('twitter:again', true, 86))
+  await tick(4000)
+  expect(
+    fetcher.mock.calls.map(([, data]) => JSON.parse(String(data?.body)).posts[0].sentThrough),
+  ).toEqual([0, 85, 86])
+  expect(localStorage.getItem('adhx-seen-outbox:ana')).toBeNull()
+})
+
+it('retries a private view privately even after the sender withdraws it', async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(json({}))
+  vi.stubGlobal('fetch', fetcher)
+  const hook = renderHook(() => useSeenPosts(true, 'ana'))
+  act(() => hook.result.current('twitter:private', true))
+  await tick(4000)
+  expect(JSON.parse(localStorage.getItem('adhx-seen-outbox:ana')!)[0].privateView).toBe(true)
+  await tick(8000)
+  expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)).posts).toEqual([
+    { platform: 'twitter', id: 'private', privateView: true },
+  ])
+})
+
 it('restores an interrupted viewing outbox only for its owner and resumes on reconnect', async () => {
   localStorage.setItem(
     'adhx-seen-outbox:ana',
@@ -155,6 +210,27 @@ it('restores an interrupted viewing outbox only for its owner and resumes on rec
   act(() => window.dispatchEvent(new Event('online')))
   await tick(0)
   expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).posts[0].id).toBe('post1')
+  expect(localStorage.getItem('adhx-seen-outbox:ana')).toBeNull()
+})
+
+it('skips broken stored delivery times without blocking valid or older viewing receipts', async () => {
+  const row = { platform: 'twitter', at: Date.now() }
+  localStorage.setItem(
+    'adhx-seen-outbox:ana',
+    JSON.stringify([
+      { ...row, id: 'broken', sentThrough: 'not-a-time' },
+      { ...row, id: 'old' },
+      { ...row, id: 'recent', sentThrough: 5000, privateView: true },
+    ]),
+  )
+  const fetcher = vi.fn<typeof fetch>(async () => json({}))
+  vi.stubGlobal('fetch', fetcher)
+  renderHook(() => useSeenPosts(true, 'ana'))
+  await tick(4000)
+  expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).posts).toEqual([
+    { platform: 'twitter', id: 'old' },
+    { platform: 'twitter', id: 'recent', sentThrough: 5000, privateView: true },
+  ])
   expect(localStorage.getItem('adhx-seen-outbox:ana')).toBeNull()
 })
 

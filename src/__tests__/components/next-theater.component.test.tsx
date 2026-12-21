@@ -53,6 +53,7 @@ import {
   clock,
   dwellSeconds,
   insertAfter,
+  placePaste,
   nextIndex,
   playHref,
   prevIndex,
@@ -126,6 +127,26 @@ afterEach(() => {
 })
 
 describe('theater queue', () => {
+  it('keeps the current preview in place on save, including the last post', () => {
+    const preview = { ...v3, fromSource: true }
+    const saved = { ...v3, saved: true, post: { ...v3.post, isPrivate: true } }
+    const placed = placePaste([p2, preview], 1, saved)
+    expect(placed.index).toBe(1)
+    expect(placed.items).toEqual([p2, { ...saved, fromSource: true }])
+    expect(preview.saved).toBe(false)
+  })
+
+  it('returns to the right earlier post instead of opening its successor', () => {
+    const placed = placePaste([v3, p2, v1], 2, { ...v3, saved: true })
+    expect(placed.index).toBe(0)
+    expect(placed.items).toEqual([{ ...v3, saved: true }, p2, v1])
+  })
+
+  it('places a save once at the next position or starts an empty queue', () => {
+    expect(placePaste([], 0, v1)).toEqual({ items: [v1], index: 0 })
+    expect(placePaste([p2, v3, v1], 0, v1)).toEqual({ items: [p2, v1, v3], index: 1 })
+  })
+
   it('reads and writes play links, rejecting junk', () => {
     expect(
       playHref(
@@ -320,6 +341,20 @@ describe('TheaterV2', () => {
     )
   }
 
+  it('keeps the original open when ownership arrives late, but closes it for a new preview', async () => {
+    const preview = { ...source, shared: true }
+    const view = render(<TheaterV2 source={preview} lead={v3} />)
+    const original = { name: 'The original post on X' }
+    fireEvent.click(await screen.findByRole('button', original))
+    const sheet = screen.getByRole('dialog', original)
+    view.rerender(<TheaterV2 source={preview} lead={{ ...v3, saved: true }} />)
+    expect(screen.getByRole('dialog', original)).toBe(sheet)
+    expect(screen.getByRole('button', { name: 'Saved. Add to a channel' })).toBeInTheDocument()
+    view.rerender(<TheaterV2 source={preview} lead={v1} />)
+    expect(screen.queryByRole('dialog', original)).toBeNull()
+    expect(screen.getByTestId('stage')).toHaveTextContent('1')
+  })
+
   it('notifies the media player after a manual save succeeds', async () => {
     signedIn()
     const saved = vi.fn()
@@ -331,6 +366,8 @@ describe('TheaterV2', () => {
       )
       await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('3'))
       fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(saved).not.toHaveBeenCalled()
+      fireEvent.click(await screen.findByRole('button', { name: 'Share with everyone' }))
       await waitFor(() => expect(saved).toHaveBeenCalledOnce())
       expect(saved.mock.calls[0][0].detail).toEqual({ key: 'twitter:3' })
       expect(screen.getByRole('button', { name: 'Saved. Add to a channel' })).toBeInTheDocument()
@@ -894,6 +931,46 @@ describe('TheaterV2', () => {
       ),
     ).toBe(true)
   })
+
+  it.each(['sent', 'weekly'] as const)(
+    'restarts a single %s clip and pauses it when skipping past the end',
+    async (feed) => {
+      const pause = vi.fn()
+      const seek = vi.fn()
+      const resume = vi.fn()
+      window.addEventListener('theater-pause', pause)
+      window.addEventListener('theater-seek', seek)
+      window.addEventListener('theater-resume', resume)
+      try {
+        fetchMock.mockImplementation(async (url: string) =>
+          Response.json(
+            url.startsWith('/api/feed/blend?mode=')
+              ? { items: [v1.post], total: 1, nextCursor: null }
+              : {},
+          ),
+        )
+        render(<TheaterV2 source={{ ...source, feed }} />)
+        await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('1'))
+        await act(async () => {})
+        fireEvent.keyDown(window, { key: 'ArrowRight' })
+        const again = await screen.findByRole('button', { name: 'Play again' })
+        expect(pause).toHaveBeenCalled()
+        if (feed === 'sent') {
+          const end = screen.getByRole('region', { name: 'That’s everything sent to you' })
+          expect(within(end).getByRole('button', { name: 'Search Sent to me' })).toBeVisible()
+          expect(screen.getAllByRole('button', { name: 'Search Sent to me' })).toHaveLength(1)
+        }
+        fireEvent.click(again)
+        expect(seek).toHaveBeenCalledWith(expect.objectContaining({ detail: { progress: 0 } }))
+        expect(resume).toHaveBeenCalled()
+        expect(screen.queryByRole('button', { name: 'Play again' })).toBeNull()
+      } finally {
+        window.removeEventListener('theater-pause', pause)
+        window.removeEventListener('theater-seek', seek)
+        window.removeEventListener('theater-resume', resume)
+      }
+    },
+  )
 
   it('plays the last post again when Repeat is switched on after it ran out', async () => {
     const resume = vi.fn()

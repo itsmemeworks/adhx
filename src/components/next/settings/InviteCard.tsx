@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Check, Copy, Link2, Share2, X } from 'lucide-react'
 import { IN_CARD, INPUT, PRIMARY, SECONDARY, SettingsCard } from './parts'
+import { WelcomePicker, picksPayload, type ClipPick } from './WelcomePicker'
 
 export interface PendingInvite {
   id: string
@@ -42,6 +43,7 @@ export function daysLeft(expiresAt: string, now = Date.now()): string {
  * it's made: the server keeps just its hash.
  */
 export function useInvites(enabled = true) {
+  const [clips, setClips] = useState<ClipPick[]>([])
   const [canInvite, setCanInvite] = useState<boolean | null>(null)
   const [invites, setInvites] = useState<PendingInvite[]>([])
   const [made, setMade] = useState<MadeInvite | null>(null)
@@ -78,7 +80,10 @@ export function useInvites(enabled = true) {
       const res = await fetch('/api/invites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nameHint: nameHint.trim() || undefined }),
+        body: JSON.stringify({
+          nameHint: nameHint.trim() || undefined,
+          picks: clips.length ? picksPayload(clips) : undefined,
+        }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || typeof data.url !== 'string') {
@@ -86,6 +91,7 @@ export function useInvites(enabled = true) {
         return false
       }
       setLinks((l) => ({ ...l, [data.id]: data.url }))
+      setClips([])
       setMade({
         id: data.id,
         url: data.url,
@@ -179,6 +185,8 @@ export function useInvites(enabled = true) {
 
   return {
     canInvite,
+    clips,
+    setClips,
     invites,
     made,
     busy,
@@ -213,6 +221,9 @@ export function InviteCard() {
       title="Invite someone"
       sub="One link, one person. They pick a name and they’re in, no email needed. Works once, for 7 days."
     >
+      {inv.canInvite && (
+        <WelcomePicker value={inv.clips} onChange={inv.setClips} disabled={inv.busy} />
+      )}
       {inv.canInvite && (
         <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2.5 sm:flex-row">
           <input

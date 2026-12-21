@@ -7,7 +7,7 @@ import { captureException } from '@/lib/sentry'
 const LIMIT = { windowMs: 60_000, max: 120 }
 
 /**
- * POST /api/app/seen `{ posts: [{ platform, id }] }` (at most 50) — the
+ * POST /api/app/seen `{ posts: [{ platform, id, privateView?, sentThrough? }] }` (at most 50) — the
  * phone's "seen" (2s on screen, or swiped past) → 204. Same list as the web's
  * `POST /api/views`, so New is caught up on both.
  */

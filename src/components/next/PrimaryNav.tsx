@@ -46,9 +46,11 @@ const ICON = { new: CirclePlay, now: Radio, channels: LayoutGrid, saves: Bookmar
 /** The adhx mark and name, linking home; first in every header. */
 export function NxLogo({ className, busy = false }: { className?: string; busy?: boolean }) {
   const working = useLogoBusy()
+  const pathname = usePathname()
   return (
     <Link
       href="/"
+      prefetch={pathname === '/play' ? false : null}
       aria-label="adhx home"
       className={cn('gob-host flex shrink-0 items-center gap-1.5', className)}
     >
@@ -87,6 +89,7 @@ export function PrimaryNav({
           <Link
             key={n.id}
             href={n.href}
+            prefetch={pathname === '/play' ? false : null}
             aria-current={on ? 'page' : undefined}
             className={cn(
               'flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-3 text-sm transition-colors lg:h-11 lg:px-[18px] lg:text-[15px]',
@@ -134,6 +137,7 @@ export function BottomNav({
             <Link
               key={n.id}
               href={n.href}
+              prefetch={pathname === '/play' ? false : null}
               aria-current={on ? 'page' : undefined}
               onClick={
                 n.id === 'search'

@@ -57,13 +57,13 @@ final class SettingsModel: ObservableObject {
     }
 
     /// Let someone in, not now, or keep them out.
-    func answer(_ request: JoinRequest, _ decision: JoinDecision) async {
+    func answer(_ request: JoinRequest, _ decision: JoinDecision, picks: [WelcomeVideo] = []) async {
         guard let client = Store.client(), answering == nil else { return }
         answering = request.id
         answerError = nil
         defer { answering = nil }
         do {
-            try await client.answer(request: request.id, decision)
+            try await client.answer(request: request.id, decision, picks: picks)
             await load()
         } catch APIError.badKey {
             onBadKey()

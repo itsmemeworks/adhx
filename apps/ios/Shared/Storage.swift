@@ -395,6 +395,10 @@ struct ShareRecord: Codable, Identifiable, Equatable {
     var publishPending: Bool?
     /// Reused after a lost answer; changed only by a new explicit choice.
     var privacyIntentVersion: Int?
+    // The envelope is separate from pendingNote. A private message is never
+    // retried as a byline, even on an older server or after an interrupted PATCH.
+    var pendingRecipient: String?
+    var pendingMessage: String?
     var createdAt = Date()
     var updatedAt = Date()
 
@@ -410,11 +414,13 @@ struct ShareRecord: Codable, Identifiable, Equatable {
         privacyIntentVersion = 1
     }
 
-    mutating func confirmAudience(_ choice: Bool?, note: String?) {
+    mutating func confirmAudience(_ choice: Bool?, note: String?, to recipient: String? = nil) {
         audienceConfirmed = true
         privacyIntentVersion = intentVersion + 1
-        wantsPrivate = choice
-        pendingNote = Saver.clean(note)
+        wantsPrivate = recipient == nil ? choice : true
+        pendingRecipient = recipient
+        pendingMessage = recipient == nil ? nil : Saver.clean(note)
+        pendingNote = recipient == nil ? Saver.clean(note) : nil
         if queueId != nil { publishPending = true }
     }
 
@@ -432,6 +438,8 @@ struct ShareRecord: Codable, Identifiable, Equatable {
     mutating func choosePrivacy(_ on: Bool) {
         privacyIntentVersion = intentVersion + 1
         wantsPrivate = on
+        pendingRecipient = nil
+        pendingMessage = nil
         if queueId != nil { publishPending = true }
     }
 
@@ -439,6 +447,8 @@ struct ShareRecord: Codable, Identifiable, Equatable {
         guard intentVersion == version else { return }
         publishPending = false
         wantsPrivate = nil
+        pendingRecipient = nil
+        pendingMessage = nil
         if let choice { isPrivate = choice }
     }
 
@@ -492,6 +502,8 @@ struct ShareRecord: Codable, Identifiable, Equatable {
         stage = .failed
         publishPending = false
         pendingNote = nil
+        pendingRecipient = nil
+        pendingMessage = nil
         failure = error.code
         failureMessage = error.message
         updatedAt = Date()
@@ -696,7 +708,11 @@ actor Flusher {
                 let record: (inout ShareRecord) -> Void = { record in
                     if held?.audienceConfirmed == nil, record.pendingNote == held?.pendingNote { record.pendingNote = nil }
                     switch answer {
-                    case .saved(let result): record.apply(result)
+                    case .saved(let result):
+                        record.apply(result)
+                        if record.pendingRecipient != nil {
+                            record.fail(.server(status: 409, code: "not_delivered", message: APIError.fallbackMessage(for: "not_delivered")))
+                        }
                     case .queued(let id):
                         record.queue(id)
                         record.publishPending = true
@@ -755,7 +771,8 @@ enum StatusRefresher {
                                            client: ADHXClient) async {
         guard record.isCurrent, progress.state == "saved", let queueId = record.queueId,
               let wanted = record.wantsPrivate else { return }
-        guard (try? await client.queuedPrivacy(id: queueId, private: wanted, intentVersion: record.intentVersion)) != nil
+        guard (try? await client.queuedPrivacy(id: queueId, private: wanted, intentVersion: record.intentVersion,
+                                              to: record.pendingRecipient, message: record.pendingMessage)) != nil
         else { return }
         guard record.isCurrent else { return }
         History.update(id: record.id) { $0.acknowledgePrivacy(version: record.intentVersion, private: wanted) }
@@ -774,7 +791,8 @@ enum StatusRefresher {
                 }
                 if record.canAcknowledge {
                     let choice = record.recoveryChoice
-                    try await client.queuedPrivacy(id: queueId, private: choice, intentVersion: record.intentVersion)
+                    try await client.queuedPrivacy(id: queueId, private: choice, intentVersion: record.intentVersion,
+                                                   to: record.pendingRecipient, message: record.pendingMessage)
                     guard captured.isCurrent else { return }
                     History.update(id: record.id) { $0.acknowledgePrivacy(version: record.intentVersion, private: choice) }
                 }
@@ -783,6 +801,12 @@ enum StatusRefresher {
                 History.update(id: record.id) { $0.apply(progress) }
                 if record.publishPending != true {
                     await applyWantedPrivacy(record, landed: progress, client: client)
+                }
+            } catch APIError.server(let status, let code, let message) where [400, 403, 409].contains(status) {
+                guard captured.isCurrent else { return }
+                History.update(id: record.id) {
+                    guard $0.intentVersion == record.intentVersion else { return }
+                    $0.fail(.server(status: status, code: code, message: message))
                 }
             } catch APIError.server(let httpStatus, _, _) where httpStatus == 404 {
                 guard captured.isCurrent else { return }

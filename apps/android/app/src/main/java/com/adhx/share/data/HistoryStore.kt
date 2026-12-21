@@ -61,6 +61,11 @@ data class HistoryItem(
     /** "Add a note" from the share card, and whether it still has to reach the server. */
     val note: String? = null,
     val notePending: Boolean = false,
+    /** Null identifies an older, already final intent. A new card starts unpublished. */
+    val audienceConfirmed: Boolean? = null,
+    val dismissed: Boolean = false,
+    val recipient: String? = null,
+    val privateMessage: String? = null,
 ) {
     internal fun belongsTo(connection: Connection, allowLegacy: Boolean): Boolean =
         if (ownerServer == null && ownerUsername == null) allowLegacy
@@ -88,24 +93,42 @@ data class HistoryItem(
         openPath = post.openPath,
         alreadySaved = post.alreadySaved,
         savedAt = post.savedAt,
-        isPrivate = if (publishPending) privateChoice ?: privateDefault ?: post.isPrivate else post.isPrivate,
+        isPrivate = if (publishPending && audienceConfirmed != false) privateChoice ?: privateDefault ?: post.isPrivate else post.isPrivate,
         keep = keep ?: KeepStatus.WAITING,
         error = null, errorStatus = null, errorCode = null,
     )
 
     /** Untouched false defaults apply to new saves only; explicit false applies to repeats too. */
-    fun publicationChoice(post: SaveResponse): Boolean? =
-        privateChoice ?: privateDefault?.takeIf { !post.alreadySaved || it }
+    fun publicationChoice(post: SaveResponse): Boolean? = when {
+        recipient != null -> true
+        dismissed || audienceConfirmed == false -> true.takeUnless { post.alreadySaved }
+        else -> privateChoice ?: privateDefault?.takeIf { !post.alreadySaved || it }
+    }
+
+    fun confirm(choice: Boolean?, to: String?, words: String?, cancelled: Boolean = false): HistoryItem {
+        if (audienceConfirmed == true) return this
+        val target = to.takeUnless { cancelled }
+        val cleaned = words?.trim()?.take(AdhxApi.NOTE_MAX)?.takeIf { !cancelled && it.isNotEmpty() }
+        val visibility = if (cancelled) null else if (target != null) true else choice
+        return copy(
+            audienceConfirmed = true, dismissed = cancelled, publishPending = true,
+            privacyIntentVersion = privacyIntentVersion + 1, privateChoice = visibility,
+            isPrivate = visibility ?: (cancelled || isPrivate), recipient = target,
+            privateMessage = cleaned?.takeIf { target != null },
+            note = cleaned?.takeIf { target == null }, notePending = cleaned != null && target == null,
+        )
+    }
 
     fun choosePrivate(on: Boolean): HistoryItem = copy(
         isPrivate = on, privateChoice = on, publishPending = true, privacyIntentVersion = privacyIntentVersion + 1,
+        recipient = null, privateMessage = null,
         error = null, errorStatus = null, errorCode = null,
     )
 
     fun acknowledged(choice: Boolean?, post: SaveResponse, version: Long): HistoryItem {
         // A newer toggle made during the request still needs its own acknowledgement.
         if (privacyIntentVersion != version || publicationChoice(post) != choice) return this
-        return copy(publishPending = false, isPrivate = choice ?: post.isPrivate)
+        return copy(publishPending = false, isPrivate = choice ?: post.isPrivate, recipient = null, privateMessage = null)
     }
 
     fun asPost(): SaveResponse? = postId?.let { post ->
@@ -151,13 +174,13 @@ class HistoryStore private constructor(context: Context) {
         synchronized(lock) {
             val existing = _items.value.firstOrNull { it.link == link &&
                 (connection == null || it.belongsTo(connection, allowLegacy)) }
-            if (existing != null && (existing.publishPending || existing.state == ShareState.SAVING || existing.state == ShareState.QUEUED)) return existing.id
             val item = HistoryItem(id = UUID.randomUUID().toString(), link = link, sharedAt = 0)
                 .copy(sharedAt = System.currentTimeMillis(), state = state, platform = existing?.platform ?: platform, error = null,
-                    privateDefault = privateDefault, publishPending = true, privateChoice = null,
+                    privateDefault = privateDefault, publishPending = true, privateChoice = null, audienceConfirmed = false,
                     isPrivate = privateDefault ?: existing?.isPrivate ?: false,
                     ownerServer = connection?.server, ownerUsername = connection?.username)
-            val list = listOf(item) + _items.value.filter { it.link != link }
+            // Two separate shares of the same link can be for different people.
+            val list = listOf(item) + _items.value.filter { it.link != link || it.publishPending || it.queueId != null || it.notePending }
             // Active receipts/intent are durable work, never evicted by the recent-history cap.
             val durable = list.filter { it.publishPending || it.queueId != null || it.state == ShareState.SAVING || it.state == ShareState.QUEUED }
             write(durable + list.filter { it !in durable }.take(MAX))
@@ -184,7 +207,8 @@ class HistoryStore private constructor(context: Context) {
         // updates remain asynchronous, so a slow flash write cannot stall the share UI each poll.
         fun deliveryState(items: List<HistoryItem>) = items.associate { item ->
             item.id to listOf(item.queueId, item.privateChoice, item.privateDefault, item.publishPending, item.privacyIntentVersion,
-                item.ownerServer, item.ownerUsername)
+                item.ownerServer, item.ownerUsername, item.audienceConfirmed, item.dismissed, item.recipient, item.privateMessage,
+                item.note, item.notePending)
         }
         if (deliveryState(list) != deliveryState(_items.value)) {
             if (!edit.commit()) throw HistoryWriteException()

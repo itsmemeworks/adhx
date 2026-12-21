@@ -52,7 +52,16 @@ enum PlayerSelection {
     }
 
     static func share(_ post: PhonePost, current: String?) -> PhonePost? {
-        post.key == current ? post : nil
+        !post.directOnly && post.key == current ? post : nil
+    }
+
+    /// Only the next entry, never a private or recipient-only asset.
+    static func upcoming(in posts: [PhonePost], current: String?) -> Source? {
+        guard let i = posts.firstIndex(where: { $0.key == current }), i + 1 < posts.count else { return nil }
+        let next = posts[i + 1]
+        guard !next.isPrivate, !next.directOnly, next.plays,
+              let url = next.media.first?.url, url.hasPrefix("/api/files/") else { return nil }
+        return Source(key: next.key, address: url)
     }
 }
 

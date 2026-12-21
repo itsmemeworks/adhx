@@ -242,9 +242,11 @@ extension ADHXClient {
     }
 
     /// Let someone in, not now, or keep them out (admins).
-    func answer(request id: String, _ decision: JoinDecision) async throws {
+    func answer(request id: String, _ decision: JoinDecision, picks: [WelcomeVideo] = []) async throws {
+        var body: [String: Any] = ["decision": decision.rawValue]
+        if decision == .approve && !picks.isEmpty { body["picks"] = picks.map(\.pick) }
         let _: Answered = try await send(
-            "POST", "/api/app/people/requests/\(Self.pathPart(id))", body: ["decision": decision.rawValue])
+            "POST", "/api/app/people/requests/\(Self.pathPart(id))", body: body)
     }
 
     /// Posts on their way, stuck or just finished, that you may see.

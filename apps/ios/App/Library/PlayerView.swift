@@ -245,6 +245,7 @@ struct PlayerView: View {
         .onChange(of: source, initial: true) { _, file in
             if file == nil || (scenePhase == .active && !covered) { play(file) }
         }
+        .onChange(of: preload) { _, url in playback.prepareNext(url) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 if !covered {
@@ -286,6 +287,12 @@ struct PlayerView: View {
         .onDisappear { playback.stop() }
     }
 
+    private var preload: URL? {
+        guard scenePhase == .active, !covered, !playback.paused, playback.ready, !playback.repeatOne,
+              let next = PlayerSelection.upcoming(in: posts, current: current) else { return nil }
+        return ADHXClient.resolve(next.address, against: server)
+    }
+
     private func play(_ file: PlayerSelection.Source?, autoplay: Bool = true) {
         playback.show(ADHXClient.resolve(file?.address, against: server), key: file?.key, autoplay: autoplay)
     }
@@ -293,7 +300,8 @@ struct PlayerView: View {
     private func showCurrent(_ key: String?) {
         if ownReact {
             let post = key.flatMap { key in posts.first { $0.key == key } }
-            reactions.arrive(post?.ref, notes: post.map(Self.notes) ?? [], again: extras.replayReactions)
+            let visible = post.flatMap { $0.directOnly ? nil : $0 }
+            reactions.arrive(visible?.ref, notes: visible.map(Self.notes) ?? [], again: extras.replayReactions)
         }
         if key == Self.endKey {
             onShow(posts.count)
@@ -418,6 +426,8 @@ private struct PostPage: View {
     @State private var keeping = false
     /// "In your saves": Just for me and your note, from the bookmark.
     @State private var savedSheet = false
+    @State private var choosingAudience = false
+    @State private var resumeAfterChoice = false
     /// How long the photo on screen has shown, of `PhotoTimer.seconds`.
     @State private var photoTime: Double = 0
     /// Tapped to stay on this photo (like pausing a video).
@@ -516,12 +526,20 @@ private struct PostPage: View {
         .sheet(isPresented: $more) {
             MoreSheet(post: post, server: server, say: say, onWhy: extras.onWhy.map { open in { open(post) } },
                       playback: post.plays && onScreen ? playback : nil,
-                      hide: { clean = true }, saveToPhone: hasMedia ? { save() } : nil)
+                      hide: { clean = true }, saveToPhone: hasMedia && !post.directOnly ? { save() } : nil)
                 .presentationDetents([.height(moreHeight)])
                 .presentationDragIndicator(.visible)
                 .frostedSheet()
         }
-        .uprightWhile(more || savedSheet || sharing != nil || reading || original)
+        .uprightWhile(more || savedSheet || choosingAudience || sharing != nil || reading || original)
+        .sheet(isPresented: $choosingAudience, onDismiss: {
+            if resumeAfterChoice && onScreen { playback.resume() }
+            resumeAfterChoice = false
+        }) {
+            KeepSheet(post: post, keep: saveWithAudience)
+                .presentationDetents([.height(post.directOnly ? 260 : 420), .large])
+                .presentationDragIndicator(.visible).frostedSheet()
+        }
         // The next post starts with the line back.
         .onChange(of: onScreen) { _, now in if !now { whoOpen = false } }
         .sheet(isPresented: $original) {
@@ -617,7 +635,7 @@ private struct PostPage: View {
 
     /// The photo timer runs while this photo is on screen and nothing is over it.
     private var photoTimerKey: String {
-        let running = onScreen && !photoPaused && !presentation.held && !more && !savedSheet && sharing == nil && !replying
+        let running = onScreen && !photoPaused && !presentation.held && !more && !savedSheet && !choosingAudience && sharing == nil && !replying
         // Repeat switched on after the last post's time ran out starts it again.
         return "\(running)-\(photo)-\(playback.repeatOne)"
     }
@@ -625,7 +643,7 @@ private struct PostPage: View {
     /// Photos move on by themselves, `PhotoTimer.seconds` each: the next photo
     /// in an album, then the next post.
     private func runPhotoTimer() async {
-        guard onScreen, !photoPaused, !presentation.held, !more, !savedSheet, sharing == nil, !replying else { return }
+        guard onScreen, !photoPaused, !presentation.held, !more, !savedSheet, !choosingAudience, sharing == nil, !replying else { return }
         let step = 0.1
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
@@ -687,11 +705,21 @@ private struct PostPage: View {
                         .padding(.bottom, 10)
                 }
                 if let why = post.why, let onWhy = extras.onWhy, WhyChip.facesCantSay(post) {
+                    if let sent = post.whyReasons.first, sent.kind == "sent", let message = sent.note {
+                        Button { onWhy(post) } label: {
+                            Text(message).font(Theme.sans(15, .semibold)).foregroundStyle(Theme.ink)
+                                .multilineTextAlignment(.leading).lineLimit(3)
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .frosted(RoundedRectangle(cornerRadius: 14), dim: 0.65)
+                        }
+                        .buttonStyle(.plain).padding(.bottom, 8)
+                    }
                     HStack(spacing: 8) {
-                        WhyChip(text: why, kind: post.whyReasons.first?.kind,
+                        WhyChip(text: post.whyReasons.first?.welcome != nil ? "About this pick" : why,
+                                kind: post.whyReasons.first?.kind,
                                 face: WhyChip.face(post), server: server) { onWhy(post) }
                         // A post someone sent you can be answered (board 14.5).
-                        if WhyChip.face(post) != nil, reply != nil { ReplyButton { replying = true } }
+                        if !post.directOnly, WhyChip.face(post) != nil, reply != nil { ReplyButton { replying = true } }
                     }
                 } else if privacy.isPrivate(post) {
                     PrivateLock()
@@ -718,7 +746,7 @@ private struct PostPage: View {
                         .font(.system(size: 19, weight: .regular))
                 }
             }
-            if let react = extras.react, onScreen {
+            if let react = extras.react, onScreen, !post.directOnly {
                 RailButton(accessibility: "React") {
                     react.open()
                 } icon: {
@@ -742,7 +770,7 @@ private struct PostPage: View {
                 .accessibilityHint(saved ? "Just for me and your note" : "")
                 .accessibilityAddTraits(saved ? .isSelected : [])
             }
-            if hasMedia || !post.text.isEmpty {
+            if !post.directOnly && (hasMedia || !post.text.isEmpty) {
                 RailButton(accessibility: hasMedia ? "Share the \(post.kind == "photo" ? "photos" : post.kind == "video" ? "video" : "file")" : "Share the words") {
                     share()
                 } icon: {
@@ -825,11 +853,17 @@ private struct PostPage: View {
             return
         }
         guard !keeping else { return }
+        resumeAfterChoice = post.plays && !playback.paused && playback.resumeOffer == nil
+        if resumeAfterChoice { playback.stop() }
+        choosingAudience = true
+    }
+
+    private func saveWithAudience(_ isPrivate: Bool, _ to: String?, _ message: String) {
+        guard !keeping else { return }
         keeping = true
         Task {
             do {
-                try await privacy.save(post)
-                say("Saved to your ADHX")
+                say(try await privacy.save(post, private: isPrivate, to: to, message: message))
             } catch let error as APIError {
                 say(error.message)
             } catch {
@@ -957,7 +991,7 @@ private struct MoreSheet: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onWhy() }
                     }
                 }
-                if let open = ADHXClient.resolve(post.openPath, against: server) {
+                if !post.directOnly, let open = ADHXClient.resolve(post.openPath, against: server) {
                     row(icon: "person.2", title: "Share an ADHX link",
                         detail: "For people on your ADHX: opens this post there") {
                         sharing = SharedFile(url: open)
@@ -974,7 +1008,7 @@ private struct MoreSheet: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if let source = post.sourceUrl {
+                if !post.directOnly, let source = post.sourceUrl {
                     row(icon: "link", title: "Copy link", detail: "The original post on \(Network.name(post.platform))") {
                         UIPasteboard.general.string = source
                         dismiss()

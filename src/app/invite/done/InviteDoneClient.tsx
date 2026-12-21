@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { lazy, Suspense, useState } from 'react'
 import { ArrowRight, ChevronDown, Smartphone } from 'lucide-react'
 import { inviteAudience } from '@/lib/auth/invite-audience'
@@ -70,10 +71,14 @@ export function InviteDoneClient({
           </p>
           {/* Include articles and text on the first visit, even in a quiet group.
               An explicit link does not overwrite the account's feed preferences. */}
-          <a href={feedPlayHref('new', FEED_KINDS)} className={PRIMARY + ' mt-2 w-full sm:w-auto'}>
+          <Link
+            prefetch
+            href={feedPlayHref('new', FEED_KINDS)}
+            className={PRIMARY + ' mt-2 w-full sm:w-auto'}
+          >
             <span>Open the feed</span>
             <ArrowRight aria-hidden className="h-5 w-5" />
-          </a>
+          </Link>
         </div>
         <div className="flex flex-col gap-3 rounded-[22px] border border-white/[0.08] bg-nx-surface p-5 text-[15px] text-nx-ink-soft">
           <p className="m-0">

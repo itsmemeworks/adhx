@@ -383,6 +383,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (refreshing) return
         // Recover publication intent after process death even when metadata/keeping already finished.
         items.value.filter { it.publishPending || it.queueId != null }.forEach {
+            if (it.audienceConfirmed == false) {
+                if (System.currentTimeMillis() - it.sharedAt < 120_000L) return@forEach
+                try {
+                    history.update(it.id) { row -> row.confirm(null, null, null, cancelled = true) }
+                } catch (_: HistoryWriteException) { return@forEach }
+            }
             SaveQueue.enqueue(getApplication<Application>(), it.link, it.id, androidx.work.ExistingWorkPolicy.KEEP)
         }
         val pending = items.value.filter {

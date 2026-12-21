@@ -1,4 +1,5 @@
 import { isAdminUserId } from '@/lib/admin/guard'
+import { validatePicks } from '@/lib/sends/welcome'
 import { inviteMode, mayCreateInvites, type InviteMode } from '@/lib/auth/invites'
 import {
   decideJoinRequest,
@@ -48,7 +49,15 @@ export async function answerJoinRequest(
       body: { error: 'Say approve, not_now or decline.', code: 'bad_decision' },
     }
   }
-  const result = decideJoinRequest(requestId, decision, userId)
+  const value = (body as { picks?: unknown }).picks
+  const picks =
+    decision === 'approve' && value !== undefined ? validatePicks(userId, value) : undefined
+  if (picks === null)
+    return {
+      status: 400,
+      body: { code: 'bad_picks', error: 'Choose up to three videos you still share.' },
+    }
+  const result = decideJoinRequest(requestId, decision, userId, Date.now(), picks)
   if (!result.ok) {
     return {
       status: 404,

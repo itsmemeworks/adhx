@@ -52,9 +52,14 @@ export const POST = withPhoneKey(async (request, { userId }) => {
     response.headers.set('Retry-After', Math.ceil(limit.resetMs / 1000).toString())
     return response
   }
-  const body = (await request.json().catch(() => ({}))) as { nameHint?: unknown } | null
-  const created = createInvite(userId, { nameHint: body?.nameHint })
+  const body = (await request.json().catch(() => ({}))) as {
+    nameHint?: unknown
+    picks?: unknown
+  } | null
+  const created = createInvite(userId, { nameHint: body?.nameHint, picks: body?.picks })
   if (!created.ok) {
+    if (created.reason === 'bad_picks')
+      return appError(400, 'bad_picks', 'Choose up to three videos you still share.')
     return created.reason === 'too_many'
       ? appError(
           409,

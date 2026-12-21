@@ -4,15 +4,16 @@ import { serverSecret } from '@/lib/auth/server-secret'
 import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { visibleSave } from '@/lib/people/savers'
+import { hasDelivery, liveDelivery } from '@/lib/sends/access'
 
 /**
  * Who may fetch a post's kept files (`/api/files/{platform}/{id}/{slot}`).
  *
  * Shared posts are served to anyone who asks, as before (previews, phones and
  * the web all load them by URL). A post whose only saves are Just for me is
- * its owners' alone: a signed-in owner (session or phone key) or a request
- * carrying a file token (`?k=`), which the server adds only to an owner's own
- * media URLs on their phone, because phone video players can't send headers.
+ * restricted to its owners and any explicitly addressed recipients. The
+ * session, phone key or file token (`?k=`) identifies the viewer, and the
+ * save or direct grant is checked on every request, including range requests.
  * A token is tied to the phone key it was issued to and lasts a day: removing
  * the phone, or the save, stops it working.
  * Anyone else gets exactly what an unsaved post would get, so a stranger
@@ -49,6 +50,11 @@ export function keptFileAccess(platform: string, id: string): KeptFileAccess {
   if (!row || !row.saves) return 'unsaved'
   if (row.visible || row.quoted) return 'shared'
   return 'private'
+}
+
+/** Ownership stays separate from the narrower permission to play a delivery. */
+export function mayPlayPrivate(userId: string, platform: string, id: string): boolean {
+  return ownsSave(userId, platform, id) || hasDelivery(userId, platform, id)
 }
 
 /** Whether this account has its own save of the post. */
@@ -112,7 +118,7 @@ export function fileToken(
 
 /**
  * True while the token is unexpired, its phone key still exists, and that
- * key's account still has its own save of the post.
+ * key's account still owns the post or has a live delivery.
  */
 export function validFileToken(platform: string, id: string, token: string | null): boolean {
   const [at, keyId, sig, extra] = token?.split('.') ?? []
@@ -131,7 +137,7 @@ export function validFileToken(platform: string, id: string, token: string | nul
     SELECT 1 FROM access_keys k JOIN users u ON u.id = k.user_id
     WHERE k.id = ${keyId} AND k.scope = 'phone' AND u.approval = 'approved'
       AND NOT EXISTS (SELECT 1 FROM user_bans b WHERE b.user_id = u.id)
-      AND EXISTS (
+      AND (EXISTS (
         SELECT 1 FROM bookmarks b
         WHERE b.user_id = u.id AND b.platform = ${platform} AND b.id = ${id}
           AND (COALESCE(b.source, '') != 'quoted' OR EXISTS (
@@ -140,14 +146,15 @@ export function validFileToken(platform: string, id: string, token: string | nul
               AND NOT EXISTS (SELECT 1 FROM moderated_posts m
                 WHERE m.platform = p.platform AND m.bookmark_id = p.id AND m.hidden = 1)
           ))
-      ) LIMIT 1
+      ) OR EXISTS (SELECT 1 FROM post_sends s WHERE s.platform = ${platform} AND s.post_id = ${id}
+        AND s.direct = 1 AND ${liveDelivery(sql`u.id`)})) LIMIT 1
   `).length > 0
   )
 }
 
 /**
  * Adds a file token to one of the post's own `/api/files` URLs (other URLs
- * are returned as they are). Only for an owner's view of their own save, and
+ * are returned as they are). Only for owned or explicitly delivered media, and
  * only inside a phone request (`withFileGrant`): the web sends its session.
  */
 export function withFileToken(

@@ -60,6 +60,8 @@ export type FeedItemResponse = {
   savers?: Saver[]
   /** The viewer's own save is just for them. Signed-in viewers only. */
   isPrivate?: boolean
+  /** Accessible only through an explicit private send, never an owned save. */
+  directOnly?: boolean
 }
 
 /** Build a `FeedItemResponse` from a bookmark row and its joined data. */

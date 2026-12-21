@@ -12,7 +12,7 @@ import { wakeKeep } from '@/lib/keep/worker'
 import { keepReason } from '@/lib/keep/reason'
 import { ensurePoster } from '@/lib/keep/poster'
 import { canShrink, thumbFor, thumbWidth } from '@/lib/keep/thumb'
-import { keptFileAccess, ownsSave, validFileToken } from '@/lib/keep/file-access'
+import { keptFileAccess, mayPlayPrivate, validFileToken } from '@/lib/keep/file-access'
 import { getCurrentUserId } from '@/lib/auth/session'
 import { phoneCaller } from '@/lib/api/phone-auth'
 
@@ -217,7 +217,7 @@ export async function GET(
       privateToOwner = true
     } else {
       const who = await callerId()
-      privateToOwner = !!who && ownsSave(who, platform, id)
+      privateToOwner = !!who && mayPlayPrivate(who, platform, id)
     }
   }
   // Someone else's Just for me save: answer as if nobody had saved it.
@@ -276,7 +276,7 @@ export async function GET(
       currentAccess = keptFileAccess(platform, id)
     }
     privateToOwner =
-      currentAccess === 'private' && (token || (!!caller && ownsSave(caller, platform, id)))
+      currentAccess === 'private' && (token || (!!caller && mayPlayPrivate(caller, platform, id)))
     const currentModeration = readPostModeration(platform, id)
     if (
       currentAccess === 'unsaved' ||

@@ -38,7 +38,10 @@ vi.mock('@/components/next/theater/TheaterV2', () => ({
     lead,
     source,
   }: {
-    lead?: { post: { id: string; text: string; tags: string[] }; saved: boolean }
+    lead?: {
+      post: { id: string; text: string; tags: string[]; isPrivate?: boolean }
+      saved: boolean
+    }
     source: { shared?: boolean; search: { scope: string } }
   }) => (
     <div
@@ -47,6 +50,7 @@ vi.mock('@/components/next/theater/TheaterV2', () => ({
       data-scope={source.search.scope}
       data-saved={String(!!lead?.saved)}
       data-tags={lead?.post.tags.join(',')}
+      data-private={String(!!lead?.post.isPrivate)}
     >
       {lead ? `${lead.post.id}: ${lead.post.text}` : 'loading'}
     </div>
@@ -117,6 +121,19 @@ describe('PreviewTheater', () => {
     window.removeEventListener('nx-post-saved', saved)
   })
 
+  it('never silently retries a failed paste when watching the preview', async () => {
+    window.history.replaceState(null, '', '/jack/status/20?watch=1')
+    await act(async () => {
+      render(
+        <PreviewTheater
+          resolve={resolved({ ok: true, item: jack, seoEligible: false, related: null })}
+        />,
+      )
+    })
+    expect(await screen.findByTestId('theater')).toHaveTextContent('20: just setting up my twttr')
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+  })
+
   it('does not save on a reload', async () => {
     open.ctx = { ...open.ctx, navigationType: 'reload' as never }
     await act(async () => {
@@ -137,7 +154,9 @@ describe('PreviewTheater', () => {
     fetchMock.mockImplementation(
       async () =>
         new Response(
-          JSON.stringify({ items: [{ id: '20', platform: 'twitter', tags: ['private'] }] }),
+          JSON.stringify({
+            items: [{ id: '20', platform: 'twitter', tags: ['private'], isPrivate: true }],
+          }),
         ),
     )
     const resolve = resolved({ ok: true, item: jack, seoEligible: false, related: null })
@@ -145,6 +164,7 @@ describe('PreviewTheater', () => {
     const theater = await screen.findByTestId('theater')
     await waitFor(() => expect(theater).toHaveAttribute('data-saved', 'true'))
     expect(theater).toHaveAttribute('data-tags', 'private')
+    expect(theater).toHaveAttribute('data-private', 'true')
     const lookup = fetchMock.mock.calls.find(([url]) => String(url).startsWith('/api/feed?'))
     const params = new URL(String(lookup?.[0]), 'http://localhost').searchParams
     expect(params.get('idPlatform')).toBe('twitter')
@@ -156,6 +176,7 @@ describe('PreviewTheater', () => {
     rendered.rerender(<PreviewTheater resolve={resolve} />)
     expect(theater).toHaveAttribute('data-saved', 'false')
     expect(theater).toHaveAttribute('data-tags', '')
+    expect(theater).toHaveAttribute('data-private', 'false')
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
     open.ctx = { ...open.ctx, navigationType: 'navigate' }

@@ -16,6 +16,8 @@ object Privacy {
 
     fun isPrivate(post: PhonePost): Boolean = changed[post.key] ?: post.isPrivate
 
+    fun saved(post: PhonePost, isPrivate: Boolean) { changed[post.key] = isPrivate }
+
     /**
      * Ask the server (`POST /api/app/private`) and remember the answer.
      * Returns what it is now, or the failure.

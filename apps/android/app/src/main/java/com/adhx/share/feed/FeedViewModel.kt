@@ -39,6 +39,10 @@ enum class HomeTab { New, Channels, Live }
 
 data class FeedUi(
     val mode: String = FeedMode.NEW,
+    val sentQuery: String = "",
+    val inbox: Set<String>? = null,
+    val inboxVersion: Long? = null,
+    val hasDelivery: Boolean = false,
     val items: List<PhonePost> = emptyList(),
     val nextCursor: String? = null,
     /** No more pages to ask for. */
@@ -213,6 +217,8 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
     /** When the app went to the background (0: it hasn't). */
     private var awayAt = 0L
     private var feedJob: Job? = null
+    var inboxSession by androidx.compose.runtime.mutableLongStateOf(0L)
+        private set
     private var flushJob: Job? = null
     private var channelJob: Job? = null
 
@@ -259,14 +265,15 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         val lineup = mode == FeedMode.NEW && lineupSupported
         _feed.value = now.copy(loading = true, error = null)
         feedJob = viewModelScope.launch {
-            var result = AdhxApi(connection).feed(mode, now.nextCursor, types, lineup)
+            var result = AdhxApi(connection).feed(mode, now.nextCursor, types, lineup, now.sentQuery, withInbox = true)
             if (lineup && result is ApiResult.Failed && result.status == 400 && result.code == "bad_query") {
                 // An older server: New is the blend there.
                 lineupSupported = false
                 result = AdhxApi(connection).feed(mode, now.nextCursor, types)
             }
             val current = _feed.value
-            if (current.mode != mode || current.types != types) return@launch
+            if (!isActive || !connection.sameCredential(store.current()) || current.mode != mode ||
+                current.types != types || current.sentQuery != now.sentQuery) return@launch
             _feed.value = when (result) {
                 is ApiResult.Ok -> {
                     val had = current.items.mapTo(HashSet()) { it.key }
@@ -274,11 +281,14 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
                     val fresh = page.items.filter { it.key !in had }
                     // A server that ignores `types` still gets filtered here. A post
                     // someone sent you shows whatever its kind, as the server's New does.
-                    val (shown, left) = fresh.partition { MediaType.of(it.kind) in types || it.sentToYou }
+                    val (shown, left) = fresh.partition { mode == FeedMode.WEEKLY || mode == FeedMode.SENT ||
+                        MediaType.of(it.kind) in types || it.sentToYou }
                     val hiddenHere = current.hiddenHere.toMutableMap()
                     left.forEach { val t = MediaType.of(it.kind); hiddenHere[t] = (hiddenHere[t] ?: 0) + 1 }
                     current.copy(
                         items = current.items + shown,
+                        inbox = if (now.nextCursor == null) page.inbox else current.inbox,
+                        inboxVersion = if (now.nextCursor == null) page.inboxVersion else current.inboxVersion,
                         nextCursor = page.nextCursor,
                         // Also the end when a page brings nothing new, so it can't loop.
                         ended = page.nextCursor == null || page.caughtUp || fresh.isEmpty(),
@@ -345,25 +355,56 @@ class FeedViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun restart(mode: String, types: Set<String>) {
+    private fun restart(mode: String, types: Set<String>, sentQuery: String = "") {
+        inboxSession++
         seen.newSession(System.currentTimeMillis())
         flushSeen()
         feedJob?.cancel()
         feedPage = 0
-        _feed.value = FeedUi(mode = mode, types = types)
+        _feed.value = FeedUi(mode = mode, types = types, sentQuery = sentQuery)
         loadMoreFeed()
     }
 
     /** Start the feed over in [mode] ([FeedMode]): Watch it all again, or the Why sheet's switch. */
     fun setMode(mode: String) = restart(mode, _feed.value.types)
 
-    fun reloadFeed() = setMode(_feed.value.mode)
+    fun reloadFeed() = restart(_feed.value.mode, _feed.value.types, _feed.value.sentQuery)
+
+    fun searchSent(query: String) = restart(FeedMode.SENT, _feed.value.types, query.trim().take(120))
+
+    /** The stream carries no content. Reconcile only on connect, on a
+     * recipient-specific signal or after losing the connection. */
+    suspend fun followInbox() {
+        val connection = store.current() ?: return
+        val window = inboxSession
+        val api = AdhxApi(connection)
+        val active = { connection.sameCredential(store.current()) && window == inboxSession && _feed.value.inbox != null }
+        followLiveUpdates(stream = { api.liveChanges(inbox = true) }, active = active,
+            minimumDelayMs = 100, fallbackMs = 30_000, healthyRefreshMs = Long.MAX_VALUE, initialRefresh = false) {
+            val result = api.inbox()
+            if (active() && result is ApiResult.Ok) {
+                val ui = _feed.value
+                if (ui.inboxVersion != null && result.value.inboxVersion != null &&
+                    ui.inboxVersion != result.value.inboxVersion) {
+                    // A seen send can be withdrawn. Drop player and message
+                    // before reloading, even if the server goes away.
+                    reloadFeed()
+                    return@followLiveUpdates
+                }
+                val fresh = result.value.inbox.orEmpty().any { it !in ui.inbox.orEmpty() }
+                if (fresh && !ui.loading && feedPage >= ui.items.size &&
+                    (ui.mode == FeedMode.NEW || ui.mode == FeedMode.EVERYONE)) {
+                    setMode(FeedMode.SENT)
+                } else _feed.value = ui.copy(hasDelivery = fresh)
+            } else if (active() && result is ApiResult.Failed) signedOut(result, connection)
+        }
+    }
 
     /** The player is at [page]: count what's left behind, fetch more near the end. */
     fun onFeedPage(page: Int) {
         feedPage = page
         val now = _feed.value
-        seen.onStage(now.items.getOrNull(page)?.ref, page, System.currentTimeMillis())
+        seen.onStage(now.items.getOrNull(page)?.viewRef, page, System.currentTimeMillis())
         noteWatched()
         sendSeenSoon()
         if (now.error == null && page >= now.items.size - NEAR_END) loadMoreFeed()

@@ -7,6 +7,7 @@ import { searchPosts, type SearchRequest } from '@/lib/semantic/search'
 const UNRELATED_JEV = 0.5
 
 export interface FindResult {
+  pendingMeaning?: boolean
   items: SearchItem[]
   total: number
   understood: boolean
@@ -70,6 +71,7 @@ export async function findPosts(request: SearchRequest & { refine: boolean }): P
   const next = offset + result.hits.length
   return {
     items,
+    ...(result.pendingMeaning ? { pendingMeaning: true } : {}),
     total: result.total - dropped,
     understood: result.understood,
     close: result.close,

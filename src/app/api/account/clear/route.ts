@@ -49,6 +49,10 @@ export const POST = withAuth(async (_req, userId) => {
       db.delete(syncLogs).where(eq(syncLogs.userId, userId)).run()
       db.delete(userPreferences).where(eq(userPreferences.userId, userId)).run()
       db.delete(phoneSaveQueue).where(eq(phoneSaveQueue.userId, userId)).run()
+      db.run(sql`UPDATE invites SET welcome_picks = NULL WHERE created_by = ${userId}`)
+      db.run(sql`UPDATE phone_save_queue SET recipient_id = NULL, recipient_message = NULL,
+        private_choice = 1, is_private = 1, status = CASE WHEN status IN ('waiting','working') THEN 'failed' ELSE status END,
+        error_code = 'cancelled', error = 'This share was cancelled.' WHERE recipient_id = ${userId}`)
       // What you've seen in the feed starts over too.
       db.delete(postViews).where(eq(postViews.userId, userId)).run()
       db.delete(postWatchCounts).where(eq(postWatchCounts.userId, userId)).run()

@@ -253,6 +253,81 @@ describe('queued share privacy survives a closed phone sheet', () => {
     )
   }
 
+  it.each([true, false])(
+    'privately addresses a send once, even after a lost response (already staged %s)',
+    async (landed) => {
+      testInstance.db
+        .insert(schema.users)
+        .values([
+          { id: 'b', username: 'ben' },
+          { id: 'c', username: 'cal' },
+        ])
+        .run()
+      const { key, id } = await queue(true, 'abcdefghijklmnopqrstu')
+      const { PATCH } = await import('@/app/api/app/save/route')
+      const { saveQueueTick } = await import('@/lib/app/save-queue')
+      const { onInboxChange } = await import('@/lib/sends/changes')
+      const changed = vi.fn()
+      const stop = onInboxChange('b', changed)
+      try {
+        const direct = (to: string, flag = true, v = 1) =>
+          PATCH(
+            post(
+              '/api/app/save',
+              { id, to, private: flag, intentVersion: v, message: 'for your eyes only' },
+              { authorization: 'Bearer ' + key },
+            ),
+          )
+        if (landed) await saveQueueTick()
+        expect((await direct('ana')).status).toBe(400)
+        expect((await direct('nobody')).status).toBe(400)
+        expect((await direct('ben', false)).status).toBe(400)
+        expect(await (await direct('ben')).json()).toEqual({ ok: true, direct: true })
+        expect((await direct('ben')).status).toBe(200)
+        expect((await direct('cal', true, 2)).status).toBe(404)
+        await saveQueueTick()
+        expect(changed).toHaveBeenCalledTimes(1)
+        expect(pulses()).toHaveLength(0)
+        expect(saved(ID)).toMatchObject({ isPrivate: true, note: null })
+        expect(testInstance.db.select().from(schema.postSends).all()).toMatchObject([
+          { fromUserId: ANA, toUserId: 'b', note: 'for your eyes only', direct: true },
+        ])
+        expect(
+          testInstance.db.select().from(schema.phoneSaveQueue).all()[0].recipientMessage,
+        ).toBeNull()
+        testInstance.sqlite.prepare('DELETE FROM post_sends').run()
+        await direct('ben')
+        expect(changed).toHaveBeenCalledTimes(1)
+        expect(testInstance.db.select().from(schema.postSends).all()).toEqual([])
+      } finally {
+        stop()
+      }
+    },
+  )
+
+  it('keeps a repeat out of the group when the recipient is banned during processing', async () => {
+    testInstance.db.insert(schema.users).values({ id: 'b', username: 'ben' }).run()
+    const { enqueueSave, saveQueueTick, queuedSave } = await import('@/lib/app/save-queue')
+    const url = 'https://youtu.be/' + ID
+    enqueueSave(ANA, url, undefined, { private: false, note: 'original' })
+    await saveQueueTick()
+    expect(saved(ID)).toMatchObject({ isPrivate: false, note: 'original' })
+    const receipt = enqueueSave(ANA, url, undefined, {
+      delivery: { recipientId: 'b', message: 'confidential' },
+    })
+    testInstance.db
+      .insert(schema.userBans)
+      .values({ userId: 'b', createdBy: ANA, createdAt: new Date().toISOString() })
+      .run()
+    await saveQueueTick()
+    expect(saved(ID)).toMatchObject({ isPrivate: true, note: 'original' })
+    expect(testInstance.db.select().from(schema.postSends).all()).toEqual([])
+    expect(queuedSave(ANA, receipt.id)).toMatchObject({
+      state: 'failed',
+      errorCode: 'not_delivered',
+    })
+  })
+
   it('keeps a deferred save private until its choice is durably acknowledged, even if it already landed', async () => {
     const { key, id } = await queue(true)
     const { saveQueueTick } = await import('@/lib/app/save-queue')

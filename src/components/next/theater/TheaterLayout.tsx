@@ -24,7 +24,8 @@ import { articleHeadline, postCoverSrc, postText, TITLED_NETWORKS } from '../pos
 import { kindOf, resultKey, type SearchResultItem } from '../search/model'
 import { orderedSavers, saverName } from '../savers'
 import { Faces } from '../moments/LiveTogether'
-import { LikeThumb, WhyIcon, WhyLead, whyKind, whyLabel, FeedSwitch } from './FeedParts'
+import { sentDetail, LikeThumb, WhyIcon, WhyLead, whyKind, whyLabel, FeedSwitch } from './FeedParts'
+import { ExtraFeeds } from './ExtraFeeds'
 import { Sheet, SwitchLook } from './TheaterSheets'
 import type { NavId } from '../PrimaryNav'
 
@@ -467,10 +468,10 @@ const COUNT_WORDS = [
  * reasons keep the feed's own words.
  */
 export function whyDetail(
-  reason: { kind: string; text: string; note?: string },
+  reason: { kind: string; text: string; note?: string; at?: number },
   savers: readonly Saver[] | undefined,
 ): string {
-  if (reason.kind === 'sent' && reason.note) return `${reason.text}: “${reason.note}”`
+  if (reason.kind === 'sent') return sentDetail(reason)
   if (reason.kind !== 'together' || !savers || savers.length < 2) return reason.text
   // Friends first, newest first; you last, in lower case mid-sentence.
   const names = [
@@ -601,6 +602,7 @@ export function PhoneTabs({
           <Link
             key={tab.id}
             href={tab.href}
+            prefetch={false}
             aria-current={on ? 'page' : undefined}
             className={cn(
               // Tighter under 380px so the header keeps its 16px edge on the smallest phones.
@@ -628,7 +630,12 @@ export function PhoneTabs({
 /** Gob, linking home: the phone header's first mark. */
 export function PhoneGob({ className }: { className?: string }) {
   return (
-    <Link href="/" aria-label="adhx home" className={cn('gob-host flex shrink-0', className)}>
+    <Link
+      href="/"
+      prefetch={false}
+      aria-label="adhx home"
+      className={cn('gob-host flex shrink-0', className)}
+    >
       <Gob size={34} />
     </Link>
   )
@@ -756,6 +763,7 @@ export function FeedFilterSheet({
         onChange={onMode}
         className="w-full [&>button]:h-11 [&>button]:flex-1"
       />
+      <ExtraFeeds mode={mode} onChange={onMode} />
       {waiting && <p className="m-0 px-1 text-[13px] text-nx-ink-faint">{waiting}</p>}
       <button
         type="button"

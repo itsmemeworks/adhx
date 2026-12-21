@@ -4,6 +4,7 @@ import { withAuth } from '@/lib/api/with-auth'
 import { handleRouteError } from '@/lib/api/response'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { findPosts } from '@/lib/semantic/find'
+import { rerankAvailable } from '@/lib/semantic/rerank'
 import { TUNING, type SearchScope, type SearchType } from '@/lib/semantic/search'
 
 const MAX_QUERY = 200
@@ -68,15 +69,27 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
   }
 
   try {
-    const result = await findPosts({ q, scope, type, wordsOnly, userId, limit, offset, refine })
+    const quick = !refine && !offset && params.get('quick') === '1'
+    const result = await findPosts({
+      q,
+      scope,
+      type,
+      wordsOnly,
+      userId,
+      limit,
+      offset,
+      refine,
+      ...(quick ? { quick: true } : {}),
+    })
+    const canRefine = !!result.pendingMeaning || (result.items.length > 1 && rerankAvailable())
     // The settled search (after a pause) counts for admins: found or not, and its mode.
-    if (refine) {
+    if (refine || (quick && !canRefine && q.trim())) {
       noteSearch(userId, {
         mode: wordsOnly || !result.understood ? 'words' : 'meaning',
         found: result.items.length > 0 && result.close !== false,
       })
     }
-    return noStore(NextResponse.json(result))
+    return noStore(NextResponse.json(quick ? { ...result, canRefine } : result))
   } catch (error) {
     return noStore(
       handleRouteError(error, { endpoint: '/api/search', userId, message: 'Search failed' }),

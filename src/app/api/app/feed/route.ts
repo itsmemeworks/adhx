@@ -4,13 +4,13 @@ import { toPhonePost } from '@/lib/app/phone-post'
 import { parseBlendQuery } from '@/lib/feed/blend'
 import { blendPage } from '@/lib/feed/blend-db'
 import { checkRateLimit } from '@/lib/rate-limit'
-import { inboxDeliveries } from '@/lib/sends/sends'
+import { inboxSnapshot } from '@/lib/sends/sends'
 import { captureException } from '@/lib/sentry'
 
 const LIMIT = { windowMs: 60_000, max: 60 }
 
 /**
- * GET /api/app/feed?mode=new|everyone|friends|mine|lineup&types=video,photo&cursor&limit
+ * GET /api/app/feed?mode=new|lineup|everyone|friends|mine|sent|weekly&types=video,photo&cursor&limit
  * — the blended feed for the phone: `{ items: PhonePost[], nextCursor,
  * caughtUp, nothingYet, total, types, waiting, hidden }`. `types` (video, photo, text,
  * article; audio plays with video) defaults to the stored choice
@@ -19,6 +19,7 @@ const LIMIT = { windowMs: 60_000, max: 60 }
  * `POST /api/app/seen`. `hidden` is `waiting` again under the name the
  * iPhone and Android apps read ("4 text posts waiting · Show them").
  *
+ * `sent` (optional `q`) and `weekly` include every kind.
  * `mode=lineup` is New on the phones: Just saved (since you last looked),
  * Not seen yet, then For you, always in that order. Each item says its
  * `section` (`just`, `unseen`, `foryou`) and `sections` counts each part.
@@ -35,22 +36,20 @@ export const GET = withPhoneKey(async (request, { userId }) => {
   }
   try {
     if (params.get('inbox') === '1') {
-      return NextResponse.json(
-        { inbox: inboxDeliveries(userId) },
-        { headers: { 'Cache-Control': 'no-store' } },
-      )
+      return NextResponse.json(inboxSnapshot(userId), { headers: { 'Cache-Control': 'no-store' } })
     }
     // Read before blending so a concurrent send can never be silently skipped.
     const inbox =
-      !query.cursor && params.get('withInbox') === '1' ? inboxDeliveries(userId) : undefined
+      !query.cursor && params.get('withInbox') === '1' ? inboxSnapshot(userId) : undefined
     const page = await blendPage(userId, query.mode, {
       limit: query.limit,
       cursor: query.cursor,
       types: query.types,
+      query: query.mode === 'sent' ? (params.get('q') ?? undefined) : undefined,
     })
     return NextResponse.json(
       {
-        ...(inbox ? { inbox } : {}),
+        ...inbox,
         items: page.items.map((post) => ({
           ...toPhonePost(
             {

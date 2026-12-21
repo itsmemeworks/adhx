@@ -60,6 +60,7 @@ type SupervisorState = {
   pending: Map<number, Pending>
   nextId: number
   cache: Map<string, Float32Array>
+  queries?: Map<string, Promise<Float32Array>>
 }
 
 const g = globalThis as unknown as { __adhxSemanticSupervisor?: SupervisorState }
@@ -289,9 +290,19 @@ export async function embedQuery(prompt: string): Promise<Float32Array> {
     state.cache.set(prompt, cached)
     return cached
   }
-  const [vector] = await requestVectors([prompt], QUERY_TIMEOUT_MS)
-  remember(prompt, vector)
-  return vector
+  // Instant and settled search can overlap on a cold model. Share only the
+  // embedding, never a viewer's results or access decisions.
+  const queries = (state.queries ??= new Map())
+  const existing = queries.get(prompt)
+  if (existing) return existing
+  const next = requestVectors([prompt], QUERY_TIMEOUT_MS)
+    .then(([vector]) => {
+      remember(prompt, vector)
+      return vector
+    })
+    .finally(() => queries.delete(prompt))
+  queries.set(prompt, next)
+  return next
 }
 
 /** Many prompts at once (e.g. naming channels). Not cached. */

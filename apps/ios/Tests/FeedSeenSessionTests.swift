@@ -9,12 +9,13 @@ struct PostRef: Hashable { let key: String }
 struct PhonePost {
   let key: String
   var ref: PostRef { PostRef(key: key) }
+  var viewRef: PostRef { ref }
   var kind = "video"
   var sentToYou = false
   var section: LineupSection? = .just
   var savers: [Saver] = []
 }
-enum FeedMode { case new, everyone, friends, mine }
+enum FeedMode { case new, everyone, friends, mine, sent, weekly }
 enum FeedType: String, CaseIterable {
   case video, photo, text, article
   static let standard: Set<FeedType> = [.video, .photo]
@@ -27,6 +28,7 @@ enum LineupSection: CaseIterable {
 struct FeedPage {
   var items: [PhonePost]
   var inbox: Set<String>? = []
+  var inboxVersion: Int? = 0
   var nextCursor: String? = nil
   var caughtUp = true
   var hidden: [FeedType: Int] = [:]
@@ -53,13 +55,19 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
   var pausedPage: CheckedContinuation<FeedPage, Never>?
   var pausedInbox: CheckedContinuation<Set<String>, Never>?
   var suspendRequests = false
-  func inboxDeliveries() async throws -> Set<String> {
-    if suspendRequests { return await withCheckedContinuation { pausedInbox = $0 } }
-    return arrivals
+  var version = 0
+  func inboxDeliveries() async throws -> (deliveries: Set<String>, version: Int?) {
+    if suspendRequests {
+      let values = await withCheckedContinuation { pausedInbox = $0 }
+      return (values, version)
+    }
+    return (arrivals, version)
   }
-  func feed(mode: FeedMode, cursor: String?, types: Set<FeedType>, lineup: Bool = false)
+  var requestedSearch = ""
+  func feed(mode: FeedMode, cursor: String?, types: Set<FeedType>, lineup: Bool = false, sentQuery: String = "")
     async throws -> FeedPage
   {
+    requestedSearch = sentQuery
     if suspendRequests { return await withCheckedContinuation { pausedPage = $0 } }
     return page
   }
@@ -153,6 +161,7 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
     await feed.checkInbox()
     precondition(feed.hasDelivery && feed.currentKey == "a" && feed.presentation == session)
     await feed.openDelivery()
+    precondition(feed.mode == .sent, "watch opens delivery history, not the first welcome pick")
     precondition(!feed.hasDelivery && feed.currentKey == "new" && feed.presentation != session)
     // A read disappearing from the inbox should not make another banner.
     client.arrivals = []
@@ -171,11 +180,24 @@ enum KnownPeople { static func remember(_ people: [Saver]) {} }
     client.arrivals = ["another"]
     client.page = FeedPage(items: [PhonePost(key: "arrived", sentToYou: true)], inbox: client.arrivals)
     await feed.checkInbox()
-    precondition(feed.mode == .new && feed.currentKey == "arrived" && !feed.hasDelivery)
+    precondition(feed.mode == .sent && feed.currentKey == "arrived" && !feed.hasDelivery)
+    await feed.setMode(.sent)
+    await feed.searchSent("  match  ")
+    precondition(client.requestedSearch == "match" && feed.sections == nil && feed.currentKey == "arrived")
+    client.version = 1
+    client.arrivals = []
+    client.page = FeedPage(items: [], inboxVersion: 1)
+    await feed.checkInbox()
+    precondition(feed.items.isEmpty && feed.sentQuery == "match", "withdrawal clears a seen delivery and keeps the filter")
+    client.page = FeedPage(items: [PhonePost(key: "story", kind: "text")], inboxVersion: 1)
+    await feed.setMode(.weekly)
+    precondition(feed.currentKey == "story", "weekly includes text even with the default Home filter")
+    precondition(client.requestedSearch == "" && feed.sentQuery.isEmpty && feed.atEnd)
     client.page = FeedPage(items: [PhonePost(key: "older-server")], inbox: nil)
     await feed.checkAgain()
     precondition(feed.currentKey == "older-server" && feed.inbox == nil)
     feed.pause()
+    client.version = 0
     await reconnect(client)
     await scheduledSeen(client)
     print(

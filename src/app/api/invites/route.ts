@@ -58,10 +58,19 @@ export const POST = withAuth(async (request: NextRequest, userId) => {
       },
     )
   }
-  const body = (await request.json().catch(() => ({}))) as { nameHint?: unknown; group?: unknown }
+  const body = (await request.json().catch(() => ({}))) as {
+    nameHint?: unknown
+    group?: unknown
+    picks?: unknown
+  }
   const group = body?.group === true
-  const created = createInvite(userId, { nameHint: body?.nameHint, group })
+  const created = createInvite(userId, { nameHint: body?.nameHint, group, picks: body?.picks })
   if (!created.ok) {
+    if (created.reason === 'bad_picks')
+      return NextResponse.json(
+        { error: 'Choose up to three videos you still share.' },
+        { status: 400, headers: NO_STORE },
+      )
     return created.reason === 'too_many'
       ? NextResponse.json(
           { error: `You have ${MAX_PENDING_INVITES} invites waiting. Revoke one first.` },

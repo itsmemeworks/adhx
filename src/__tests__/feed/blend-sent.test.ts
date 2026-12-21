@@ -71,6 +71,7 @@ describe('sent to you', () => {
       kind: 'sent',
       text: 'Pete sent you this',
       username: 'pete',
+      at: NOW - H,
       note: 'this is so you',
     })
     const order = blend([...fresh, sent], ctx, 'new').map((p) => p.key)

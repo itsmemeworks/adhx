@@ -134,7 +134,24 @@ data class QueuedPrivacyRequest(
     val id: String,
     @SerialName("private") val isPrivate: Boolean? = null,
     val intentVersion: Long? = null,
+    val to: String? = null,
+    val message: String? = null,
 )
+
+@Serializable data class DeliveryAck(val direct: Boolean = false)
+@Serializable data class WelcomePick(val platform: String, val id: String, val note: String? = null)
+@Serializable data class WelcomeVideo(
+    val platform: String, val id: String, val author: String, val text: String, val poster: String,
+) {
+    val key: String get() = "$platform:$id"
+}
+@Serializable data class WelcomeOptions(val picks: List<WelcomeVideo>)
+@Serializable data class InviteRequest(val picks: List<WelcomePick>? = null)
+@Serializable data class KeepRequest(
+    val platform: String, val id: String, @SerialName("private") val isPrivate: Boolean,
+    val to: String?, val message: String?, val keep: Boolean,
+)
+@Serializable data class KeepResult(val saved: Boolean, val sent: Boolean)
 
 @Serializable
 data class SaveResponse(
@@ -244,9 +261,18 @@ data class PhonePost(
     val reactions: ReactionSummary? = null,
     /** New's lineup: just · unseen · foryou ([Lineup]). Only on `mode=lineup`. */
     val section: String? = null,
+    val directOnly: Boolean = false,
 ) {
     /** Someone sent it to you and you haven't seen it yet ("Pete sent you this"). */
     val sentToYou: Boolean get() = whyReasons.any { it.kind == WhyKind.SENT }
+
+    /** A delayed receipt must keep its original audience after a withdrawal. */
+    val viewRef: PostRef get() {
+        val through = whyReasons.filter { it.kind == WhyKind.SENT }
+            .mapNotNull { it.at?.takeIf { time -> time in 0L..8640000000000000L } }.maxOrNull()
+        return PostRef(platform, id, directOnly || isPrivate || whyReasons.any { it.direct },
+            through ?: if (sentToYou) null else 0L)
+    }
 
     val key: String get() = "$platform:$id"
 
@@ -276,6 +302,9 @@ data class WhyReason(
     val post: ReasonPost? = null,
     /** Only on the recipient's sent reason, independent of any public save. */
     val note: String? = null,
+    val at: Long? = null,
+    val welcome: Int? = null,
+    val direct: Boolean = false,
 )
 
 /** The post behind a reason ("Like the baby videos you kept"): yours, with its poster (relative). */
@@ -387,6 +416,7 @@ data class SearchResponse(
     /** false: nothing matched closely; these are the nearest. */
     val close: Boolean = true,
     val nextOffset: Int? = null,
+    val canRefine: Boolean = false,
 )
 
 @Serializable
@@ -417,7 +447,12 @@ object KeepStatus {
 // it are newer than some servers, so everything here decodes loosely.
 
 @Serializable
-data class PostRef(val platform: String, val id: String)
+data class PostRef(
+    val platform: String,
+    val id: String,
+    val privateView: Boolean = false,
+    val sentThrough: Long? = null,
+)
 
 /** `POST /api/app/private`. */
 @Serializable
@@ -432,6 +467,8 @@ data class PrivateResponse(@SerialName("private") val isPrivate: Boolean = false
 
 /** The feed's modes: what you haven't seen, everyone's, your friends' only, or yours. */
 object FeedMode {
+    const val SENT = "sent"
+    const val WEEKLY = "weekly"
     const val NEW = "new"
     const val EVERYONE = "everyone"
     const val FRIENDS = "friends"
@@ -482,6 +519,8 @@ data class FeedResponse(
     val hidden: Map<String, Int> = emptyMap(),
     /** The lineup: how many posts each part holds (`{ just, unseen, foryou }`). Null outside it. */
     val sections: Map<String, Int>? = null,
+    val inbox: Set<String>? = null,
+    val inboxVersion: Long? = null,
 )
 
 /** The kinds of post the feed filter picks between (`types=` on `/api/app/feed`). */
@@ -879,7 +918,7 @@ object JoinDecision {
 
 /** `POST /api/app/people/requests/{id}`. */
 @Serializable
-data class JoinDecisionRequest(val decision: String)
+data class JoinDecisionRequest(val decision: String, val picks: List<WelcomePick>? = null)
 
 /** What the account is now: approved · pending (Not now) · declined. */
 @Serializable
@@ -976,6 +1015,7 @@ data class SendPerson(
     val has: Boolean = false,
     /** You've sent it to them already. */
     val sent: Boolean = false,
+    val direct: Boolean = false,
 ) {
     val label: String get() = name?.trim()?.takeIf { it.isNotEmpty() } ?: username
     val asSaver: Saver get() = Saver(username = username, name = name, avatarUrl = avatarUrl)
@@ -987,6 +1027,8 @@ data class SendTargets(
     val sendable: Boolean = true,
     @Serializable(with = LenientSendPeopleSerializer::class)
     val people: List<SendPerson> = emptyList(),
+    val privateSend: Boolean = false,
+    val direct: Boolean = false,
 )
 
 /** `POST /api/app/send`. */
@@ -996,6 +1038,8 @@ data class SendRequest(
     val id: String,
     val to: List<String>,
     val note: String? = null,
+    val direct: Boolean = false,
+    val revoke: Boolean = false,
 )
 
 /** Someone it didn't go to, and why: has · sent · unknown. */

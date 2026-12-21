@@ -87,6 +87,7 @@ describe('Phase 4 startup migration', () => {
   it('adds the per-post watcher index to existing libraries idempotently', () => {
     const { databasePath, migrationsPath, sqlite } = createMigrationFixture()
     sqlite.exec('DROP INDEX post_views_post_seen_idx')
+    sqlite.exec('ALTER TABLE post_views DROP COLUMN is_private')
     sqlite.prepare("INSERT INTO users(id, username) VALUES ('watcher', 'watcher')").run()
     sqlite
       .prepare('INSERT INTO post_views VALUES (?, ?, ?, ?)')
@@ -109,7 +110,9 @@ describe('Phase 4 startup migration', () => {
         ),
       ).toBe(true)
       expect(plan.some((r) => r.detail.includes('TEMP B-TREE'))).toBe(false)
-      expect(migrated.prepare('SELECT count(*) AS n FROM post_views').get()).toEqual({ n: 1 })
+      expect(
+        migrated.prepare('SELECT count(*) AS n, max(is_private) AS privacy FROM post_views').get(),
+      ).toEqual({ n: 1, privacy: 0 })
     } finally {
       migrated.close()
     }

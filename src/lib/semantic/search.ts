@@ -38,6 +38,8 @@ export type SearchType = 'all' | 'videos' | 'photos' | 'text' | 'articles'
 export type MatchSignal = 'words' | 'picture' | 'video' | 'keywords' | 'speech' | 'screen'
 
 export interface SearchRequest {
+  /** Interactive first page only. Continue embedding while showing text hits. */
+  quick?: boolean
   q: string
   scope: SearchScope
   type: SearchType
@@ -78,6 +80,7 @@ export function strengthOf(score: number, understood = true): MatchStrength {
 }
 
 export interface SearchResult {
+  pendingMeaning?: boolean
   hits: SearchHit[]
   /** Hits available beyond this page (bounded by the candidate pool). */
   total: number
@@ -226,12 +229,36 @@ export async function searchPosts(
   const q = request.q.trim()
   if (!q) return { hits: [], total: 0, understood: true, close: false }
   const pool = request.type === 'all' ? TUNING.pool : TUNING.typedPool
-  const mine = request.scope === 'mine' ? await savedKeys(request.userId) : undefined
-
   const embed = deps.embed ?? embedQuery
-  const [vector] = await Promise.all([embed(queryPrompt(q)).catch(() => null), refreshIndex()])
+  const ready = Promise.all([embed(queryPrompt(q)).catch(() => null), refreshIndex()]).then(
+    ([value]) => value,
+  )
+  // Only an interactive first pass gets a short budget. A slow model keeps
+  // warming the cache for the settled query. Never use a partial index.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let vector: Float32Array | null | undefined
+  try {
+    vector =
+      request.quick && !request.offset
+        ? await Promise.race([
+            ready,
+            new Promise<undefined>((resolve) => {
+              timer = setTimeout(() => resolve(undefined), 145)
+            }),
+          ])
+        : await ready
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+  // FTS already scopes by account in SQL. Avoid reading the whole personal
+  // library into a JS Set for a keyword-only request.
+  const mine = vector && request.scope === 'mine' ? await savedKeys(request.userId) : undefined
 
-  const keywords = keywordSearch(request.q, pool, mine ? request.userId : undefined)
+  const keywords = keywordSearch(
+    request.q,
+    pool,
+    request.scope === 'mine' ? request.userId : undefined,
+  )
   const vectors: Partial<Record<'words' | 'picture' | 'video', VectorList>> = {}
   if (vector) {
     const kinds: UnderstandingKind[] = request.wordsOnly ? ['text'] : ['text', 'image', 'video']
@@ -252,7 +279,7 @@ export async function searchPosts(
     )
   }
   ranked = await allowedOnly(ranked, {
-    mine: !!mine,
+    mine: request.scope === 'mine',
     type: request.type,
     userId: request.userId,
   })
@@ -265,12 +292,13 @@ export async function searchPosts(
     hits: page.map((r) => ({
       ...r,
       ...split(r.key),
-      strength: strengthOf(r.score, vector !== null),
+      strength: strengthOf(r.score, !!vector),
     })),
     total: ranked.length,
-    understood: vector !== null,
+    understood: !!vector,
+    ...(vector === undefined ? { pendingMeaning: true } : {}),
     // Without meaning, keyword hits are exact words: close by definition.
-    close: ranked.length > 0 && (vector === null || ranked[0].score >= TUNING.closeScore),
+    close: ranked.length > 0 && (!vector || ranked[0].score >= TUNING.closeScore),
   }
 }
 

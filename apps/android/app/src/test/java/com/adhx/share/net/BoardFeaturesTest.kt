@@ -5,6 +5,8 @@ import com.adhx.share.feed.sender
 import com.adhx.share.feed.whyChipLabel
 import com.adhx.share.library.SendRow
 import com.adhx.share.ui.Copy
+import com.adhx.share.ui.AudienceDraft
+import com.adhx.share.ui.SaveAudience
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -17,6 +19,67 @@ import org.junit.Test
 /** Send to your people, forming alerts, the like thumbnail and Keep this channel (board-features contract). */
 class BoardFeaturesTest {
     private val json = AdhxApi.json
+
+    @Test fun changingAudienceOrFriendDoesNotCarryOverPrivateWords() {
+        val friend = AudienceDraft(SaveAudience.MINE, words = "For myself").audience(SaveAudience.FRIEND)
+        assertFalse(friend.ready)
+        assertEquals("", friend.words)
+        val first = friend.recipient("lee").copy(words = "For Lee")
+        assertTrue(first.ready)
+        assertEquals(true, first.choice)
+        assertEquals("", first.recipient("sam").words)
+        assertNull(first.audience(SaveAudience.EVERYONE).to)
+        assertEquals("", first.audience(SaveAudience.EVERYONE).words)
+        assertEquals(false, first.audience(SaveAudience.EVERYONE).choice)
+        assertNull(AudienceDraft(SaveAudience.EVERYONE).choice)
+    }
+
+    @Test fun sentHistoryKeepsDistinctPeopleAndNeverCarriesAQueryToWeekly() = runBlocking {
+        MockWebServer().use { server ->
+            val api = AdhxApi(server.url("/").toString(), "phone-key")
+            server.enqueue(MockResponse().setBody("""{"inbox":["r1"],"items":[{
+                "platform":"youtube","id":"video","kind":"video","directOnly":true,
+                "whyReasons":[
+                {"kind":"sent","text":"Sam sent this","username":"sam1","welcome":1,"at":1761000000000,"note":"One"},
+                {"kind":"sent","text":"Sam sent this","username":"sam2","direct":true,"note":"Two"},
+                {"kind":"fresh","text":"New","welcome":2,"at":123,"note":"Ignored","direct":true}
+                ]}]}"""))
+            val page = (api.feed(FeedMode.SENT, sentQuery = "  hello you  ", withInbox = true) as ApiResult.Ok).value
+            val get = server.takeRequest().requestUrl!!
+            assertEquals("hello you", get.queryParameter("q"))
+            assertEquals("sent", get.queryParameter("mode"))
+            assertEquals(setOf("r1"), page.inbox)
+            val post = page.items.single()
+            assertTrue(post.directOnly)
+            assertEquals(listOf("One", "Two"), post.whyReasons.mapNotNull { it.note })
+            assertEquals(1761000000000L, post.whyReasons.first().at)
+            assertEquals(listOf(1), post.whyReasons.mapNotNull { it.welcome })
+            assertEquals(listOf(false, true, false), post.whyReasons.map { it.direct })
+            assertTrue(post.viewRef.privateView)
+            assertFalse(post.ref.privateView)
+            assertEquals(1761000000000L, post.viewRef.sentThrough)
+            assertEquals(0L, post.copy(whyReasons = emptyList()).viewRef.sentThrough)
+            server.enqueue(MockResponse().setBody("""{"items":[]}"""))
+            api.feed(FeedMode.WEEKLY, sentQuery = "hello you")
+            assertEquals("/api/app/feed?mode=weekly", server.takeRequest().path)
+        }
+    }
+
+    @Test fun explicitPrivateSendAndWithdrawalAreSeparateFromAGroupSave() = runBlocking {
+        MockWebServer().use { server ->
+            val api = AdhxApi(server.url("/").toString(), "phone-key")
+            server.enqueue(MockResponse().setBody("""{"sendable":true,"privateSend":true,"people":[{"username":"lee","direct":true}]}"""))
+            val list = (api.sendTargets("youtube", "video") as ApiResult.Ok).value
+            assertTrue(list.privateSend)
+            assertTrue(list.people.single().direct)
+            server.takeRequest()
+            server.enqueue(MockResponse().setBody("""{"sent":["lee"]}"""))
+            api.sendTo("youtube", "video", listOf("lee"), direct = true, revoke = true)
+            val body = server.takeRequest().body.readUtf8()
+            assertTrue(body.contains("\"direct\":true"))
+            assertTrue(body.contains("\"revoke\":true"))
+        }
+    }
 
     // 1. Send straight to your people
 
@@ -91,7 +154,7 @@ class BoardFeaturesTest {
             assertEquals(listOf("ana"), (targets as ApiResult.Ok).value.people.map { it.username })
             val get = server.takeRequest()
             assertEquals("GET", get.method)
-            assertEquals("/api/app/send?platform=youtube&id=abc", get.path)
+            assertEquals("/api/app/send?direct=1&platform=youtube&id=abc", get.path)
             assertEquals("Bearer phone-key", get.getHeader("Authorization"))
 
             server.enqueue(MockResponse().setBody("""{"sent":["ana"],"skipped":[{"username":"ben","reason":"has"}]}"""))

@@ -121,6 +121,7 @@ export function feedUrl(
   cursor?: string | null,
   limit = 20,
   types?: readonly FeedKind[] | null,
+  query?: string,
 ): string {
   const params = new URLSearchParams({
     mode: mode === 'new' ? 'lineup' : mode,
@@ -128,6 +129,7 @@ export function feedUrl(
   })
   if (types?.length) params.set('types', types.join(','))
   if (cursor) params.set('cursor', cursor)
+  if (mode === 'sent' && query?.trim()) params.set('q', query.trim())
   return `/api/feed/blend?${params}`
 }
 
@@ -341,6 +343,28 @@ export function insertAfter(
   const fresh = more.filter((m) => !headKeys.has(resultKey(m)))
   const tail = items.slice(current + 1).filter((i) => !incoming.has(resultKey(i)))
   return [...head, ...fresh, ...tail]
+}
+
+/** A repeated save can refer to the preview already on screen or a post we've passed. */
+export function placePaste(
+  items: SearchResultItem[],
+  current: number,
+  pasted: SearchResultItem,
+): { items: SearchResultItem[]; index: number } {
+  const key = resultKey(pasted)
+  const previous = items.findIndex((item) => resultKey(item) === key)
+  if (previous >= 0 && previous <= current) {
+    const updated = items.slice()
+    const item = items[previous]
+    // Keep the exact stage and its playback position. Only ownership changed.
+    const { tags, isPrivate } = pasted.post
+    updated[previous] = { ...item, saved: true, post: { ...item.post, tags, isPrivate } }
+    return { items: updated, index: previous }
+  }
+  return {
+    items: insertAfter(items, current, [pasted]),
+    index: Math.min(items.length, current + 1),
+  }
 }
 
 /** Saved posts coming up soon, to move to the front of the understanding queue. */

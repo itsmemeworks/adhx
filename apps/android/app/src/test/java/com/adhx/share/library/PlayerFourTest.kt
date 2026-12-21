@@ -20,6 +20,23 @@ import java.time.ZoneOffset
 
 /** Picking up where you left off, can't play, Up next's chips and replies (boards 14.2–14.9). */
 class PlayerFourTest {
+    @Test fun aLateVideoClearsOnlyItsOwnTimeout() {
+        val play = Playback()
+        play.slowStart()
+        assertEquals(Trouble.CANT_LOAD, play.trouble)
+        play.arrived()
+        assertNull(play.problem)
+        assertNull(play.trouble)
+        play.slowStart()
+        assertNull(play.trouble)
+        play.resetForPlayer(true)
+        play.slowStart()
+        play.failed("Decoder problem")
+        play.arrived()
+        assertEquals("Decoder problem", play.problem)
+        assertEquals(Trouble.CANT_LOAD, play.trouble)
+    }
+
     private val now = Instant.parse("2026-10-22T12:00:00Z").toEpochMilli()
     private val utc = ZoneOffset.UTC
 

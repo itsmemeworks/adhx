@@ -1,4 +1,5 @@
 import { PRIVATE_DEFAULT_KEY } from '@/lib/bookmarks/privacy'
+import { validatePicks, welcomeMember } from '@/lib/sends/welcome'
 import { notifyInviteChange } from '@/lib/admin/invite-events'
 import crypto from 'crypto'
 import { and, asc, desc, eq, gt, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm'
@@ -149,11 +150,11 @@ function cleanNameHint(raw: unknown): string | null {
 
 export type CreateInviteResult =
   | { ok: true; id: string; token: string; expiresAt: string }
-  | { ok: false; reason: 'forbidden' | 'too_many' }
+  | { ok: false; reason: 'forbidden' | 'too_many' | 'bad_picks' }
 
 export function createInvite(
   userId: string,
-  options: { nameHint?: unknown; group?: boolean } = {},
+  options: { nameHint?: unknown; group?: boolean; picks?: unknown } = {},
   now = Date.now(),
 ): CreateInviteResult {
   if (!mayCreateInvites(userId)) return { ok: false, reason: 'forbidden' }
@@ -175,6 +176,8 @@ export function createInvite(
       )
       .all()
     if (Number(pending) >= MAX_PENDING_INVITES) return { ok: false, reason: 'too_many' }
+    const picks = options.picks === undefined ? [] : validatePicks(userId, options.picks)
+    if (!picks) return { ok: false, reason: 'bad_picks' }
     db.insert(invites)
       .values({
         id,
@@ -185,6 +188,7 @@ export function createInvite(
         // A group link is for whoever's in the chat, so no name to suggest.
         nameHint: options.group ? null : cleanNameHint(options.nameHint),
         maxUses: options.group ? GROUP_LINK_MAX_USES : null,
+        welcomePicks: picks.length ? JSON.stringify(picks) : null,
       })
       .run()
     return { ok: true, id, token, expiresAt: new Date(expiresAt).toISOString() }
@@ -448,6 +452,7 @@ export function redeemInvite(
       db.insert(users).values({ id: userId, username, usernameChosen: true, approval }).run()
       db.insert(userIdentities).values({ provider: 'invite', providerId: invite.id, userId }).run()
       db.update(invites).set({ usedBy: userId }).where(eq(invites.id, invite.id)).run()
+      if (approval === 'approved') welcomeMember(invite.id, userId, now)
       return approval
     })
     if (claimed) {

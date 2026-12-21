@@ -7,6 +7,7 @@ import Combine
 @MainActor
 final class FeedModel: ObservableObject {
     @Published private(set) var mode: FeedMode = .new
+    @Published private(set) var sentQuery = ""
     @Published private(set) var items: [PhonePost] = []
     @Published private(set) var loadedOnce = false
     @Published private(set) var loading = false
@@ -32,6 +33,7 @@ final class FeedModel: ObservableObject {
     /// A replacement queue starts a new pager, even if the old one was at its end.
     @Published private(set) var presentation = UUID()
     @Published private(set) var inbox: Set<String>?
+    private var inboxVersion: Int?
     @Published private(set) var hasDelivery = false
 
     /// Reconcile after a send or reconnect. Never replace a playing queue
@@ -45,7 +47,16 @@ final class FeedModel: ObservableObject {
             // A foreground reload can install a newer inbox while this request is in flight.
             guard !Task.isCancelled, connection == Store.connectionId, session == generation,
                   let inbox else { return }
-            hasDelivery = !current.isSubset(of: inbox)
+            if let version = current.version, let inboxVersion, version != inboxVersion {
+                // A seen delivery can disappear too. Drop the buffered copy
+                // and words before fetching the current view again.
+                items = []
+                currentIndex = 0
+                hasDelivery = false
+                await reload()
+                return
+            }
+            hasDelivery = !current.deliveries.isSubset(of: inbox)
             if hasDelivery && currentIndex >= items.count && !loading && (mode == .new || mode == .everyone) {
                 await openDelivery()
             }
@@ -57,8 +68,11 @@ final class FeedModel: ObservableObject {
     }
 
     func openDelivery() async {
-        guard hasDelivery else { return }
-        await checkAgain()
+        guard hasDelivery, !loading else { return }
+        // Home may still have welcome picks first. Show the latest send,
+        // regardless of where the recipient was or the last search.
+        if mode != .sent { await setMode(.sent) }
+        else { sentQuery = ""; await reload() }
     }
 
     /// Also works against servers predating the recipient stream.
@@ -193,11 +207,19 @@ final class FeedModel: ObservableObject {
         await load(cursor: nil, replacing: true, generation: generation)
     }
 
-    /// New, or the latest from Everyone · Friends · Mine.
+    func searchSent(_ text: String) async {
+        let trimmed = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        guard mode == .sent, trimmed != sentQuery else { return }
+        sentQuery = trimmed
+        await reload()
+    }
+
+    /// New, a filtered feed, Sent to me or a finite week.
     func setMode(_ mode: FeedMode) async {
         guard mode != self.mode || !loadedOnce else { return }
         await flushSeen()
         self.mode = mode
+        sentQuery = ""
         items = []
         currentIndex = 0
         caughtUp = false
@@ -221,7 +243,7 @@ final class FeedModel: ObservableObject {
             let lineup = mode == .new && lineupSupported
             let page: FeedPage
             do {
-                page = try await client.feed(mode: mode, cursor: cursor, types: types, lineup: lineup)
+                page = try await client.feed(mode: mode, cursor: cursor, types: types, lineup: lineup, sentQuery: sentQuery)
             } catch let error as APIError where lineup && error.code == "bad_query" {
                 // An older server: New is the blend there.
                 lineupSupported = false
@@ -241,7 +263,8 @@ final class FeedModel: ObservableObject {
             }
             // A server that ignores `types` still gets filtered here. A post
             // someone sent you shows whatever its kind, as the server's New does.
-            let inFeed = { (post: PhonePost) in types.contains(FeedType(kind: post.kind)) || post.sentToYou }
+            let allKinds = mode == .weekly || mode == .sent
+            let inFeed = { (post: PhonePost) in allKinds || types.contains(FeedType(kind: post.kind)) || post.sentToYou }
             let shown = page.items.filter(inFeed)
             var hidden = replacing ? [:] : self.hidden
             for post in page.items where !inFeed(post) {
@@ -255,6 +278,7 @@ final class FeedModel: ObservableObject {
                 currentIndex = 0
                 presentation = UUID()
                 inbox = page.inbox
+                inboxVersion = page.inboxVersion
                 hasDelivery = false
             } else {
                 let have = Set(items.map(\.key))
@@ -368,7 +392,7 @@ final class FeedModel: ObservableObject {
     private func markSeen(_ post: PhonePost) {
         watched.insert(post.key)
         guard sent.insert(post.key).inserted else { return }
-        pending.append(post.ref)
+        pending.append(post.viewRef)
         if pending.count >= Self.batch {
             Task { await flushSeen() }
         } else {

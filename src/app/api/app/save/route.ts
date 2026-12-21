@@ -4,6 +4,8 @@ import { appPost, firstLink, savedPost } from '@/lib/app/phone-app'
 import { addBookmark } from '@/lib/bookmarks/add'
 import { privateFlag } from '@/lib/bookmarks/privacy'
 import { noteOption } from '@/lib/bookmarks/note'
+import { cleanNote } from '@/lib/people/note-text'
+import { recipientFor } from '@/lib/sends/access'
 import { isLinkNetwork } from '@/lib/platform/networks'
 import { wakeKeep } from '@/lib/keep/worker'
 import {
@@ -34,7 +36,11 @@ export const POST = withPhoneKey(async (request, { userId }) => {
     note?: unknown
     deferPublish?: unknown
     requestId?: unknown
+    to?: unknown
+    message?: unknown
   }
+  if (body?.to !== undefined || body?.message !== undefined)
+    return appError(400, 'bad_request', 'Confirm a one-person send on the queued share.')
   const isPrivate = privateFlag(body)
   const note = noteOption(body)
   const url = firstLink(body?.url)
@@ -147,6 +153,8 @@ export const PATCH = withPhoneKey(async (request, { userId }) => {
     id?: unknown
     private?: unknown
     intentVersion?: unknown
+    to?: unknown
+    message?: unknown
   } | null
   if (
     typeof body?.id !== 'string' ||
@@ -163,15 +171,43 @@ export const PATCH = withPhoneKey(async (request, { userId }) => {
       'Send the queued share id and, optionally, whether it is private.',
     )
   }
+  let delivery
+  if (body.to !== undefined || body.message !== undefined) {
+    const recipientId = recipientFor(userId, body.to)
+    if (
+      !recipientId ||
+      body.private !== true ||
+      !body.intentVersion ||
+      (body.message !== undefined && typeof body.message !== 'string')
+    )
+      return appError(400, 'bad_recipient', 'Choose one friend for a private send.')
+    delivery = {
+      recipientId,
+      message: typeof body.message === 'string' ? cleanNote(body.message) : null,
+    }
+  }
   if (
     !updateQueuedPrivacy(
       userId,
       body.id,
       body.private as boolean | undefined,
       body.intentVersion as number | undefined,
+      delivery,
     )
   ) {
     return appError(404, 'not_queued', 'That share is not yours or is no longer waiting.')
   }
-  return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } })
+  if (delivery) {
+    const receipt = queuedSave(userId, body.id)
+    if (receipt?.state === 'failed')
+      return appError(
+        409,
+        receipt.errorCode ?? 'not_delivered',
+        receipt.error ?? 'Couldn’t deliver this post.',
+      )
+  }
+  return NextResponse.json(
+    { ok: true, ...(delivery ? { direct: true } : {}) },
+    { headers: { 'Cache-Control': 'no-store' } },
+  )
 })

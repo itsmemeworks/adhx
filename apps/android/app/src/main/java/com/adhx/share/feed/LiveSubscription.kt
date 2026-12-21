@@ -15,6 +15,9 @@ internal suspend fun followLiveUpdates(
     stream: () -> Flow<Unit>,
     active: () -> Boolean,
     fallbackMs: Long = 5_000,
+    minimumDelayMs: Long = 1_000,
+    healthyRefreshMs: Long = 30_000,
+    initialRefresh: Boolean = true,
     now: () -> Long = { System.nanoTime() / 1_000_000 },
     jitter: () -> Long = { (0L..250L).random() },
     refresh: suspend () -> Unit,
@@ -40,10 +43,10 @@ internal suspend fun followLiveUpdates(
     }
     val reconcile = launch {
         try {
-            signals.trySend(Unit)
+            if (initialRefresh) signals.trySend(Unit)
             while (isActive && active()) {
                 delay(1_000)
-                if (now() - refreshed >= if (streaming) 30_000 else fallbackMs) signals.trySend(Unit)
+                if (now() - refreshed >= if (streaming) healthyRefreshMs else fallbackMs) signals.trySend(Unit)
             }
         } finally { signals.close() }
     }
@@ -53,7 +56,7 @@ internal suspend fun followLiveUpdates(
             refresh()
             refreshed = now()
             if (!active()) break
-            delay(1_000) // Bursts make one pending snapshot, without overlapping requests.
+            delay(minimumDelayMs) // Bursts coalesce without overlapping requests.
         }
     } finally { connection.cancel(); reconcile.cancel(); signals.cancel() }
 }

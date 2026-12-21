@@ -13,7 +13,8 @@
  * so it's unit-testable without React; the hook is a thin `useMemo` wrapper.
  */
 
-import { useMemo } from 'react'
+import { allowsMediaWarm } from './connection'
+import { useEffect, useMemo } from 'react'
 import { reelVideoSrc } from '@/components/feed/video-src'
 import { instagramVideoSrc } from '@/lib/media/instagram-playback'
 import { fetchWithTimeout } from '@/lib/utils/fetch-timeout'
@@ -66,18 +67,56 @@ export function instagramWarmSrc(item: TheaterItem | null): string | null {
  * makes the probe in `StageInstagram` usually resolve fast instead of
  * showing the "starting…" state. At most 1 item ahead (bandwidth restraint).
  */
-export function prefetchPlayback(item: TheaterItem | null): void {
-  if (typeof window === 'undefined' || !item) return
+export function prefetchPlayback(item: TheaterItem | null, signal?: AbortSignal): void {
+  if (
+    typeof window === 'undefined' ||
+    !item ||
+    !allowsMediaWarm() ||
+    document.hidden ||
+    signal?.aborted
+  )
+    return
 
   const warmSrc = instagramWarmSrc(item)
   const source = warmSrc ? null : resolvePlaybackSource(item)
   const src = warmSrc ?? (source?.kind === 'video' ? source.src : null)
-  if (!src) return
+  if (!src?.startsWith('/api/files/')) return
 
   fetchWithTimeout(src, 10_000, {
     headers: { Range: 'bytes=0-1' },
-  }).catch(() => {
-    // Best-effort warm — a failed prefetch just means the real request (on
-    // play, or the probe) pays the cold-start cost instead.
+    signal,
+    priority: 'low',
+    mode: 'same-origin',
   })
+    .then((response) => response.body?.cancel())
+    .catch(() => {
+      // Best-effort warm — a failed prefetch just means the real request (on
+      // play, or the probe) pays the cold-start cost instead.
+    })
+}
+
+/** Warm one next video after the first has started. Never set a second
+ * player src or retain a blob. A real play still rechecks access at origin. */
+export function useWarmNextVideo(next: TheaterItem | null) {
+  useEffect(() => {
+    if (!next || !allowsMediaWarm()) return
+    let pending: AbortController | undefined
+    let timer: number | undefined
+    const refresh = () => {
+      window.clearTimeout(timer)
+      pending?.abort()
+      if (document.hidden) return
+      timer = window.setTimeout(() => {
+        pending = new AbortController()
+        prefetchPlayback(next, pending.signal)
+      }, 180)
+    }
+    refresh()
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.clearTimeout(timer)
+      pending?.abort()
+    }
+  }, [next])
 }

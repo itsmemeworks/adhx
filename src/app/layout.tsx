@@ -11,11 +11,13 @@ import { siteRobots } from '@/lib/settings/public-pages'
 
 // Body fonts remain selectable in settings. Every face is bundled so Docker
 // builds never depend on Google's changing CSS/font responses. Provenance and
-// unchanged OFL licenses live alongside the font files.
+// unchanged OFL licenses live alongside the font files. Only preload the
+// small UI body face. Reader choices and secondary weights load on use.
 const ibmPlex = localFont({
   src: './fonts/IBMPlexSans-variable.ttf',
   weight: '400 700',
   variable: '--font-ibm-plex',
+  preload: false,
   display: 'swap',
 })
 
@@ -23,6 +25,7 @@ const inter = localFont({
   src: './fonts/Inter-variable.ttf',
   weight: '100 900',
   variable: '--font-inter',
+  preload: false,
   display: 'swap',
 })
 
@@ -30,6 +33,7 @@ const lexend = localFont({
   src: './fonts/Lexend-variable.ttf',
   weight: '100 900',
   variable: '--font-lexend',
+  preload: false,
   display: 'swap',
 })
 
@@ -39,6 +43,7 @@ const atkinson = localFont({
     { path: './fonts/AtkinsonHyperlegible-Bold.ttf', weight: '700', style: 'normal' },
   ],
   variable: '--font-atkinson',
+  preload: false,
   display: 'swap',
 })
 
@@ -46,6 +51,7 @@ const atkinson = localFont({
 const indieFlower = localFont({
   src: './fonts/IndieFlower-Regular.ttf',
   variable: '--font-indie-flower',
+  preload: false,
   weight: '400',
   display: 'swap',
 })
@@ -57,6 +63,7 @@ const newsreader = localFont({
     { path: './fonts/Newsreader-Italic-variable.ttf', weight: '200 800', style: 'italic' },
   ],
   variable: '--font-newsreader',
+  preload: false,
   display: 'swap',
 })
 
@@ -65,6 +72,7 @@ const robotoMono = localFont({
   src: './fonts/RobotoMono-variable.ttf',
   weight: '400 600',
   variable: '--font-roboto-mono',
+  preload: false,
   display: 'swap',
 })
 
@@ -88,7 +96,7 @@ const hankenGrotesk = localFont({
   weight: '400 800',
   variable: '--font-hanken-grotesk',
   display: 'swap',
-  preload: false,
+  preload: true,
 })
 
 const CAPTURE_INSTALL = `if(/android/i.test(navigator.userAgent)){

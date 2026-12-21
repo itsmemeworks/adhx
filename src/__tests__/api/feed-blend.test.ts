@@ -354,6 +354,7 @@ describe('POST /api/views', () => {
       platform: 'twitter',
       postId: 'p1',
       seenAt: first.seenAt,
+      isPrivate: false,
     })
   })
 

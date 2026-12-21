@@ -64,7 +64,7 @@ describe('Or straight to your people', () => {
     expect(screen.getByRole('button', { name: 'Jo already has it' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Sent to Ben' })).toBeDisabled()
     expect(screen.getByText('Jo already has it.')).toBeInTheDocument()
-    expect(calls[0].url).toBe('/api/posts/send?platform=youtube&id=abc')
+    expect(calls[0].url).toBe('/api/posts/send?platform=youtube&id=abc&direct=1')
 
     fireEvent.change(screen.getByLabelText('A note with it (optional)'), {
       target: { value: 'you need this' },
@@ -81,7 +81,38 @@ describe('Or straight to your people', () => {
     })
   })
 
-  it('a post only you keep privately can’t be sent', async () => {
+  it('requires an explicit private send and lets the owner take it back', async () => {
+    respond = (_, init) =>
+      init?.method === 'POST'
+        ? { sent: ['ana'], skipped: [] }
+        : { sendable: true, privateSend: true, people: PEOPLE }
+    render(<SendToPeople platform="youtube" id="abc" />)
+    fireEvent.change(await screen.findByPlaceholderText('Private message (optional)'), {
+      target: { value: 'Just for you' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Ana' }))
+    expect(calls).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Send privately' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage private send to @ana' }))
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({
+      platform: 'youtube',
+      id: 'abc',
+      direct: true,
+      to: ['ana'],
+      note: 'Just for you',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove access' }))
+    expect(await screen.findByText('Private access removed for @ana')).toBeVisible()
+    expect(JSON.parse(String(calls[2].init?.body))).toEqual({
+      platform: 'youtube',
+      id: 'abc',
+      direct: true,
+      revoke: true,
+      to: ['ana'],
+    })
+  })
+
+  it('an older server cannot send a private-only post', async () => {
     respond = () => ({ sendable: false, people: [] })
     render(<SendToPeople platform="youtube" id="abc" />)
     expect(await screen.findByText('Just for you. Share it first to send it.')).toBeInTheDocument()

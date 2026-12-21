@@ -35,6 +35,11 @@ struct WhySheet: View {
             VStack(spacing: 4) {
                 ForEach(Array(reasons.enumerated()), id: \.offset) { index, reason in
                     ReasonRow(reason: reason, lead: index == 0, server: server, open: openThumb)
+                    if post.whyReasons.indices.contains(index), let sent = post.whyReasons[index].at {
+                        Text(Date(timeIntervalSince1970: sent / 1000), format: .dateTime.day().month().year().hour().minute())
+                            .font(Theme.sans(13)).foregroundStyle(Theme.inkSoft)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
+                    }
                     if post.whyReasons.indices.contains(index),
                        let note = post.whyReasons[index].note, let name = post.whyReasons[index].username {
                         Text("From @\(name) to you · \(note)")
@@ -235,6 +240,12 @@ struct WhoseSaves: View {
             .background(Capsule(style: .continuous).fill(caps ? Theme.plate : Theme.bg))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Whose saves")
+            HStack(spacing: 4) {
+                option("Sent to me", on: mode == .sent) { choose(.sent) }
+                option("Weekly highlights", on: mode == .weekly) { choose(.weekly) }
+            }
+            .padding(4)
+            .background(Capsule(style: .continuous).fill(caps ? Theme.plate : Theme.bg))
         }
     }
 
@@ -305,7 +316,10 @@ struct FeedFilterSheet: View {
                 }
                 .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.plate))
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                WhoseSaves(mode: mode, caps: true) { choose($0) }
+                WhoseSaves(mode: mode, caps: true) { next in
+                    choose(next)
+                    if next == .sent || next == .weekly { dismiss() }
+                }
                 if let waiting = waitingLine {
                     Text(waiting)
                         .font(Theme.sans(13))

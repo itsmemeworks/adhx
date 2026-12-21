@@ -73,12 +73,12 @@ class PeopleViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Let in, Not now or Decline ([JoinDecision]). The card goes once the server agrees. */
-    fun decide(request: JoinRequest, decision: String) {
+    internal fun decide(request: JoinRequest, decision: String, welcome: List<PickedVideo> = emptyList()) {
         val connection = store.current() ?: return
         if (request.id in _ui.value.deciding) return
         _ui.update { it.copy(deciding = it.deciding + request.id, decisionErrors = it.decisionErrors - request.id) }
         viewModelScope.launch {
-            val result = AdhxApi(connection).decideJoin(request.id, decision)
+            val result = AdhxApi(connection).decideJoin(request.id, decision, welcome.map { it.payload })
             _ui.update { now ->
                 val done = now.copy(deciding = now.deciding - request.id)
                 when {

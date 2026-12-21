@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -98,7 +100,11 @@ import com.adhx.share.ui.AdhxColors
 import com.adhx.share.ui.SansFamily
 import com.adhx.share.ui.Copy
 import com.adhx.share.ui.Faces
-import com.adhx.share.ui.JustForMeRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.adhx.share.ui.AudienceDraft
+import com.adhx.share.ui.SaveAudience
+import com.adhx.share.ui.SaveAudiencePicker
 import com.adhx.share.ui.NetworkMark
 import com.adhx.share.ui.OutlineButton
 import com.adhx.share.ui.PrimaryButton
@@ -125,11 +131,12 @@ fun ShareSheetScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val visible = remember { MutableTransitionState(false).apply { targetState = true } }
-    var note by rememberSaveable { mutableStateOf("") }
-    // Closing (Done, back, a tap outside, the auto-close) keeps the note: it goes out behind the save.
+    val draft = ui.draft ?: AudienceDraft(if (ui.justForMe) SaveAudience.MINE else SaveAudience.EVERYONE)
     val close: () -> Unit = {
-        vm.commitNote(note)
-        visible.targetState = false
+        if (vm.finish(null, cancelled = true)) visible.targetState = false
+    }
+    val confirm: () -> Unit = {
+        if (vm.finish(draft, cancelled = false)) visible.targetState = false
     }
 
     // Finish the activity once the sheet has slid away.
@@ -158,25 +165,45 @@ fun ShareSheetScreen(
         AnimatedVisibility(
             visibleState = visible,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = slideInVertically(tween(200)) { it } + fadeIn(tween(160)),
+            exit = slideOutVertically(tween(160)) { it } + fadeOut(tween(130)),
         ) {
             val card = ui.phase == Phase.Saving || ui.phase == Phase.Saved || ui.phase == Phase.AlreadySaved
-            Sheet(frosted = frosted, onDismiss = close, brand = !card) {
-                when (ui.phase) {
-                    Phase.Saving -> SavingContent(ui, onJustForMe = vm::setJustForMe, note = note, onNote = { note = it })
-                    Phase.Saved, Phase.AlreadySaved -> SavedContent(
-                        ui = ui,
-                        note = note,
-                        onNote = { note = it },
-                        onJustForMe = vm::setJustForMe,
-                        onOpen = {
-                            ui.server?.let { onOpenInAdhx(it, ui.post) }
-                            close()
-                        },
-                        onDone = close,
-                        onSend = vm::send,
+            Sheet(frosted = frosted, onDismiss = close, brand = !card, footer = {
+                if (card || ui.phase == Phase.Offline) {
+                    PrimaryButton(
+                        if (draft.audience == SaveAudience.FRIEND) "Send privately" else "Done",
+                        onClick = confirm,
+                        enabled = draft.ready,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CardInner,
                     )
+                }
+            }) {
+                when (ui.phase) {
+                    Phase.Saving, Phase.Saved, Phase.AlreadySaved, Phase.Offline -> {
+                        val saved = ui.post != null
+                        if (ui.phase == Phase.Offline) {
+                            LinkRow(ui)
+                            Text(Copy.OFFLINE_BODY, fontSize = 14.sp, color = AdhxColors.InkSoft)
+                        } else {
+                            CardTop(ui = ui, title = when {
+                                ui.phase == Phase.AlreadySaved -> Copy.ALREADY
+                                saved -> "Saved"
+                                else -> "Saving to ADHX"
+                            }, line = if (saved) Copy.keepLine(ui.keep) else null, done = saved, bar = saved)
+                        }
+                        SaveAudiencePicker(draft, vm::choose, withNote = true)
+                        if (saved && canSend(ui)) SendButton(ui, vm::send)
+                        if (saved && ui.server != null && ui.draft == null) {
+                            OutlineButton("Open in ADHX", onClick = {
+                                if (vm.finish(null, cancelled = true)) {
+                                    ui.server?.let { onOpenInAdhx(it, ui.post) }
+                                    visible.targetState = false
+                                }
+                            }, enabled = draft.ready, modifier = Modifier.fillMaxWidth(), shape = CardInner)
+                        }
+                    }
                     Phase.NotAPost -> MessageContent(
                         ui = ui,
                         title = Copy.NOT_A_POST_TITLE,
@@ -185,7 +212,6 @@ fun ShareSheetScreen(
                         button = "OK",
                         onButton = close,
                     )
-                    Phase.Offline -> OfflineContent(ui, onJustForMe = vm::setJustForMe, onDone = close)
                     Phase.NotConnected -> NotConnectedContent(
                         onOpenApp = {
                             onOpenApp()
@@ -213,7 +239,15 @@ private val CardInner = SquircleShape(SquircleShape.nested(28.dp, 20.dp))
 private val BrandInner = SquircleShape(SquircleShape.nested(28.dp, 18.dp))
 
 @Composable
-private fun Sheet(frosted: Boolean, onDismiss: () -> Unit, brand: Boolean = true, content: @Composable () -> Unit) {
+private fun Sheet(
+    frosted: Boolean,
+    onDismiss: () -> Unit,
+    brand: Boolean,
+    footer: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val pad = if (brand) 18.dp else 20.dp
+    val spacing = Arrangement.spacedBy(if (brand) 14.dp else 16.dp)
     val density = LocalDensity.current
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val dragState = rememberDraggableState { delta -> dragOffset = (dragOffset + delta).coerceAtLeast(0f) }
@@ -222,6 +256,7 @@ private fun Sheet(frosted: Boolean, onDismiss: () -> Unit, brand: Boolean = true
     val glass by animateFloatAsState(if (frosted) 0.8f else 0.94f, label = "glass")
     Column(
         modifier = Modifier
+            .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp)
@@ -247,76 +282,21 @@ private fun Sheet(frosted: Boolean, onDismiss: () -> Unit, brand: Boolean = true
             .border(1.dp, Color.White.copy(alpha = 0.1f), SquircleShape(28.dp))
             // Taps on the sheet itself don't fall through to the dimmed area.
             .pointerInput(Unit) { detectTapGestures { } }
-            .padding(if (brand) 18.dp else 20.dp),
-        verticalArrangement = Arrangement.spacedBy(if (brand) 14.dp else 16.dp),
+            .padding(pad),
+        verticalArrangement = spacing,
     ) {
-        // The saving and saved card carries the mark beside the poster, as on the boards.
-        if (brand) AdhxBrand(markSize = 24.dp)
-        content()
+        // Reserve space for confirmation even while typing on a small screen.
+        Column(
+            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = spacing,
+        ) {
+            if (brand) AdhxBrand(markSize = 24.dp)
+            content()
+        }
+        footer()
     }
 }
 
-@Composable
-private fun SavingContent(ui: ShareUi, onJustForMe: (Boolean) -> Unit, note: String, onNote: (String) -> Unit) {
-    CardTop(ui = ui, title = Copy.SAVING, line = null)
-    Text(Copy.SAVING_NOTE, fontSize = 13.sp, lineHeight = 19.sp, color = AdhxColors.InkFaint)
-    NoteField(note, onNote, ui.justForMe)
-    JustForMeRow(on = ui.justForMe, onChange = onJustForMe)
-}
-
-@Composable
-private fun SavedContent(
-    ui: ShareUi,
-    note: String,
-    onNote: (String) -> Unit,
-    onJustForMe: (Boolean) -> Unit,
-    onOpen: () -> Unit,
-    onDone: () -> Unit,
-    onSend: () -> Unit,
-) {
-    val already = ui.phase == Phase.AlreadySaved
-    CardTop(
-        ui = ui,
-        title = when {
-            already -> Copy.ALREADY
-            ui.justForMe -> Copy.SAVED_PRIVATE
-            else -> Copy.SAVED_SHARED
-        },
-        line = if (already) Copy.alreadyLine(ui.post?.savedAt, ui.keep) else Copy.keepLine(ui.keep),
-        done = true,
-        bar = !already,
-    )
-    Audience(ui)
-    NoteField(note, onNote, ui.justForMe)
-    JustForMeRow(on = ui.justForMe, onChange = onJustForMe, busy = ui.switching, enabled = !ui.switching)
-    if (canSend(ui)) SendButton(ui, onSend)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(
-            Modifier
-                .weight(1f)
-                .height(52.dp)
-                .clip(CardInner)
-                .background(AdhxColors.Plate)
-                .clickable(role = Role.Button, onClick = onOpen),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Open in ADHX", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = AdhxColors.Ink)
-        }
-        Box(
-            Modifier
-                .weight(1f)
-                .height(52.dp)
-                .clip(CardInner)
-                .background(AdhxColors.Accent)
-                .clickable(role = Role.Button, onClick = onDone),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Done", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black)
-        }
-    }
-}
-
-/** The post has, or will have, a video, photos or a sound your ADHX keeps. */
 private fun canSend(ui: ShareUi): Boolean {
     val post = ui.post ?: return false
     if (post.category == "text") return false
@@ -439,10 +419,11 @@ private fun CardTop(ui: ShareUi, title: String, line: String?, done: Boolean = f
 
 /** "Add a note": one line for your people (or future you), sent with the save. */
 @Composable
-private fun NoteField(note: String, onNote: (String) -> Unit, justForMe: Boolean) {
+internal fun NoteField(note: String, onNote: (String) -> Unit, justForMe: Boolean, direct: Boolean) {
+    val label = if (direct) "Private message" else Copy.ADD_A_NOTE
     var focused by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(Copy.ADD_A_NOTE, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AdhxColors.InkSoft)
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AdhxColors.InkSoft)
         Box(
             Modifier
                 .fillMaxWidth()
@@ -459,7 +440,7 @@ private fun NoteField(note: String, onNote: (String) -> Unit, justForMe: Boolean
         ) {
             if (note.isEmpty()) {
                 Text(
-                    if (justForMe) Copy.NOTE_PRIVATE_HINT else Copy.NOTE_HINT,
+                    if (direct) "Message (optional)" else if (justForMe) Copy.NOTE_PRIVATE_HINT else Copy.NOTE_HINT,
                     fontSize = 16.sp,
                     color = AdhxColors.InkFaint.copy(alpha = 0.8f),
                     maxLines = 1,
@@ -476,23 +457,10 @@ private fun NoteField(note: String, onNote: (String) -> Unit, justForMe: Boolean
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused = it.isFocused }
-                    .semantics { contentDescription = Copy.ADD_A_NOTE },
+                    .semantics { contentDescription = label },
             )
         }
     }
-}
-
-@Composable
-private fun OfflineContent(ui: ShareUi, onJustForMe: (Boolean) -> Unit, onDone: () -> Unit) {
-    LinkRow(ui)
-    StatusBox {
-        Column {
-            Text(if (ui.justForMe) Copy.PRIVATE_LATER else Copy.OFFLINE_TITLE, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = AdhxColors.Ink)
-            Text(Copy.OFFLINE_BODY, fontSize = 13.sp, lineHeight = 18.sp, color = AdhxColors.InkSoft)
-        }
-    }
-    JustForMeRow(on = ui.justForMe, onChange = onJustForMe)
-    PrimaryButton("Done", onClick = onDone, modifier = Modifier.fillMaxWidth(), shape = BrandInner)
 }
 
 @Composable
@@ -514,45 +482,6 @@ private fun NotConnectedContent(onOpenApp: () -> Unit, onClose: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlineButton("Not now", onClick = onClose, modifier = Modifier.weight(1f), shape = BrandInner)
         PrimaryButton("Open ADHX Share", onClick = onOpenApp, modifier = Modifier.weight(1f), shape = BrandInner)
-    }
-}
-
-/**
- * Who will see it: your people's faces and "Ana, Ben and Jo will see it", or,
- * with Just for me on, a lock and "Only you will see this save".
- */
-@Composable
-private fun Audience(ui: ShareUi) {
-    val shape = SquircleShape(18.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.06f))
-            .then(if (ui.justForMe) Modifier.dashedBorder(Color.White.copy(alpha = 0.16f), 18.dp) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (ui.justForMe) {
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(AdhxColors.Cream),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Glyphs.Lock, contentDescription = null, tint = AdhxColors.OnCream, modifier = Modifier.size(18.dp))
-            }
-            Box(Modifier.width(12.dp))
-            Text(Copy.PRIVATE_NOTE, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = AdhxColors.Ink)
-        } else {
-            val names = ui.people.map { it.label }
-            if (ui.people.isNotEmpty() && ui.server != null) {
-                Faces(ui.people, ui.server, size = 30.dp, max = 4, ring = Color(0xFF22201C))
-                Box(Modifier.width(12.dp))
-            }
-            Text(Copy.willSee(names), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = AdhxColors.Ink)
-        }
     }
 }
 

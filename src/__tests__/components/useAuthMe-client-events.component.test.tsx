@@ -220,6 +220,29 @@ describe('useAuthMe client-event account scope', () => {
     expect(screen.getByText('account-b')).toBeInTheDocument()
   })
 
+  it('keeps the new share audience when an older GET for the same account settles last', async () => {
+    const prior = deferred<Response>()
+    const current = account('ana')
+    current.user!.privateDefault = true
+    global.fetch = vi
+      .fn()
+      .mockReturnValueOnce(prior.promise)
+      .mockResolvedValueOnce(Response.json(current))
+    render(<Probe />)
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      invalidateAuthMe()
+      await latestAuth.refresh()
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(latestAuth.me?.user?.privateDefault).toBe(true)
+    await act(async () => {
+      prior.resolve(Response.json({ ...current, user: { ...current.user, privateDefault: false } }))
+      await prior.promise
+    })
+    expect(latestAuth.me?.user?.privateDefault).toBe(true)
+  })
+
   it('invalidates and refetches without echoing a remote A→B account switch', async () => {
     const responses = [account('account-a'), account('account-b')]
     global.fetch = vi.fn(async () => ({

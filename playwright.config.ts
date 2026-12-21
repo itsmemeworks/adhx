@@ -41,6 +41,7 @@ export default defineConfig({
         '**/email-sign-in.spec.ts',
         '**/friends-reliability.spec.ts',
         '**/friends-invite.spec.ts',
+        '**/friends-deliveries.spec.ts',
         '**/review-reliability.spec.ts',
       ],
       use: { ...devices['iPhone 13'], browserName: 'webkit' },

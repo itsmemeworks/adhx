@@ -4,6 +4,7 @@ import RootLayout, { viewport } from '@/app/layout'
 
 const layoutMocks = vi.hoisted(() => ({
   getCurrentUserId: vi.fn(),
+  fonts: [] as { variable: string; preload?: boolean }[],
 }))
 
 vi.mock('next/font/google', () => {
@@ -20,7 +21,21 @@ vi.mock('next/font/google', () => {
   }
 })
 
-vi.mock('next/font/local', () => ({ default: () => ({ variable: '--test-font' }) }))
+vi.mock('next/font/local', () => ({
+  default: (options: { variable: string; preload?: boolean }) => {
+    layoutMocks.fonts.push(options)
+    return { variable: options.variable }
+  },
+}))
+
+it('preloads only the UI body font and keeps the reading faces available on demand', () => {
+  expect(layoutMocks.fonts.filter((f) => f.preload !== false).map((f) => f.variable)).toEqual([
+    '--font-hanken-grotesk',
+  ])
+  expect(layoutMocks.fonts.map((f) => f.variable)).toEqual(
+    expect.arrayContaining(['--font-inter', '--font-atkinson', '--font-lexend', '--font-ibm-plex']),
+  )
+})
 
 vi.mock('@/lib/auth/session', () => ({
   getCurrentUserId: layoutMocks.getCurrentUserId,

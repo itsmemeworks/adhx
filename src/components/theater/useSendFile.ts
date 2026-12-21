@@ -1,5 +1,7 @@
 'use client'
 
+import { allowsMediaWarm } from './connection'
+
 import { keptSrc } from '@/lib/keep/src'
 
 /**
@@ -324,7 +326,7 @@ export function useSendFile(
     // tap's own activation.
     const delayTimer = setTimeout(
       () => {
-        if (cancelled) return
+        if (cancelled || !allowsMediaWarm() || document.hidden) return
         prefetchBlob(key, source.src)
           .then((blob) => {
             if (cancelled) return

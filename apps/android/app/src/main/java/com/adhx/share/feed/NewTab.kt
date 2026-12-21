@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -136,6 +137,9 @@ fun NewTab(
 
     // Leaving New, or the app: send what's been seen.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, connection, ui.inbox != null, feed.inboxSession) {
+        if (ui.inbox != null) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { feed.followInbox() }
+    }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) feed.onPause()
@@ -168,7 +172,9 @@ fun NewTab(
 
     val badge = newBadge(ui, page)
     val end: @Composable () -> Unit = {
-        CaughtUp(
+        if (ui.mode == FeedMode.SENT || ui.mode == FeedMode.WEEKLY) {
+            ExtraFeedEnd(ui, feed)
+        } else CaughtUp(
             mode = ui.mode,
             watched = ui.items,
             server = server,
@@ -202,7 +208,7 @@ fun NewTab(
         }
         ui.items.isEmpty() -> Box(Modifier.fillMaxSize()) {
             end()
-            header(null, true, null)
+            header(null, true, { ExtraHeader(ui, feed, server, page) { jumpTo = it } })
         }
         else -> PlayerScreen(
             posts = ui.items,
@@ -214,7 +220,10 @@ fun NewTab(
             },
             topBar = {
                 val playing = ui.items.getOrNull(page)?.key
-                val strip: (@Composable () -> Unit)? = if (ui.sections != null && playing != null) {
+                val strip: (@Composable () -> Unit)? = if (ui.mode == FeedMode.SENT || ui.mode == FeedMode.WEEKLY ||
+                    ui.hasDelivery || ui.items.getOrNull(page)?.whyReasons?.firstOrNull()?.welcome != null) {
+                    { ExtraHeader(ui, feed, server, page) { jumpTo = it } }
+                } else if (ui.sections != null && playing != null) {
                     { LineupStrip(ui, playing, Modifier.padding(horizontal = 16.dp)) }
                 } else {
                     null
@@ -329,6 +338,7 @@ internal fun whoseIndex(mode: String): Int = when (mode) {
     FeedMode.EVERYONE -> 1
     FeedMode.FRIENDS -> 2
     FeedMode.MINE -> 3
+    FeedMode.SENT, FeedMode.WEEKLY -> -1
     else -> 0
 }
 
@@ -392,7 +402,7 @@ private fun WhySheet(
             }
             PostSummary(post, server)
             val reasons = post.whyReasons.ifEmpty { post.reasons.map { WhyReason(it) } }.ifEmpty { listOf(WhyReason(Copy.WHY_NONE)) }
-            Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(top = 2.dp).heightIn(max = 260.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 reasons.forEachIndexed { i, reason ->
                     // The people behind a reason: everyone for "together", else the one it names.
                     val faces = when {
@@ -432,6 +442,11 @@ private fun WhySheet(
                             Faces(faces, server, size = 26.dp, ring = AdhxColors.Surface)
                         }
                     }
+                    reason.at?.let { at ->
+                        Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                            .format(java.util.Date(at)), color = AdhxColors.InkSoft, fontSize = 13.sp,
+                            modifier = Modifier.padding(start = 54.dp))
+                    }
                 }
             }
             Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -446,6 +461,9 @@ private fun WhySheet(
                     fontSize = 14,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            ExtraFeeds(mode) { next ->
+                scope.launch { state.hide() }.invokeOnCompletion { onMode(next) }
             }
             val pair = weightPair(others)
             if (weights != null && pair != null) {

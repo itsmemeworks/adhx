@@ -25,11 +25,37 @@ final class PrivacyStore: ObservableObject {
     func isSaved(_ post: PhonePost) -> Bool { canSwitch(post) }
 
     /// Saves someone else's post to your ADHX (the rail's bookmark).
-    func save(_ post: PhonePost) async throws {
-        guard let client = Store.client() else { throw APIError.offline }
-        guard let link = post.sourceUrl else { throw APIError.offline }
-        _ = try await client.save(url: link, requestId: UUID().uuidString.lowercased())
+    func save(_ post: PhonePost, private isPrivate: Bool, to: String?, message: String) async throws -> String {
+        guard let captured = Store.captureConnection() else { throw APIError.offline }
+        let client = captured.client
+        if post.directOnly {
+            // Never copy another member’s private row or metadata. Fetch
+            // the original, explicitly private, with a durable receipt.
+            guard let link = post.sourceUrl, isPrivate, to == nil else { throw APIError.offline }
+            var record = ShareRecord(link: link)
+            record.connection = captured.id
+            record.choosePrivacy(true)
+            guard History.upsert(record) else { throw APIError.offline }
+            let answer = try await client.save(url: link, private: true, requestId: record.id)
+            guard captured.isCurrent else { throw CancellationError() }
+            switch answer {
+            case .queued(let id):
+                History.update(id: record.id) { $0.queue(id); $0.wantsPrivate = nil }
+                return "Queued a private save"
+            case .saved(let result):
+                History.update(id: record.id) { $0.apply(result) }
+                guard result.isPrivate == true else { return "Check the audience in your saves" }
+            }
+        } else {
+            let delivered = try await client.keepPost(post.ref, private: isPrivate, to: to, message: message)
+            guard captured.isCurrent else { throw CancellationError() }
+            savedHere.insert(post.key)
+            overrides[post.key] = isPrivate
+            if let to { return delivered ? "Sent privately to @\(to)" : "Saved privately. Check if you’ve already sent this." }
+        }
         savedHere.insert(post.key)
+        overrides[post.key] = isPrivate
+        return isPrivate ? "Saved just for you" : "Saved for everyone"
     }
 
     /// Your note on a post: what you set here, else what the server sent.

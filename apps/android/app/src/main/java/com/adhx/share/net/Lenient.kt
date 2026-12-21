@@ -15,6 +15,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 
 // Decoders for the parts of the friends feed API that are still settling: they
 // take whatever shape arrives and keep what they can read.
@@ -74,7 +77,7 @@ object WhyReasonsSerializer : KSerializer<List<WhyReason>> {
 
     override fun deserialize(decoder: Decoder): List<WhyReason> {
         val element = (decoder as? JsonDecoder)?.decodeJsonElement() ?: return delegate.deserialize(decoder)
-        return reasons(element).distinctBy { it.text }
+        return reasons(element).distinctBy { it.text to it.username }
     }
 
     private fun reasons(element: JsonElement): List<WhyReason> = when (element) {
@@ -86,7 +89,11 @@ object WhyReasonsSerializer : KSerializer<List<WhyReason>> {
                 val kind = element["kind"]?.text()
                 val username = element["username"]?.text()
                 val note = if (kind == WhyKind.SENT && username != null) element["note"]?.text() else null
-                listOf(WhyReason(it, kind, username, reasonPost(element["post"]), note))
+                val attributed = kind == WhyKind.SENT && username != null
+                listOf(WhyReason(it, kind, username, reasonPost(element["post"]), note,
+                    at = (element["at"] as? JsonPrimitive)?.longOrNull?.takeIf { attributed },
+                    welcome = (element["welcome"] as? JsonPrimitive)?.intOrNull?.takeIf { pos -> attributed && pos in 1..3 },
+                    direct = attributed && (element["direct"] as? JsonPrimitive)?.booleanOrNull == true))
             }
             ?: (element["reasons"] ?: element["lines"])?.let { reasons(it) }
             ?: emptyList()

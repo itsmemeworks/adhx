@@ -54,14 +54,14 @@ export function useTheaterSoundPreference({
     mutedRef.current = next
     initializedRef.current = true
     initializedFromCachedDefaultRef.current = false
-    writeStoredSoundPreference(localStorage, THEATER_SOUND_CHOICE_STORAGE_KEY, !next)
-    if (readStoredSoundPreference(localStorage, THEATER_SOUND_CHOICE_STORAGE_KEY) === !next) {
+    writeStoredSoundPreference('localStorage', THEATER_SOUND_CHOICE_STORAGE_KEY, !next)
+    if (readStoredSoundPreference('localStorage', THEATER_SOUND_CHOICE_STORAGE_KEY) === !next) {
       // Migrate away from the former per-tab storage only after the durable
       // browser-wide write is readable.
-      removeStoredSoundPreference(sessionStorage, THEATER_SOUND_CHOICE_STORAGE_KEY)
+      removeStoredSoundPreference('sessionStorage', THEATER_SOUND_CHOICE_STORAGE_KEY)
     } else {
       // If localStorage is unavailable, retain the old same-tab behavior.
-      writeStoredSoundPreference(sessionStorage, THEATER_SOUND_CHOICE_STORAGE_KEY, !next)
+      writeStoredSoundPreference('sessionStorage', THEATER_SOUND_CHOICE_STORAGE_KEY, !next)
     }
     setMutedState(next)
   }, [])
@@ -77,31 +77,31 @@ export function useTheaterSoundPreference({
     }
 
     const localChoiceSoundOn = readStoredSoundPreference(
-      localStorage,
+      'localStorage',
       THEATER_SOUND_CHOICE_STORAGE_KEY,
     )
     const legacySessionSoundOn = readStoredSoundPreference(
-      sessionStorage,
+      'sessionStorage',
       THEATER_SOUND_CHOICE_STORAGE_KEY,
     )
     const explicitSoundOn = localChoiceSoundOn ?? legacySessionSoundOn
     const localDefaultSoundOn = readStoredSoundPreference(
-      localStorage,
+      'localStorage',
       THEATER_SOUND_DEFAULT_STORAGE_KEY,
     )
     if (explicitSoundOn === null && localDefaultSoundOn === null && !ready) return
 
     if (localChoiceSoundOn === null && legacySessionSoundOn !== null) {
       writeStoredSoundPreference(
-        localStorage,
+        'localStorage',
         THEATER_SOUND_CHOICE_STORAGE_KEY,
         legacySessionSoundOn,
       )
       if (
-        readStoredSoundPreference(localStorage, THEATER_SOUND_CHOICE_STORAGE_KEY) ===
+        readStoredSoundPreference('localStorage', THEATER_SOUND_CHOICE_STORAGE_KEY) ===
         legacySessionSoundOn
       ) {
-        removeStoredSoundPreference(sessionStorage, THEATER_SOUND_CHOICE_STORAGE_KEY)
+        removeStoredSoundPreference('sessionStorage', THEATER_SOUND_CHOICE_STORAGE_KEY)
       }
     }
 
@@ -127,7 +127,7 @@ export function useTheaterSoundPreference({
       // Events are queued per document. Read the current authoritative value
       // instead of trusting a possibly stale event.newValue after near-
       // simultaneous choices in two tabs.
-      let soundOn = readStoredSoundPreference(localStorage, THEATER_SOUND_CHOICE_STORAGE_KEY)
+      let soundOn = readStoredSoundPreference('localStorage', THEATER_SOUND_CHOICE_STORAGE_KEY)
       if (soundOn === null) {
         let currentRaw: string | null
         try {
@@ -137,7 +137,7 @@ export function useTheaterSoundPreference({
         }
         if (currentRaw !== null) return
         soundOn =
-          readStoredSoundPreference(localStorage, THEATER_SOUND_DEFAULT_STORAGE_KEY) ??
+          readStoredSoundPreference('localStorage', THEATER_SOUND_DEFAULT_STORAGE_KEY) ??
           soundOnByDefault
       }
 

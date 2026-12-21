@@ -30,7 +30,7 @@ import { NoteField } from '../NoteField'
 import { kindOf, resultKey, type SearchResultItem } from '../search/model'
 import { isVideoItem, viaLabel } from './queue'
 import { channelTitle } from '../channels/ChannelParts'
-import { LikeThumb, WhyIcon, WhyLead, whyKind, whyLabel } from './FeedParts'
+import { sentDetail, LikeThumb, WhyIcon, WhyLead, whyKind, whyLabel } from './FeedParts'
 import { SendToPeople } from './SendToPeople'
 import type { FeedWeight } from '@/lib/feed/blend'
 
@@ -61,7 +61,7 @@ export function Sheet({
   close.current = onClose
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
-    ref.current?.focus()
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
@@ -693,6 +693,7 @@ export function ShareSheet({
         )}
         {post && (
           <SendToPeople
+            key={post.platform + ':' + post.id}
             platform={post.platform}
             id={post.id}
             className="mt-1 border-t border-white/10 pt-3"
@@ -785,9 +786,7 @@ export function WhySheet({
                 )}
               </span>
               <span className="min-w-0 flex-1">
-                {reason.kind === 'sent' && reason.note
-                  ? `${reason.text}: “${reason.note}”`
-                  : reason.text}
+                {reason.kind === 'sent' ? sentDetail(reason) : reason.text}
               </span>
               {reason.kind === 'like' && <LikeThumb post={reason.post} />}
             </li>

@@ -34,6 +34,12 @@ final class ShareFlow: ObservableObject {
 
     /// "Just for me": no one else sees, counts or is told about this save.
     @Published private(set) var justForMe = false
+    @Published private(set) var oneFriend = false
+    @Published private(set) var recipient: String?
+    @Published private(set) var recipients: [SendPerson]?
+    private var peopleTask: Task<Void, Never>?
+    var readyToConfirm: Bool { !oneFriend || recipient != nil }
+    var audience: SaveAudience { oneFriend ? .friend : justForMe ? .mine : .everyone }
     @Published private(set) var privacyError: String?
     private var privacyTouched = false
     private var client: ADHXClient?
@@ -164,10 +170,11 @@ final class ShareFlow: ObservableObject {
     /// Only an explicit Done commits the audience. Persist before waiting on
     /// the network so a killed extension can resume with the same version.
     private func confirmAudience() -> Bool {
-        guard let client, let recordId, connectionIsCurrent else { return false }
+        guard let client, let recordId, connectionIsCurrent, readyToConfirm else { return false }
         let choice = (privacyTouched || justForMe) ? justForMe : nil
         let text = Saver.clean(note)
-        guard History.update(id: recordId, { $0.confirmAudience(choice, note: text) }) != nil else {
+        let target = oneFriend ? recipient : nil
+        guard History.update(id: recordId, { $0.confirmAudience(choice, note: text, to: target) }) != nil else {
             privacyError = "Couldn’t remember that choice. Free some space and try again."
             return false
         }
@@ -178,13 +185,17 @@ final class ShareFlow: ObservableObject {
                   let intent = History.all().first(where: { $0.id == recordId }) else { return }
             do {
                 if let queueId = intent.queueId, intent.canAcknowledge {
-                    try await client.queuedPrivacy(id: queueId, private: intent.wantsPrivate, intentVersion: intent.intentVersion)
+                    try await client.queuedPrivacy(id: queueId, private: intent.wantsPrivate, intentVersion: intent.intentVersion,
+                                                   to: intent.pendingRecipient, message: intent.pendingMessage)
                     guard connectionIsCurrent else { return }
                     History.update(id: recordId) {
                         $0.acknowledgePrivacy(version: intent.intentVersion, private: intent.wantsPrivate)
                     }
                 } else if intent.queueId == nil, let result {
                     // Compatibility with synchronous servers.
+                    if target != nil {
+                        throw APIError.server(status: 409, code: "not_delivered", message: APIError.fallbackMessage(for: "not_delivered"))
+                    }
                     if let choice, choice != result.isPrivate {
                         let now = try await client.setPrivate(platform: result.platform, id: result.id, private: choice)
                         guard connectionIsCurrent else { return }
@@ -192,7 +203,7 @@ final class ShareFlow: ObservableObject {
                     }
                 } else { return }
                 // A note on a shared repeat must never get there before a lock.
-                guard let text, connectionIsCurrent else { return }
+                guard target == nil, let text, connectionIsCurrent else { return }
                 if let result {
                     _ = try await client.setNote(platform: result.platform, id: result.id, note: text)
                 } else {
@@ -200,6 +211,12 @@ final class ShareFlow: ObservableObject {
                 }
                 guard connectionIsCurrent else { return }
                 History.update(id: recordId) { if $0.pendingNote == text { $0.pendingNote = nil } }
+            } catch APIError.server(let status, let code, let message) where [400, 403, 409].contains(status) {
+                guard connectionIsCurrent else { return }
+                History.update(id: recordId) {
+                    guard $0.intentVersion == intent.intentVersion else { return }
+                    $0.fail(.server(status: status, code: code, message: message))
+                }
             } catch {
                 // StatusRefresher retries the saved choice before any note.
             }
@@ -337,11 +354,33 @@ final class ShareFlow: ObservableObject {
     // MARK: Just for me
 
     /// Changes stay in the card until Done, including while offline.
-    func setJustForMe(_ on: Bool) {
-        guard connectionIsCurrent, !closeRequested, on != justForMe else { return }
+    func chooseAudience(_ value: SaveAudience) {
+        guard connectionIsCurrent, !closeRequested else { return }
+        if audience != value { note = ""; recipient = nil }
         privacyTouched = true
         privacyError = nil
-        justForMe = on
+        justForMe = value != .everyone
+        oneFriend = value == .friend
+        if oneFriend, recipients == nil, let client {
+            peopleTask?.cancel()
+            peopleTask = Task { [weak self] in
+                do {
+                    let people = try await client.recipients()
+                    guard !Task.isCancelled, let self, connectionIsCurrent else { return }
+                    recipients = people
+                } catch {
+                    guard !Task.isCancelled, let self, connectionIsCurrent, oneFriend else { return }
+                    privacyError = "Couldn’t load friends. Tap One friend to retry."
+                }
+            }
+        }
+    }
+
+    func chooseRecipient(_ username: String) {
+        guard connectionIsCurrent, !closeRequested, oneFriend, recipient != username,
+              recipients?.contains(where: { $0.username == username }) == true else { return }
+        note = ""
+        recipient = username
     }
 
     // MARK: Send the file
@@ -450,11 +489,25 @@ final class ShareFlow: ObservableObject {
     func didClose() {
         pollTask?.cancel()
         sendTask?.cancel()
+        peopleTask?.cancel()
+        // The receipt and the exact audience are durable on this device. Let
+        // a fast acknowledgement finish; a slow one mustn't hold the host app.
         Task { [self] in
             await waitForSave()
-            onFinish?()
+            finishOnce()
+        }
+        Task { [self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            finishOnce()
         }
     }
+
+    private func finishOnce() {
+        onFinish?()
+        onFinish = nil
+    }
+
+    var hasTransfer: Bool { saveTask != nil || privacyTask != nil }
 }
 
 #if DEBUG

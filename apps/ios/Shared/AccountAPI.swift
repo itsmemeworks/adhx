@@ -338,8 +338,8 @@ extension ADHXClient {
     }
 
     /// A new invite link, shown once.
-    func makeInvite() async throws -> Invite {
-        try await send("POST", "/api/app/invites", body: [:])
+    func makeInvite(picks: [WelcomeVideo] = []) async throws -> Invite {
+        try await send("POST", "/api/app/invites", body: picks.isEmpty ? [:] : ["picks": picks.map(\.pick)])
     }
 
     func revokeInvite(_ id: String) async throws {

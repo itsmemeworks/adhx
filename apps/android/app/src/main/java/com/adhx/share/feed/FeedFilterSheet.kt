@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.adhx.share.net.MediaType
+import com.adhx.share.net.FeedMode
 import com.adhx.share.ui.AdhxColors
 import com.adhx.share.ui.Copy
 import com.adhx.share.ui.PrimaryButton
@@ -79,6 +82,7 @@ fun FeedFilterSheet(
         Column(
             Modifier
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -133,12 +137,19 @@ fun FeedFilterSheet(
                     fontSize = 14,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                ExtraFeeds(whose) { mode ->
+                    scope.launch { state.hide() }.invokeOnCompletion { onApply(picked, mode) }
+                }
             }
             // What the switches leave out, by the current feed's count.
             val waiting = Copy.waitingNote(hidden.filterKeys { it !in picked })
             if (waiting != null) Text(waiting, fontSize = 13.sp, lineHeight = 18.sp, color = AdhxColors.InkFaint)
             PrimaryButton(
-                Copy.showKinds(picked),
+                when (whose) {
+                    FeedMode.SENT -> "Show Sent to me"
+                    FeedMode.WEEKLY -> "Show weekly highlights"
+                    else -> Copy.showKinds(picked)
+                },
                 onClick = { scope.launch { state.hide() }.invokeOnCompletion { close() } },
                 modifier = Modifier.fillMaxWidth(),
             )

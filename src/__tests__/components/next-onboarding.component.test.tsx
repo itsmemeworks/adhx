@@ -10,6 +10,7 @@ import {
   type LearningStatus,
 } from '@/components/next/onboarding/learning'
 import { linkFromText, usePasteToSave } from '@/components/next/onboarding/usePasteToSave'
+import { invalidateAuthMe } from '@/components/auth/useAuthMe'
 import { StartScreen } from '@/components/next/onboarding/StartScreen'
 import {
   recentPlayHref,
@@ -113,16 +114,19 @@ describe('paste a link anywhere', () => {
   })
 
   it('saves a pasted post and ignores pastes into text fields', async () => {
-    const fetchMock = vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            success: true,
-            platform: 'twitter',
-            bookmark: { id: '123', author: 'a' },
-          }),
-        ),
-    )
+    invalidateAuthMe()
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/auth/me')
+        return Response.json({ authenticated: true, user: { id: 'user', privateDefault: true } })
+      if (url === '/api/share/queue') return Response.json({ id: 'receipt' }, { status: 202 })
+      return Response.json({
+        state: 'saved',
+        platform: 'twitter',
+        path: '/a/status/123',
+        postId: '123',
+        author: 'a',
+      })
+    })
     vi.stubGlobal('fetch', fetchMock)
     const onSaved = vi.fn()
     render(<PasteHarness onSaved={onSaved} />)
@@ -130,17 +134,30 @@ describe('paste a link anywhere', () => {
     expect(fetchMock).not.toHaveBeenCalled()
 
     await act(async () => pasteText(document.body, 'https://x.com/a/status/123'))
+    const confirm = await screen.findByRole('button', { name: 'Save just for me' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(confirm)
+    await screen.findByText(/Queued/)
+    expect(onSaved).not.toHaveBeenCalled()
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(Object.fromEntries(init.body as URLSearchParams)).toMatchObject({
+      url: 'https://x.com/a/status/123',
+      account: 'user',
+      audience: 'private',
+    })
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith('twitter:123'))
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(JSON.parse(String(init.body))).toMatchObject({ url: 'https://x.com/a/status/123' })
     expect(screen.getByText('@a')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
   })
 
   it('asks a signed-out viewer to sign in', async () => {
+    invalidateAuthMe()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('{}', { status: 401 })),
+      vi.fn(async () => Response.json({ authenticated: false })),
     )
     render(<PasteHarness onSaved={() => {}} />)
     await act(async () => pasteText(document.body, 'https://x.com/a/status/1'))

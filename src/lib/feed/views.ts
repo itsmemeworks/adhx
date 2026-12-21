@@ -4,6 +4,7 @@ import { POST_ID_PATTERN } from '@/lib/platform/networks'
 import { db, runInTransaction } from '@/lib/db'
 import { bookmarks, postViews, postWatchCounts, userPreferences } from '@/lib/db/schema'
 import { markSendsSeen } from '@/lib/sends/sends'
+import { visibleSave } from '@/lib/people/savers'
 
 /**
  * The feed's watched list (`post_views`): a post counts as seen after 2s on
@@ -14,7 +15,7 @@ import { markSendsSeen } from '@/lib/sends/sends'
 
 export const MAX_VIEWS_PER_CALL = 50
 
-export type PostRef = { platform: string; id: string }
+export type PostRef = { platform: string; id: string; privateView?: boolean; sentThrough?: number }
 
 const PLATFORM = /^[a-z]{1,16}$/
 const POST_ID = POST_ID_PATTERN
@@ -37,7 +38,23 @@ export function parseViewBody(body: unknown): { posts: PostRef[] } | { error: st
       return { error: 'Each post needs a platform.' }
     }
     if (typeof id !== 'string' || !POST_ID.test(id)) return { error: 'Each post needs an id.' }
-    out.set(`${platform}:${id}`, { platform, id })
+    const key = `${platform}:${id}`
+    const previous = out.get(key)
+    const privateView = p.privateView === true || previous?.privateView
+    const through = p.sentThrough
+    if (
+      through !== undefined &&
+      (!Number.isSafeInteger(through) || through < 0 || through > 8640000000000000)
+    )
+      return { error: 'Each delivery time must be a valid timestamp.' }
+    const sentThrough =
+      through === undefined ? previous?.sentThrough : Math.max(previous?.sentThrough ?? 0, through)
+    out.set(key, {
+      platform,
+      id,
+      ...(privateView ? { privateView: true } : {}),
+      ...(sentThrough === undefined ? {} : { sentThrough }),
+    })
   }
   return { posts: [...out.values()] }
 }
@@ -51,7 +68,26 @@ export function markSeen(userId: string, posts: PostRef[], now = new Date()): vo
   const seenAt = now.toISOString()
   runInTransaction(() => {
     db.insert(postViews)
-      .values(posts.map((p) => ({ userId, platform: p.platform, postId: p.id, seenAt })))
+      .values(
+        posts.map((p) => ({
+          userId,
+          platform: p.platform,
+          postId: p.id,
+          seenAt,
+          // Preserve the original audience even if a send is withdrawn or
+          // someone shares their own copy later. Clients can only narrow it.
+          isPrivate: p.privateView
+            ? true
+            : sql<boolean>`(
+          EXISTS (SELECT 1 FROM post_sends s WHERE s.to_user_id = ${userId}
+            AND s.platform = ${p.platform} AND s.post_id = ${p.id} AND s.direct = 1)
+          OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.user_id = ${userId}
+            AND b.platform = ${p.platform} AND b.id = ${p.id} AND b.is_private = 1)
+          OR NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.platform = ${p.platform}
+            AND b.id = ${p.id} AND ${visibleSave('b')})
+        )`,
+        })),
+      )
       .onConflictDoNothing()
       .run()
     markSendsSeen(userId, posts, now)
@@ -152,7 +188,11 @@ export function seenKeys(userId: string, keys: string[]): Set<string> {
  * their seen mark and their last play (`post_watch_counts.last_at`). Posts
  * never watched are left out. Your own rows only.
  */
-export function lastWatchedAt(userId: string, keys: string[]): Map<string, number> {
+export function lastWatchedAt(
+  userId: string,
+  keys: string[],
+  seenKeys?: Set<string>,
+): Map<string, number> {
   const out = new Map<string, number>()
   if (!userId || keys.length === 0) return out
   const wanted = new Set(keys)
@@ -169,7 +209,11 @@ export function lastWatchedAt(userId: string, keys: string[]): Map<string, numbe
         and(eq(postViews.userId, userId), postKeyWhere(postViews.platform, postViews.postId, part)),
       )
       .all()
-    for (const r of seen) later(`${r.platform}:${r.postId}`, r.at)
+    for (const r of seen) {
+      const key = `${r.platform}:${r.postId}`
+      seenKeys?.add(key)
+      later(key, r.at)
+    }
     const played = db
       .select({
         platform: postWatchCounts.platform,

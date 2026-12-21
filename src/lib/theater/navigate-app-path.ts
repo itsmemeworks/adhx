@@ -8,17 +8,17 @@ import { isPreviewPath, markPreviewOpenIntent } from '@/lib/theater/autosave-sha
  * requirement, no protocol-relative `//host` escape, and the resolved URL
  * must land on this origin).
  *
- * This is a hard navigation (`location.assign`), so a signed-in landing on
- * the preview also qualifies as a document-open autosave. We still stamp
- * the paste intent so a later change to client routing keeps the same
- * "I pasted this" meaning.
+ * A failed save's "Watch it anyway" must survive a hard navigation without
+ * triggering document-open autosave, even if session storage is blocked.
  */
-export function navigateToAppPath(path: string): void {
+export function navigateToAppPath(path: string, intent: 'paste' | 'watch' = 'paste'): void {
   if (!path.startsWith('/') || path.startsWith('//')) return
   const dest = new URL(path, window.location.origin)
   if (dest.origin !== window.location.origin) return
   const pathname = dest.pathname
-  if (isPreviewPath(pathname) || pathname.startsWith('/api/tiktok/resolve')) {
+  if (intent === 'watch') {
+    dest.searchParams.set('watch', '1')
+  } else if (isPreviewPath(pathname) || pathname.startsWith('/api/tiktok/resolve')) {
     markPreviewOpenIntent('paste')
   }
   window.location.assign(dest.toString())
