@@ -48,11 +48,13 @@ https://github.com/user-attachments/assets/56130b2a-1e79-4d70-85e9-177de0efdb91
 </table>
 
 - **Home.** What your people saved that you haven't seen yet, full screen, one after another. Every post says why it's there (saved together, sent to you, a friend you watch a lot). Then it stops: "You're all caught up. Go touch grass."
+- **Sent to me.** Find a post again by who sent it, what they wrote or words in the post. It stays here after you watch it or swipe past it.
+- **Weekly highlights.** Catch up in seven posts or fewer. ADHX mixes friends and topics from the last seven days and starts with things you missed.
 - **A real copy of everything.** Every save is downloaded once, at the best quality available (up to 4K), and served by your ADHX. Nothing streams from the networks at watch time, and nothing vanishes when they delete it.
 - **Search by what you remember.** Words, what's in the picture, sampled video frames, what's said in a video, and text on screen (that meme's caption, burned-in subtitles). Three open models do it on your own server, free: EmbeddingGemma 2, Whisper and Florence-2. No API key, no cloud bill.
-- **Faces and notes.** See which of your people saved what: their notes float up as the post plays, and a tap on the face shows everyone who saved it, reacted or watched. A save marked **Just for me** keeps both the save and its note private.
+- **Choose who sees a save.** Keep it **Just for me**, send it privately to **One friend** with a message, or share it with **Everyone** on this ADHX. Your private note and tags stay with you. A tap on a shared post’s faces shows who saved it, reacted or watched.
 - **Reactions everywhere.** 😂 or "who sent this 💀" on any post. Reactions stay on the post, and **Channels → Reactions** plays everything your people reacted to.
-- **Send the file, not the link.** Straight to a friend's Home with a note, or out to WhatsApp, Messages or anywhere else as the actual video.
+- **Send the file.** Share the actual video to WhatsApp, Messages or another app.
 - **Channels.** ADHX groups everyone's saves into rabbit holes and names them, and gives every friend a channel of everything they kept.
 - **Right now.** When a few of you save the same kind of thing at once, it goes live. **Tune in** to watch together and see who's watching with you.
 - **The original, when you want it.** The network's logo on every post opens who posted it, when, and everything they wrote, with a link back.
@@ -147,7 +149,11 @@ Open the private setup link from the log, add your email and pick your name. You
 
 **Invite your friends.** First check that a friend can reach the intended HTTPS address. Choose **Admin → Invites → Make a group link → Copy message**. Each friend opens the link in Safari or Chrome, chooses a name and taps **Join**. Confirm their name in the chat before you choose **Let them in**. They can open the feed straight away, without installing the phone app.
 
-People who join a group link start with **Just for me**. Turn it off on a save to share that save and its note. For one trusted recipient, **Invite one person** lets whoever claims the link in immediately. New saves from that account are shared by default. Each member can change their default under **Settings → You**. This leaves earlier saves unchanged.
+**Give them a personal welcome.** Pick up to three of your shared videos and write a message on each. Do this when making a one-person invite or when approving a friend from a group link. The clips lead their first visit in the order you chose. Only the person who gets in sees the messages.
+
+People who join a group link start with **Just for me**. Choose **One friend** to send the post without adding your save to the group feed. Choose **Everyone** to share your save and note with current and future members. For one trusted recipient, **Invite one person** lets whoever claims the link in immediately. New saves from that account are shared by default. Each member can change their default under **Settings → You**. This leaves earlier saves unchanged.
+
+Open **Sent to me** or **Weekly highlights** from the Home menu on a phone or from Channels on the web. To withdraw a private send, open the saved post’s send sheet and choose its recipient again. Removing access can’t recall an exported file or a copy someone saved independently. [How sharing works](PRIVACY.md#sends).
 
 Group links expire after seven days or 25 requests. [Choose how friends reach your server](docs/self-hosting.md#sharing-without-a-vpn) before publishing anything. A private server can use a separate, access-controlled address for web invitations.
 

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { searchUrl, type SearchResponse, type SearchState } from './model'
 
 /** Instant results follow typing closely; the refined order waits for a pause. */
-const INSTANT_DELAY_MS = 120
+const INSTANT_DELAY_MS = 90
 const REFINE_DELAY_MS = 450
 
 export interface SearchResults {
@@ -20,7 +20,10 @@ export interface SearchResults {
 type Fetcher = (url: string, init: { signal: AbortSignal }) => Promise<SearchResponse>
 
 async function defaultFetcher(url: string, init: { signal: AbortSignal }): Promise<SearchResponse> {
-  const response = await fetch(url, { signal: init.signal, credentials: 'same-origin' })
+  const response = await fetch(url, {
+    signal: AbortSignal.any([init.signal, AbortSignal.timeout(16000)]),
+    credentials: 'same-origin',
+  })
   if (!response.ok) throw new Error(`search ${response.status}`)
   return (await response.json()) as SearchResponse
 }
@@ -53,12 +56,15 @@ export function useSearch(
     const controller = new AbortController()
     setResults((r) => ({ ...r, status: 'loading', refined: false }))
     const current = { q, scope, type, wordsOnly, view: 'bento' as const }
+    let canRefine = true
+    let improved = false
 
     const instant = setTimeout(() => {
       fetcherRef
-        .current(searchUrl(current), { signal: controller.signal })
+        .current(searchUrl(current) + '&quick=1', { signal: controller.signal })
         .then((data) => {
           if (controller.signal.aborted) return
+          canRefine = data.canRefine !== false
           setResults((r) =>
             // A refined answer for this exact input may already be showing.
             r.refined && r.answered === key
@@ -67,16 +73,23 @@ export function useSearch(
           )
         })
         .catch(() => {
-          if (!controller.signal.aborted) setResults((r) => ({ ...r, status: 'error' }))
+          if (!controller.signal.aborted && !improved)
+            setResults((r) => ({ ...r, status: 'error' }))
         })
     }, INSTANT_DELAY_MS)
 
     const refine = setTimeout(() => {
+      if (!canRefine) return
       fetcherRef
         .current(searchUrl(current, { refine: true }), { signal: controller.signal })
         .then((data) => {
-          if (controller.signal.aborted || !data.refined) return
-          setResults({ status: 'ready', data, answered: key, refined: true })
+          if (controller.signal.aborted) return
+          improved = true
+          setResults((r) =>
+            data.refined || r.answered !== key || r.data?.pendingMeaning || r.status === 'error'
+              ? { status: 'ready', data, answered: key, refined: true }
+              : r,
+          )
         })
         .catch(() => {
           // The instant order stands.

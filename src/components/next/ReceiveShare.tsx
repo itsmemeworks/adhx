@@ -2,10 +2,11 @@
 
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, CircleAlert, LoaderCircle, Lock, Users, X } from 'lucide-react'
-import { cn, nanoid } from '@/lib/utils'
+import { ArrowRight, Check, CircleAlert, LoaderCircle, X } from 'lucide-react'
+import { SaveAudience, audienceLabel, queueBody, type Audience } from './SaveAudience'
+import { nanoid } from '@/lib/utils'
 import { sharedPost } from '@/lib/utils/incoming-share'
-import { isSafeInternalPath } from '@/lib/utils/parse-share-url'
+import { useWebReceipt } from './useWebReceipt'
 import { NxLogo } from './PrimaryNav'
 import { useAuthMe } from '@/components/auth/useAuthMe'
 import { AdhxLoader } from './loader'
@@ -55,7 +56,7 @@ export function ReceiveShare() {
           <X aria-hidden className="h-5 w-5" />
         </Link>
       </header>
-      <main className="mx-auto flex w-full max-w-[464px] flex-1 flex-col justify-center px-5 py-9 pb-[max(48px,env(safe-area-inset-bottom))]">
+      <main className="mx-auto flex w-full max-w-[464px] flex-1 flex-col justify-center px-5 pt-5 pb-[max(20px,env(safe-area-inset-bottom))]">
         {post === undefined || loading ? (
           <AdhxLoader label="Opening your share…" />
         ) : !member || !post ? (
@@ -97,72 +98,12 @@ function Confirm({
   initial: boolean
   post: Post
 }) {
-  const [onlyMe, setPrivate] = useState(initial)
+  const [choice, change] = useState<Audience>({ kind: initial ? 'private' : 'friends' })
   const [state, setState] = useState<State>({ kind: 'new' })
   const [requestId] = useState(() => nanoid())
   const sending = useRef(false)
   const queued = state.kind === 'queued' ? state.id : null
-  useEffect(() => {
-    if (!queued) return
-    // A receipt is enough to leave. Check only while this screen is visible,
-    // with a fixed upper bound even if the server is down.
-    let at = 0,
-      stopped = false
-    let timer: number | undefined
-    const abort = new AbortController()
-    const check = async () => {
-      if (stopped || document.hidden || at >= 8) return
-      at++
-      try {
-        const res = await fetch('/api/share/queue?id=' + encodeURIComponent(queued), {
-          cache: 'no-store',
-          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(7000)]),
-        })
-        if (stopped) return
-        if ([401, 403, 404].includes(res.status)) return
-        if (res.ok) {
-          const data = await res.json()
-          if (stopped) return
-          if (
-            data.state === 'saved' &&
-            typeof data.path === 'string' &&
-            isSafeInternalPath(data.path)
-          ) {
-            setState({ kind: 'saved', path: data.path, private: data.private === true })
-            return
-          }
-          if (data.state === 'failed') {
-            setState({
-              kind: 'failed',
-              message: data.error || 'Open the original post and share it again.',
-            })
-            return
-          }
-        }
-      } catch {
-        /* The receipt still stands. */
-      }
-      if (!stopped) timer = window.setTimeout(resume, Math.min(10000, 1200 * 2 ** at))
-    }
-    let busy = false
-    const resume = () => {
-      if (!document.hidden && !busy) {
-        window.clearTimeout(timer)
-        busy = true
-        void check().finally(() => {
-          busy = false
-        })
-      }
-    }
-    timer = window.setTimeout(resume, 1100)
-    document.addEventListener('visibilitychange', resume)
-    return () => {
-      stopped = true
-      abort.abort()
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', resume)
-    }
-  }, [queued])
+  useWebReceipt(queued, setState)
 
   async function save() {
     if (sending.current) return
@@ -171,12 +112,7 @@ function Confirm({
     try {
       const response = await fetch('/api/share/queue', {
         method: 'POST',
-        body: new URLSearchParams({
-          url: post.url,
-          audience: onlyMe ? 'private' : 'friends',
-          account,
-          requestId,
-        }),
+        body: queueBody(choice, account, requestId, post.url),
         signal: AbortSignal.timeout(12000),
       })
       const receipt = await response.json()
@@ -198,8 +134,8 @@ function Confirm({
   const done = state.kind === 'saved' || state.kind === 'queued'
   const failed = state.kind === 'failed'
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-3" aria-live="polite">
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2" aria-live="polite">
         <div className="flex items-center gap-2 text-[15px] font-bold text-nx-accent">
           {done ? (
             <Check aria-hidden className="h-5 w-5" />
@@ -222,9 +158,11 @@ function Confirm({
         {done ? (
           <p className="m-0 text-[17px] leading-snug text-nx-ink-soft">
             {state.kind === 'saved'
-              ? state.private
-                ? 'Just for you.'
-                : 'Shared with your friends.'
+              ? choice.kind === 'direct'
+                ? 'Saved privately and sent to @' + choice.person?.username + '.'
+                : state.private
+                  ? 'Just for you.'
+                  : 'Shared with your friends.'
               : 'You can go back to ' + post.network + '. We’ll finish saving in the background.'}
           </p>
         ) : (
@@ -234,48 +172,14 @@ function Confirm({
         )}
       </div>
       {!done && !failed && (
-        <fieldset
-          className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
-          disabled={state.kind !== 'new'}
-        >
-          <legend className="mb-3 text-[15px] font-bold">Who can see your save?</legend>
-          {[true, false].map((value) => {
-            const Icon = value ? Lock : Users
-            const selected = onlyMe === value
-            return (
-              <label
-                key={String(value)}
-                className={cn(
-                  'flex min-h-14 cursor-pointer items-center gap-3 rounded-[18px] border px-4 py-3 text-base font-bold focus-within:ring-2 focus-within:ring-nx-accent',
-                  selected
-                    ? 'border-nx-accent bg-nx-accent/10'
-                    : 'border-transparent bg-nx-surface',
-                )}
-              >
-                <input
-                  className="sr-only"
-                  type="radio"
-                  name="audience"
-                  checked={selected}
-                  onChange={() => setPrivate(value)}
-                />
-                <Icon className="h-5 w-5" aria-hidden />
-                <span className="flex-1">{value ? 'Just for me' : 'Your friends'}</span>
-                {selected && <Check aria-hidden className="h-5 w-5 text-nx-accent" />}
-              </label>
-            )
-          })}
-          <span className="mt-1 text-sm leading-snug text-nx-ink-soft">
-            If you’ve saved this before, this updates who can see your save.
-          </span>
-        </fieldset>
+        <SaveAudience choice={choice} change={change} disabled={state.kind !== 'new'} />
       )}
       {!done && state.message && (
         <span role="alert" className="text-base text-nx-ink">
           {state.message}
         </span>
       )}
-      <div className="flex flex-col gap-2">
+      <div className="sticky bottom-0 flex flex-col gap-1 bg-nx-bg py-2">
         {done || failed ? (
           <>
             <Link
@@ -297,7 +201,7 @@ function Confirm({
               className={button}
               type="button"
               onClick={() => void save()}
-              disabled={state.kind === 'saving'}
+              disabled={state.kind === 'saving' || (choice.kind === 'direct' && !choice.person)}
             >
               {state.kind === 'saving' && (
                 <LoaderCircle aria-hidden className="h-5 w-5 animate-spin" />
@@ -307,14 +211,14 @@ function Confirm({
                   ? 'Saving…'
                   : state.kind === 'retry'
                     ? 'Try again'
-                    : onlyMe
-                      ? 'Save just for me'
-                      : 'Save for friends'}
+                    : audienceLabel(choice)}
               </span>
             </button>
-            <Link className={secondary} href="/" replace>
-              {state.kind === 'new' ? 'Cancel' : 'Back to feed'}
-            </Link>
+            {state.kind !== 'new' && (
+              <Link className={secondary} href="/" replace>
+                Back to feed
+              </Link>
+            )}
           </>
         )}
       </div>

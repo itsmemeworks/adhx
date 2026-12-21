@@ -7,6 +7,7 @@ import { keepEnabled, keepMinFreeBytes } from '@/lib/keep/config'
 import { isKeepConverting, keepProgress } from '@/lib/keep/progress'
 import { listMembers } from '@/lib/people/members'
 import { seenBy } from '@/lib/people/savers'
+import { deliveredCopy } from '@/lib/sends/access'
 import { remoteProcessing } from './config'
 import { remoteWorkerConnected } from './presence'
 import { RECENT_MS } from './doing'
@@ -97,7 +98,8 @@ export function keepStatusFor(
   const newest = new Map<string, string>()
   for (const r of db.all<{ platform: string; id: string; saved_at: string | null }>(
     sql`SELECT platform, id, MAX(processed_at) AS saved_at FROM bookmarks
-        WHERE ${postKeyWhere(sql`platform`, sql`id`, posts)} AND ${seenBy(viewerId)}
+        WHERE ${postKeyWhere(sql`platform`, sql`id`, posts)}
+          AND (${seenBy(viewerId)} OR ${deliveredCopy(viewerId)})
         GROUP BY platform, id`,
   )) {
     const k = `${r.platform}:${r.id}`

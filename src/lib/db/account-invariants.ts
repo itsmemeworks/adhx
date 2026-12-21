@@ -25,7 +25,10 @@ const ACCOUNT_GUARDS: AccountGuard[] = [
   { table: 'login_tokens', references: [{ column: 'user_id', nullable: true }] },
   { table: 'access_keys', references: [{ column: 'user_id' }] },
   { table: 'app_pair_codes', references: [{ column: 'user_id' }] },
-  { table: 'phone_save_queue', references: [{ column: 'user_id' }] },
+  {
+    table: 'phone_save_queue',
+    references: [{ column: 'user_id' }, { column: 'recipient_id', nullable: true }],
+  },
   { table: 'post_views', references: [{ column: 'user_id' }] },
   { table: 'post_watch_counts', references: [{ column: 'user_id' }] },
   { table: 'watch_batch_receipts', references: [{ column: 'user_id' }] },
@@ -79,6 +82,11 @@ function changedToMissingAccountCondition(reference: AccountReference): string {
  */
 export function installAccountWriteGuards(db: Database.Database): void {
   const install = db.transaction(() => {
+    // Before private sends this guard covered only the saving account. Replace
+    // both versions atomically so an upgraded database guards recipients too.
+    db.exec(
+      'DROP TRIGGER IF EXISTS guard_phone_save_queue_account_insert; DROP TRIGGER IF EXISTS guard_phone_save_queue_account_update;',
+    )
     for (const guard of ACCOUNT_GUARDS) {
       const insertCondition = guard.references
         .map((reference) => missingAccountCondition(reference))

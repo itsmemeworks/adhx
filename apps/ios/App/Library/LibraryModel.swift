@@ -113,7 +113,7 @@ final class LibraryModel: ObservableObject {
         searching = true
         searchTask = Task { [weak self] in
             // Wait for a pause in typing.
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            try? await Task.sleep(nanoseconds: 100_000_000)
             guard !Task.isCancelled else { return }
             await self?.runSearch(q)
         }
@@ -132,14 +132,30 @@ final class LibraryModel: ObservableObject {
     private func runSearch(_ q: String) async {
         guard let client = Store.client() else { return }
         do {
-            let page = try await client.search(q, scope: scope)
-            guard !Task.isCancelled else { return }
-            results = page.items
-            resultTotal = page.total
-            nextSearchOffset = page.nextOffset
-            understood = page.understood
-            close = page.close
-            searchError = nil
+            let token = searchGeneration
+            let requested = scope
+            let page = try await client.search(q, scope: requested, quick: true)
+            guard !Task.isCancelled, token == searchGeneration else { return }
+            func show(_ answer: SearchPage) {
+                results = answer.items
+                resultTotal = answer.total
+                nextSearchOffset = answer.nextOffset
+                understood = answer.understood
+                close = answer.close
+                searchError = nil
+                searching = false
+                searched = true
+            }
+            show(page)
+            if page.canRefine == true {
+                // Keep the first page useful offline and never replace a list
+                // after the reader has started paging through it.
+                try await Task.sleep(nanoseconds: 450_000_000)
+                guard token == searchGeneration, !loadingMoreSearch, nextSearchOffset == page.nextOffset,
+                      let final = try? await client.search(q, scope: requested), !Task.isCancelled,
+                      token == searchGeneration, !loadingMoreSearch, nextSearchOffset == page.nextOffset else { return }
+                show(final)
+            }
         } catch APIError.badKey {
             onBadKey()
         } catch is CancellationError {

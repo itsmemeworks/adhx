@@ -22,7 +22,7 @@ import Combine
         if let error { throw error }
         return try JSONDecoder().decode(DoingAnswer.self, from: Data(#"{"summary":{"onTheirWay":0}}"#.utf8))
     }
-    func answer(request: String, _ decision: JoinDecision) async throws {}
+    func answer(request: String, _ decision: JoinDecision, picks: [WelcomeVideo]) async throws {}
     func retry(_ post: PostRef) async throws {}
 }
 

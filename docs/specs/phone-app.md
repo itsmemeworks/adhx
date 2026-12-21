@@ -271,12 +271,14 @@ for the queue's seven-day finished-row retention; a saved row still awaiting
 publication acknowledgement is retained until it is acknowledged. Older clients may omit it.
 
 For an editable share card, also send `deferPublish: true` (both apps do).
-A new save stays private until `PATCH /api/app/save { id, private?, intentVersion? }`
+A new save stays private until `PATCH /api/app/save { id, private?, intentVersion?, to?, message? }`
 acknowledges the current choice. The endpoint accepts a choice as soon as the
-queue id is known, including before metadata lands. On iPhone, **Done**
-commits the choice. The app can queue the link immediately while the switch
-is still editable. Android stages the save until metadata arrives and then
-acknowledges the latest persisted choice before showing Saved.
+queue id is known, including before metadata lands. Both phones persist
+the selected audience on **Done** or **Send privately**. One friend requires
+`private: true` and one username in `to`. Require `direct: true` on the
+acknowledgement before reporting success. The server resolves a recipient
+ID once and rechecks eligibility at completion. Only the send carries the
+optional message. A delivery failure keeps the save private.
 The route accepts only that phone's own queue rows, including working and
 completed ones. Omitting `private` confirms the captured default for a new
 save and preserves a repeat save's existing privacy. Acknowledgements are
@@ -306,7 +308,7 @@ Then poll `GET /api/app/save?id=…` (every 1.5 s while the sheet is open):
 - `200 { id, state: 'saved', post: { …the 200 answer above… } }`; from here,
   `/api/app/status` as before.
 - `200 { id, state: 'failed', code, error }`: `code` is `not_a_post`,
-  `unavailable` or `failed` (gave up after retrying for about 15 minutes).
+  `unavailable`, `not_delivered`, `cancelled` or `failed` (gave up after retrying for about 15 minutes).
 - `404 { code: 'not_queued' }` not yours, or finished more than a week ago.
 
 The server retries a slow or failing network on its own, so the sheet can
@@ -503,8 +505,8 @@ width, height, durationMs }], article, savers, isPrivate }`
   `{ reason }` to show ("Nobody here has saved this yet", "This one couldn't
   be downloaded. The original may still play."), to members only (a phone
   key counts); anyone else gets a plain 404.
-- A post that is only Just for me has files only its owners can fetch. On the
-  owner's own `isPrivate` posts, the `/api/files` URLs in `media` (and the
+- A private-only post needs ownership or a live direct delivery. On
+  `isPrivate` or `directOnly` posts the `/api/files` URLs in `media` (and the
   Shared lately `posterUrl`) carry a `k=` file token, because a video player
   can't send the phone key: keep the query string when resolving them. A
   token belongs to the phone key that fetched the list and lasts 24 hours;
@@ -521,7 +523,7 @@ skipped rather than failing the page, and a 404 means "this ADHX doesn't have
 it yet" (Home falls back to My saves, Channels and Live say the server needs
 an update).
 
-- `GET /api/app/feed?mode=new|everyone|friends|mine&types=video,photo,text,article&cursor` →
+- `GET /api/app/feed?mode=new|lineup|everyone|friends|mine|sent|weekly&types=video,photo,text,article&cursor` →
   `{ items: (PhonePost & { why, whyReasons })[], nextCursor, caughtUp,
 nothingYet, total, types, waiting, hidden }`. `types` defaults to
   `video,photo` (a sound counts as a video); `hidden` (the same as `waiting`)
@@ -673,6 +675,39 @@ reactions?: [{ id, saver, emoji?, text?, at }] }`, reconciled after SSE changes
 
 ## The friends feed on the phone
 
+These captures use test accounts and generated clips on the iOS simulator and Android emulator.
+
+<table>
+  <tr>
+    <td width="25%"><img src="../images/phone-welcome.png" alt="Alex’s three welcome picks, a personal message and a button for a new arrival." /></td>
+    <td width="25%"><img src="../images/phone-audience.png" alt="The Android share sheet with One friend selected and a message for that person." /></td>
+    <td width="25%"><img src="../images/phone-inbox.png" alt="A private post in Sent to me with Alex’s message and a search button." /></td>
+    <td width="25%"><img src="../images/phone-weekly.png" alt="Weekly highlights playing the first of seven posts." /></td>
+  </tr>
+  <tr>
+    <td>Welcome picks</td>
+    <td>Who can see it</td>
+    <td>Sent to me</td>
+    <td>Weekly highlights</td>
+  </tr>
+</table>
+
+- Tap the selected Home tab to switch to **Sent to me** or **Weekly highlights**.
+  Search Sent to me by person, message or words in the post. Both feeds stop
+  at the end and leave the regular Home filters alone. See the
+  [shared server contract](friends-feed.md#a-personal-welcome-and-private-sends).
+- The invitation and approval screens accept up to three shared clips and
+  individual messages. Send the selected `picks` in order. The first visit
+  shows thumbnails that jump to each pick. Saving a pick starts private.
+- In the player, choosing One friend on a new shared save uses
+  `POST /api/app/send {keep:true,platform,id,private:true,to,message?}`.
+  A private-only post offers an independent private save of the original link.
+- Search uses `quick=1` for first results and `canRefine` to decide whether
+  to follow up. A later query or page cancels stale results. iPhone prepares
+  the next eligible clip's asset metadata. Android uses one Media3 player and
+  prepares up to 750 ms of the next eligible clip in memory. Both skip
+  private-only media and avoid speculative work on metered connections.
+
 The phone side of [`friends-feed.md`](friends-feed.md). Android has all of
 it; on a server without these endpoints (404) the app falls back as noted.
 
@@ -816,11 +851,13 @@ freeBytes, processing, remoteConnected } }`. `thumbnail` (like Shared lately's
   }
   ```
 
-  `has`: they already have a save of it they can see (their own save, any
-  visibility), shown dimmed with "Jo already has it."; `sent`: you've already
-  sent it to them. `sendable` is false (and `people` is `[]`) when the only
-  save you can see is your own private one: say "Just for you. Share it
-  first to send it." 404 `not_found` when you can't see any save of it.
+  `has` reports a shared save only. `sent` reports an existing delivery.
+  Add `direct=1` to opt into private sends. A private save can then return
+  `privateSend: true`. With confirmation send `direct:true` and exactly one
+  username in `to`. On a recipient with `direct:true`, confirm `revoke:true`
+  to withdraw. Show no private option when a server lacks support. The
+  separate `?recipients=1` and `?picker=1&q=…` lookups return the approved
+  directory and the inviter's eligible videos.
 
 - `POST /api/app/send { "platform", "id", "to": ["ana","ben"], "note"?: string ≤140 }`
   → `{ "sent": ["ana"], "skipped": [ { "username": "ben", "reason": "has" | "sent" | "unknown" } ] }`.
@@ -831,18 +868,21 @@ freeBytes, processing, remoteConnected } }`. `thumbnail` (like Shared lately's
   (plus `note` when the sender wrote one) until it's seen (`/api/app/seen`).
   Read each note from the matching sender's reason. Another sender's
   note gets its own attributed reason. For compatibility, if the first sender
-  also saved the post, their saver entry in that response carries the note as `note`. Treat an
+  also shared the post, their saver entry may carry the note for a legacy
+  send. Direct and welcome messages are only on the attributed reason. Treat an
   unknown `kind` as a plain reason. The server sends it whatever kinds Home
   asks for; an app that also filters by kind on the phone must let an item
   with a `sent` reason through (both apps do: `sentToYou`).
-- iPhone Home asks for `withInbox=1` on the first feed page. When supported,
-  the response includes opaque IDs for the recipient's visible, unseen sends.
-  In the foreground, `GET /api/app/live/stream?scope=inbox` emits a payload-free
-  refresh only to the recipient of a new send. The phone reconciles with
-  `GET /api/app/feed?inbox=1` on events, reconnects and occasional fallback
-  checks. A new delivery offers **Sent to you · Watch** during playback.
-  At the end of Home or Everyone it opens New automatically. **Check again**
-  refreshes Home manually, including on servers without the inbox stream.
+- Both phones request `withInbox=1` on the first Home and Sent pages.
+  The foreground inbox stream (`GET /api/app/live/stream?scope=inbox`)
+  emits a refresh without a name, message or post. Read
+  `GET /api/app/feed?inbox=1` on connect, refresh and resume. Compare
+  opaque unread IDs for arrivals and `inboxVersion` for withdrawals,
+  including posts already seen. Opening the alert takes you to Sent to me.
+  The 2 s or skip acknowledgement can include `privateView:true` so a late
+  receipt stays out of public viewer lists. Pass `sentThrough` as the newest
+  displayed send time in milliseconds, or zero for an ordinary post. A late
+  receipt can then never clear an arrival that wasn't on the card.
 - The `like` reason gains `"post": { "platform", "id", "posterUrl" }`: your
   own kept post it's most like. `posterUrl` is a path from the server root
   (or a full URL, or null); show it as a 38 pt Gob-shaped square at the
@@ -955,10 +995,9 @@ at, saver }], "watched": [{ username, name, avatarUrl, at, isYou }] }`.
   - A From everyone channel's name, beside Close, is the keep toggle: "+
     Coding with AI" keeps it ("Kept · in your channels"), "✓ Coding with
     AI" leaves it ("Left").
-- **Just for me**: a switch on the share card (with "Only you will see this
-  save. It's still kept and searchable." when on) and in More. Flipped
-  while the save is on its way, its intent is persisted before publication; a link
-  waiting offline sends `private` with it. A private save shows a lock.
+- **Just for me**, **One friend** and **Everyone** appear on the share card.
+  A private save shows a lock. Changing the recipient clears the previous
+  message. The switch in More still changes your own save's visibility.
 - **Search** has Everyone's saves · Mine, Everyone first.
 - With Remove animations on, pages jump instead of sliding, nothing pulses,
   and reactions fade in place instead of rising.
@@ -997,9 +1036,8 @@ Gob opens Settings, in this order:
 
 Just for me by default is kept on the phone: the server keeps the same choice
 for the web (`save.privateDefault`) but has no phone route to read or set it.
-On, shares from this phone (and links waiting offline) go out with
-`private: true` and the share card's switch starts on; off, `private` is left
-out so the server's own choice still applies.
+On, the share card starts at **Just for me**. Selecting **Everyone**
+explicitly sets `private: false`. An unchanged default may be omitted.
 
 ### On their way
 
@@ -1053,7 +1091,7 @@ out so the server's own choice still applies.
 - Send sheet: under Send with, "Or straight to your people" (`GET /api/app/send`):
   a 52dp face per member; one who has it is dimmed with "Jo already has it.",
   a tap sends it (`POST /api/app/send`) and leaves a tick. A private save
-  says "Just for you. Share it first to send it." A server without the route
+  offers one confirmed recipient on supported servers. A server without the route
   shows no row. Send via is WhatsApp, Copy, Files, Save to phone and More. A
   text post or article gets the same sheet with "Sending the words" (or "the
   article"): WhatsApp and More send its words, Copy its ADHX link, and the row
@@ -1108,8 +1146,8 @@ out so the server's own choice still applies.
   (`GET /api/app/send`): a 52 pt face per member; tapping one sends it
   (`POST /api/app/send`) and puts a yellow tick on the face. Someone who
   already has it is dimmed, with "Jo already has it." beside the faces (under
-  them when there are more than four). Not `sendable` (your own private save):
-  "Just for you. Share it first to send it." The row is left out on an ADHX
+  them when there are more than four). A private save offers one confirmed
+  recipient when supported. The row is left out on an ADHX
   without the route.
 - In Home, a post someone sent you leads with the `sent` reason: the line
   over the bottom row says "Pete sent you this" with Pete's face; the why sheet has a paper plane
@@ -1126,8 +1164,7 @@ out so the server's own choice still applies.
 1. **Open**: read the shared link (or the first link in shared text); show the
    network's mark straight away (`simple-icons` paths), and the link.
 2. **Saving**. Start `POST /api/app/save` with `Prefer: respond-async` and
-   poll `GET /api/app/save?id=` until saved or failed. On iPhone you can
-   choose the audience and tap **Done** as soon as the link is queued.
+   poll `GET /api/app/save?id=` until saved or failed. Choose an audience and confirm without waiting for the download.
 3. **Saved**. The poster, network, author and words appear. The card checks
    `/api/app/status` every 1.5 seconds while the copy is being kept.
 4. **Already saved**: "Already in your saves", "Saved 3 days ago · kept in 4K".
@@ -1147,8 +1184,8 @@ leaves the iPhone card open so you can still choose the save's audience.
    links on the phone from accepted saves still awaiting confirmation.
 7. **Not connected**. Open ADHX and connect this phone first.
 
-**Just for me** is editable on the iPhone while saving, after a save or
-when sharing an existing post. **Done** persists the final choice and note,
+The audience stays editable while saving, after a save and when sharing an
+existing post. **Done** persists the final choice and note,
 then acknowledges the receipt before adding the note. Closing without Done
 keeps new posts private and preserves the audience of an existing save.
 Interrupted requests retry the same version. On recovery, the phone checks

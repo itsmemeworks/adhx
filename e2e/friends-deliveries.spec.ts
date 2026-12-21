@@ -1,0 +1,261 @@
+import { expect, test, type Page } from '@playwright/test'
+import { randomBytes } from 'node:crypto'
+import { copyFileSync, mkdirSync, statSync, unlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import Database from 'better-sqlite3'
+import { E2E_CURATOR_ID, E2E_CURATOR_USERNAME, E2E_ORIGIN } from './constants'
+import { E2E_DB_PATH } from './env'
+import { addSessionCookie } from './helpers'
+
+test.use({ storageState: { cookies: [], origins: [] } })
+async function fits(page: Page, label: string) {
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+  ).toBe(true)
+  if (process.env.ADHX_QA_DIR)
+    await page.screenshot({
+      path: join(process.env.ADHX_QA_DIR, label + '-' + test.info().project.name + '.png'),
+    })
+}
+
+// Independent accounts, genuine kept files and a real recipient stream.
+// Do not replace network membership checks, player or feed with mocks.
+test('a personal welcome, private delivery and history after watching', async ({
+  browser,
+  page,
+}) => {
+  test.setTimeout(150000)
+  const db = new Database(E2E_DB_PATH, { fileMustExist: true })
+  const owner = await browser.newContext({
+    baseURL: E2E_ORIGIN,
+    storageState: { cookies: [], origins: [] },
+  })
+  const admin = await owner.newPage()
+  const username = 'friend' + randomBytes(4).toString('hex')
+  const source = 'delivery-' + username + '.webm'
+  const media = join(dirname(E2E_DB_PATH), 'media')
+  const file = join(media, source)
+  mkdirSync(media, { recursive: true })
+  copyFileSync(new URL('./fixtures/sound.webm', import.meta.url), file)
+  const bytes = statSync(file).size
+  const ids = ['9510098271552101', '9510098271552102', '9510098271552103', '9510098271552104']
+  const role = (
+    db.prepare('SELECT role FROM users WHERE id=?').get(E2E_CURATOR_ID) as { role: string }
+  ).role
+  let invitation = ''
+  let recipient = ''
+  try {
+    db.prepare("UPDATE users SET role='admin' WHERE id=?").run(E2E_CURATOR_ID)
+    db.transaction(() => {
+      ids.forEach((id, index) => {
+        const privateClip = index === 3
+        const at = new Date(Date.now() - index * 1000).toISOString()
+        db.prepare(
+          "INSERT INTO bookmarks(user_id,platform,id,author,text,tweet_url,processed_at,created_at,category,source,is_private,note) VALUES(?,'twitter',?,'clipmaker',?,?,?,?,'video','manual',?,?)",
+        ).run(
+          E2E_CURATOR_ID,
+          id,
+          'Club clip ' + (index + 1),
+          'https://x.com/clipmaker/status/' + id,
+          at,
+          at,
+          privateClip ? 1 : 0,
+          privateClip ? 'my personal note' : null,
+        )
+        db.prepare(
+          "INSERT INTO bookmark_media(id,user_id,platform,bookmark_id,media_type,original_url,width,height,duration_ms) VALUES(?,?,'twitter',?,'video',?,320,240,4000)",
+        ).run(id + '_video', E2E_CURATOR_ID, id, 'https://example.org/' + source)
+        db.prepare(
+          "INSERT INTO kept_files(platform,post_id,slot,path,mime,bytes,width,height,duration_ms,created_at) VALUES('twitter',?,'video-1',?,'video/webm',?,320,240,4000,?)",
+        ).run(id, source, bytes, at)
+        db.prepare(
+          "INSERT INTO keep_jobs(platform,post_id,status,bytes,updated_at) VALUES('twitter',?,'done',?,?)",
+        ).run(id, bytes, at)
+      })
+    })()
+    await addSessionCookie(admin, { userId: E2E_CURATOR_ID, username: E2E_CURATOR_USERNAME })
+    await admin.goto('/admin/invites')
+    await admin.getByRole('button', { name: /Pick a personal welcome/ }).click()
+    await expect(admin.getByText('Club clip 1', { exact: true })).toBeVisible()
+    await expect(admin.getByText('Club clip 4', { exact: true })).toHaveCount(0)
+    for (const index of [2, 1, 3]) {
+      await admin.getByRole('button', { name: new RegExp('Club clip ' + index) }).click()
+    }
+    await admin.getByLabel('Personal message for video 1').fill('Exactly that shot from Sunday')
+    await fits(admin, 'picker')
+    const create = admin.waitForResponse(
+      (r) => r.url().endsWith('/api/invites') && r.request().method() === 'POST',
+    )
+    await admin.getByRole('button', { name: 'Invite one person' }).click()
+    const result = await create
+    expect(result.status()).toBe(201)
+    const data = await result.json()
+    invitation = data.id
+    await page.goto(data.url)
+    await page.getByLabel('Your name').fill(username)
+    await page.getByRole('button', { name: /Join/ }).click()
+    const enter = page.getByRole('link', { name: 'Open the feed' })
+    await expect(enter).toBeVisible()
+    recipient = (await (await page.request.get('/api/auth/me')).json()).user.id
+    const connected = page.waitForResponse((r) => r.url().includes('/api/feed/blend?inbox=1'))
+    const lineup = page.waitForResponse((r) => r.url().includes('/api/feed/blend?mode=lineup'))
+    const firstAt = Date.now()
+    await enter.click()
+    expect(
+      (await (await lineup).json()).items.slice(0, 3).map((p: { id: string }) => p.id),
+    ).toEqual([ids[1], ids[0], ids[2]])
+    await expect(page.getByRole('heading', { name: /picked these for you/ })).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: /Exactly that shot from Sunday/ }).first(),
+    ).toBeVisible()
+    const first = page.locator('video[src*="' + ids[1] + '"]').first()
+    await expect
+      .poll(() => first.evaluate((n) => (n as HTMLVideoElement).readyState))
+      .toBeGreaterThanOrEqual(2)
+    if (process.env.ADHX_QA_DIR) console.log('First ready (ms)', Date.now() - firstAt)
+    await first.evaluate((n) => (n as HTMLVideoElement).pause())
+    await fits(page, 'welcome')
+    const swipeAt = Date.now()
+    await page.getByRole('button', { name: 'Play pick 2 of 3' }).click()
+    await expect
+      .poll(() =>
+        page
+          .locator('video[src*="' + ids[0] + '"]')
+          .first()
+          .evaluate((n) => (n as HTMLVideoElement).readyState),
+      )
+      .toBeGreaterThanOrEqual(2)
+    if (process.env.ADHX_QA_DIR) console.log('Second ready (ms)', Date.now() - swipeAt)
+    await expect(page.locator('video[src*="' + ids[0] + '"]').first()).toBeVisible()
+    const keep = page.waitForResponse(
+      (r) => r.url().endsWith('/api/posts/send') && r.request().method() === 'POST',
+    )
+    await page.getByRole('button', { name: 'Save just for me', exact: true }).click()
+    expect(await (await keep).json()).toMatchObject({ saved: true, private: true })
+    await expect(
+      page.getByRole('region', { name: 'Your welcome' }).getByText('Saved', { exact: true }),
+    ).toBeVisible()
+    await connected
+    const privateId = ids[3]
+    const fileUrl = '/api/files/twitter/' + privateId + '/video-1'
+    const range = () =>
+      page.request.get(fileUrl, { headers: { Range: 'bytes=0-1' }, maxRedirects: 0 })
+    expect((await range()).status()).not.toBe(206)
+    const params = {
+      platform: 'twitter',
+      id: privateId,
+      to: [username],
+      direct: true,
+      note: 'This one is for Thursday',
+    }
+    const sentAt = Date.now()
+    const send = await admin.request.post('/api/posts/send', { data: params })
+    expect(await send.json()).toMatchObject({ sent: [username] })
+    const arrival = page.getByRole('button', { name: 'New in Sent to me' })
+    await expect(arrival).toBeVisible()
+    if (process.env.ADHX_QA_DIR) console.log('Inbox arrival (ms)', Date.now() - sentAt)
+    const welcome = await page.getByRole('region', { name: 'Your welcome' }).boundingBox()
+    const prompt = await arrival.boundingBox()
+    if (welcome && prompt) expect(prompt.y).toBeGreaterThanOrEqual(welcome.y + welcome.height - 1)
+    await fits(page, 'arrival')
+    const ready = await range()
+    expect(ready.status()).toBe(206)
+    expect(ready.headers()['cache-control']).toContain('no-store')
+    expect((await ready.body()).length).toBe(2)
+    const history = page.waitForResponse((r) => r.url().includes('/api/feed/blend?mode=sent'))
+    await arrival.click()
+    const body = await (await history).json()
+    expect(body.items[0]).toMatchObject({ id: privateId, directOnly: true, savers: [] })
+    expect(JSON.stringify(body)).not.toContain('my personal note')
+    await expect(page.getByText(/This one is for Thursday/).first()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'React', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0)
+    await fits(page, 'sent')
+    // Let the real player's dwell timer and durable outbox submit the view.
+    // This post must leave New without losing its history or identifying the viewer.
+    const seen = db.prepare(`SELECT s.seen_at, v.is_private FROM post_sends s
+      JOIN post_views v ON v.user_id=s.to_user_id AND v.platform=s.platform AND v.post_id=s.post_id
+      WHERE s.to_user_id=? AND s.platform=? AND s.post_id=?`)
+    await expect
+      .poll(() => seen.get(recipient, 'twitter', privateId), { timeout: 20000 })
+      .toMatchObject({ seen_at: expect.any(String), is_private: 1 })
+    await page.getByRole('button', { name: 'Search Sent to me' }).click()
+    const box = page.getByRole('searchbox', { name: 'Search Sent to me' })
+    await box.fill('thursday')
+    const filtered = page.waitForResponse(
+      (r) => r.url().includes('/api/feed/blend?mode=sent') && r.url().includes('q=thursday'),
+    )
+    const searchAt = Date.now()
+    await box.press('Enter')
+    expect((await (await filtered).json()).items).toHaveLength(1)
+    await expect(page.getByText(/This one is for Thursday/).first()).toBeVisible()
+    if (process.env.ADHX_QA_DIR) console.log('Filtered history (ms)', Date.now() - searchAt)
+    await fits(page, 'filtered')
+    const revoke = await admin.request.post('/api/posts/send', {
+      data: { ...params, revoke: true },
+    })
+    expect(revoke.ok()).toBe(true)
+    expect((await range()).status()).not.toBe(206)
+    await expect(page.getByText(/This one is for Thursday/)).toHaveCount(0)
+    const removed = await page.request.get('/api/feed/blend?mode=sent&q=thursday')
+    expect((await removed.json()).items).toEqual([])
+    await page.goto('/play?feed=weekly')
+    const highlights = page.getByText(/Weekly highlights/).first()
+    await expect(highlights).toBeVisible()
+    await fits(page, 'weekly')
+    await page.goto(
+      '/share/receive?url=' + encodeURIComponent('https://x.com/clipmaker/status/' + ids[2]),
+    )
+    await page.getByText('One friend', { exact: true }).click()
+    await page.getByText('@' + E2E_CURATOR_USERNAME, { exact: true }).click()
+    await page.getByLabel('Private message').fill('See you on Friday')
+    await fits(page, 'audience')
+    const queued = page.waitForResponse(
+      (r) => r.url().endsWith('/api/share/queue') && r.request().method() === 'POST',
+    )
+    const submitAt = Date.now()
+    await page.getByRole('button', { name: 'Save and send to @' + E2E_CURATOR_USERNAME }).click()
+    expect((await queued).status()).toBe(202)
+    await expect(page.getByText('Queued', { exact: true })).toBeVisible()
+    if (process.env.ADHX_QA_DIR) console.log('Share receipt (ms)', Date.now() - submitAt)
+    await expect(page.getByText(/Saved privately and sent to/)).toBeVisible({ timeout: 25000 })
+    const check = await admin.request.get('/api/feed/blend?mode=sent&q=friday')
+    expect((await check.json()).items[0]?.id).toBe(ids[2])
+  } finally {
+    await owner.close()
+    db.transaction(() => {
+      db.prepare('UPDATE users SET role=? WHERE id=?').run(role, E2E_CURATOR_ID)
+      const guest =
+        recipient ||
+        (
+          db.prepare('SELECT id FROM users WHERE username=?').get(username) as
+            { id: string } | undefined
+        )?.id
+      if (guest) {
+        for (const table of [
+          'user_identities',
+          'post_views',
+          'user_preferences',
+          'phone_save_queue',
+          'post_watch_counts',
+        ])
+          db.prepare('DELETE FROM ' + table + ' WHERE user_id=?').run(guest)
+        db.prepare('DELETE FROM post_sends WHERE from_user_id=? OR to_user_id=?').run(guest, guest)
+      }
+      if (invitation) db.prepare('DELETE FROM invites WHERE id=?').run(invitation)
+      for (const id of ids) {
+        for (const table of ['kept_files', 'keep_jobs'])
+          db.prepare('DELETE FROM ' + table + " WHERE platform='twitter' AND post_id=?").run(id)
+        db.prepare(
+          "DELETE FROM bookmark_media WHERE platform='twitter' AND bookmark_id=? AND user_id IN (?,?)",
+        ).run(id, E2E_CURATOR_ID, guest ?? '')
+        db.prepare(
+          "DELETE FROM bookmarks WHERE platform='twitter' AND id=? AND user_id IN (?,?)",
+        ).run(id, E2E_CURATOR_ID, guest ?? '')
+      }
+      if (guest) db.prepare('DELETE FROM users WHERE id=? AND username=?').run(guest, username)
+    })()
+    db.close()
+    unlinkSync(file)
+  }
+})

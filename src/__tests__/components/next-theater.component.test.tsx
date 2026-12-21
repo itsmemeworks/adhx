@@ -331,6 +331,8 @@ describe('TheaterV2', () => {
       )
       await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('3'))
       fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(saved).not.toHaveBeenCalled()
+      fireEvent.click(await screen.findByRole('button', { name: 'Share with everyone' }))
       await waitFor(() => expect(saved).toHaveBeenCalledOnce())
       expect(saved.mock.calls[0][0].detail).toEqual({ key: 'twitter:3' })
       expect(screen.getByRole('button', { name: 'Saved. Add to a channel' })).toBeInTheDocument()

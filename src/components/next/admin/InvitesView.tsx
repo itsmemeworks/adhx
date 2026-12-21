@@ -1,5 +1,7 @@
 'use client'
 
+import { WelcomePicker, picksPayload, type ClipPick } from '../settings/WelcomePicker'
+
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { CHECK_INVITES_EVENT, INVITE_COUNTS_EVENT, type InviteCounts } from '../AccountMenu'
@@ -81,6 +83,8 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
   // Only this visit can re-copy an original. The server keeps a hash.
   const [known, setKnown] = useState<Record<string, ReadyInvite>>({})
   const [active, setActive] = useState<string>()
+  const [clips, setClips] = useState<ClipPick[]>([])
+  const [approvals, setApprovals] = useState<Record<string, ClipPick[]>>({})
   const [copied, setCopied] = useState<string | null>(null)
   const [fallback, setFallback] = useState<string | null>(null)
   const [canShare, setCanShare] = useState(false)
@@ -178,8 +182,9 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
 
   async function makeLink(group: boolean) {
     const res = await run(group ? 'make-group' : 'make', '/api/invites', {
-      body: group ? { group: true } : {},
+      body: group ? { group: true } : clips.length ? { picks: picksPayload(clips) } : {},
     })
+    if (!group && res?.url) setClips([])
     ready(res, group)
   }
 
@@ -246,6 +251,7 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
           </span>
         }
       />
+      <WelcomePicker single value={clips} onChange={setClips} disabled={!!busy} />
       {error && (
         <p className="text-nx-danger" role="alert">
           {error}
@@ -384,6 +390,12 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
                     </span>
                   </span>
                 </div>
+                <WelcomePicker
+                  person={r.username}
+                  value={approvals[r.id]}
+                  onChange={(picks) => setApprovals((all) => ({ ...all, [r.id]: picks }))}
+                  disabled={!!busy}
+                />
                 <span className="flex gap-2">
                   <button
                     type="button"
@@ -403,7 +415,7 @@ export function InvitesView({ data }: { data: InvitesBoard }) {
                     disabled={!!busy}
                     onClick={() =>
                       void run('approve', `/api/people/requests/${encodeURIComponent(r.id)}`, {
-                        body: { decision: 'approve' },
+                        body: { decision: 'approve', picks: picksPayload(approvals[r.id]) },
                       })
                     }
                   >

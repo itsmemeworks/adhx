@@ -54,6 +54,7 @@ export function onAPost(viewerId: string, platform: string, id: string): OnAPost
       and(
         eq(postViews.platform, platform),
         eq(postViews.postId, id),
+        eq(postViews.isPrivate, false),
         sql`NOT EXISTS (SELECT 1 FROM user_bans WHERE user_bans.user_id = ${postViews.userId})`,
       ),
     )

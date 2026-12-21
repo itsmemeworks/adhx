@@ -25,8 +25,16 @@
  * post — these are the only reasons.
  */
 
-export type BlendMode = 'new' | 'everyone' | 'friends' | 'mine' | 'lineup'
-export const BLEND_MODES: readonly BlendMode[] = ['new', 'everyone', 'friends', 'mine', 'lineup']
+export type BlendMode = 'new' | 'everyone' | 'friends' | 'mine' | 'lineup' | 'sent' | 'weekly'
+export const BLEND_MODES: readonly BlendMode[] = [
+  'new',
+  'everyone',
+  'friends',
+  'mine',
+  'lineup',
+  'sent',
+  'weekly',
+]
 
 /**
  * The lineup (the phones' New): always the same order, so opening the app is
@@ -56,10 +64,15 @@ export interface WhyReason {
   post?: { platform: string; id: string; posterUrl?: string | null }
   /** `sent` only: the sender's note, when they wrote one. */
   note?: string
+  direct?: boolean
+  welcome?: number
+  at?: number
 }
 
 /** Someone sent the viewer this post and they haven't seen it yet. */
 export interface BlendSend {
+  direct?: boolean
+  welcome?: number
   username: string
   name: string | null
   /** When they sent it (epoch ms). */
@@ -263,13 +276,14 @@ export function scoreCandidate(
   for (const s of others) if (!people.some((p) => p.userId === s.userId)) people.push(s)
   const mine = c.saves.find((s) => s.userId === ctx.viewerId) ?? null
 
-  if (mode === 'new' && (people.length === 0 || c.seen)) return null
+  const delivery = c.sent?.[0]
+  if (mode === 'new' && ((!delivery && people.length === 0) || c.seen)) return null
   if (mode === 'friends' && (people.length === 0 || mine)) return null
   if (mode === 'mine' && !mine) return null
-  if (!mine && people.length === 0) return null
+  if (!mine && people.length === 0 && !delivery) return null
 
-  const ownOnly = people.length === 0
-  const newest = mode === 'mine' || ownOnly ? mine!.savedAt : people[0].savedAt
+  const ownOnly = people.length === 0 && !!mine
+  const newest = mode === 'mine' || ownOnly ? mine!.savedAt : (people[0]?.savedAt ?? delivery!.at)
   const fresh = Math.exp(-Math.max(0, ctx.now - newest) / HOUR / FRESH_HOURS)
   const voices = people.length + (mine ? 1 : 0)
   const together = voices >= 2 ? Math.min(1, 0.5 + 0.25 * (voices - 2)) : 0
@@ -312,19 +326,31 @@ export function scoreCandidate(
     const note = senders[0].note
     reasons.push({
       kind: 'sent',
-      text: sentLine(names),
+      text: senders[0].welcome
+        ? names[0] + ' picked this for you'
+        : senders[0].direct
+          ? names[0] + ' sent this privately'
+          : sentLine(names),
       username: senders[0].username,
+      at: senders[0].at,
+      ...(senders[0].welcome ? { welcome: senders[0].welcome } : {}),
+      ...(senders[0].direct ? { direct: true } : {}),
       ...(note ? { note } : {}),
     })
     // A second sender may have written the only note. Never put it on the
     // headline sender's face or saver, even when their display names match.
     for (const sender of senders.slice(1)) {
-      if (sender.note)
+      if (sender.note || sender.direct || sender.welcome || sender.at > senders[0].at)
         reasons.push({
           kind: 'sent',
-          text: sentLine([sender.name?.trim() || sender.username]),
+          text: sender.direct
+            ? (sender.name?.trim() || sender.username) + ' sent this privately'
+            : sentLine([sender.name?.trim() || sender.username]),
           username: sender.username,
-          note: sender.note,
+          at: sender.at,
+          ...(sender.direct ? { direct: true } : {}),
+          ...(sender.welcome ? { welcome: sender.welcome } : {}),
+          ...(sender.note ? { note: sender.note } : {}),
         })
     }
   }
@@ -357,7 +383,7 @@ export function scoreCandidate(
       username: closest.username,
     })
   }
-  if (voices < 2) {
+  if (voices > 0 && voices < 2) {
     reasons.push(
       ownOnly
         ? { kind: 'yours', text: `You saved this · ${shortAgo(mine!.savedAt, ctx.now)}` }
@@ -430,7 +456,7 @@ export function lineup(candidates: BlendCandidate[], ctx: BlendContext): BlendPi
     const others = c.saves.filter((s) => s.userId !== ctx.viewerId)
     const at = Math.max(0, c.sent?.[0]?.at ?? 0, ...others.map((s) => s.savedAt))
     const asNew = scoreCandidate(c, ctx, 'new', like)
-    if (asNew && at >= ctx.now - LINEUP.unseenDays * 24 * HOUR) {
+    if (asNew && (c.sent?.length || at >= ctx.now - LINEUP.unseenDays * 24 * HOUR)) {
       unseen.push({ c, scored: asNew, like, at })
       continue
     }
@@ -455,8 +481,15 @@ export function lineup(candidates: BlendCandidate[], ctx: BlendContext): BlendPi
     ...(e.c.sent?.length ? { sentAt: e.c.sent[0].at } : {}),
     section,
   })
-  const just = unseen.filter((e) => e.at > cutoff).map((e) => pick(e, 'just'))
-  const notSeen = unseen.filter((e) => e.at <= cutoff).map((e) => pick(e, 'unseen'))
+  const just = unseen.filter((e) => e.at > cutoff || e.c.sent?.length).map((e) => pick(e, 'just'))
+  just.sort(
+    (a, b) =>
+      (a.reasons[0]?.welcome ?? 4) - (b.reasons[0]?.welcome ?? 4) ||
+      (b.sentAt ?? 0) - (a.sentAt ?? 0),
+  )
+  const notSeen = unseen
+    .filter((e) => e.at <= cutoff && !e.c.sent?.length)
+    .map((e) => pick(e, 'unseen'))
   const understood = rest.some((e) => e.c.similarity !== null)
   // Unwatched first, closest to your taste first. Then what you've watched,
   // the one you watched longest ago first, so Home never opens on the post
@@ -499,6 +532,7 @@ export function blend(
   mode: BlendMode,
 ): BlendPick[] {
   if (mode === 'lineup') return lineup(candidates, ctx)
+  if (mode === 'weekly') return weeklyHighlights(candidates, ctx)
   const likes = likeScores(candidates)
   const newest = new Map<string, number>()
   const picks: BlendPick[] = []
@@ -534,8 +568,48 @@ export function blend(
   // New plays what your people sent you first, newest send first.
   const sent = varied
     .filter((p) => p.sentAt !== undefined)
-    .sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0))
+    .sort(
+      (a, b) =>
+        (a.reasons[0]?.welcome ?? 4) - (b.reasons[0]?.welcome ?? 4) ||
+        (b.sentAt ?? 0) - (a.sentAt ?? 0),
+    )
   return sent.length ? [...sent, ...varied.filter((p) => p.sentAt === undefined)] : varied
+}
+
+/** A finite catch-up. Rank unseen posts first, then by personal relevance.
+ * Give a different friend and subject a turn before repeating either. */
+export function weeklyHighlights(candidates: BlendCandidate[], ctx: BlendContext): BlendPick[] {
+  const cutoff = ctx.now - 7 * 24 * HOUR
+  const eligible = candidates.flatMap((c) => {
+    const saves = c.saves.filter(
+      (s) => s.userId !== ctx.viewerId && s.savedAt >= cutoff && s.savedAt <= ctx.now,
+    )
+    return saves.length ? [{ ...c, saves, sent: undefined }] : []
+  })
+  const seen = new Set(eligible.filter((c) => c.seen).map((c) => c.key))
+  const picks = blend(eligible, { ...ctx, seed: 'weekly' }, 'everyone')
+  const chosen: BlendPick[] = []
+  const used = new Set<string>()
+  const friends = new Set<string>()
+  const topics = new Set<string>()
+  for (const watched of [false, true]) {
+    const pool = picks.filter((p) => seen.has(p.key) === watched).sort((a, b) => b.score - a.score)
+    for (const diverse of [true, false]) {
+      for (const pick of pool) {
+        if (
+          used.has(pick.key) ||
+          (diverse && (friends.has(pick.saver) || (pick.topic && topics.has(pick.topic))))
+        )
+          continue
+        chosen.push(pick)
+        used.add(pick.key)
+        friends.add(pick.saver)
+        if (pick.topic) topics.add(pick.topic)
+        if (chosen.length === 7) return chosen
+      }
+    }
+  }
+  return chosen
 }
 
 // ——— Cursors: an opaque handle on one snapshot ———

@@ -68,6 +68,18 @@ struct QueuedPrivacyTests {
         card.acknowledgePrivacy(version: abandonedVersion, private: true)
         precondition(card.canAcknowledge && card.recoveryChoice == false && card.intentVersion > abandonedVersion)
         precondition(card.pendingNote == "with my friends")
+        var direct = card
+        direct.confirmAudience(false, note: "  that match  ", to: "frank")
+        direct = try restored(direct)
+        precondition(direct.recoveryChoice == true && direct.pendingNote == nil)
+        precondition(direct.pendingRecipient == "frank" && direct.pendingMessage == "that match")
+        direct.acknowledgePrivacy(version: card.intentVersion, private: false)
+        precondition(direct.pendingRecipient == "frank" && direct.canAcknowledge)
+        var changed = direct
+        changed.choosePrivacy(false)
+        precondition(changed.pendingRecipient == nil && changed.pendingMessage == nil && changed.pendingNote == nil)
+        direct.acknowledgePrivacy(version: direct.intentVersion, private: true)
+        precondition(direct.pendingRecipient == nil && direct.pendingMessage == nil && direct.pendingNote == nil)
         var early = ShareRecord(link: "https://example.com/offline")
         early.beginAudienceChoice()
         early.confirmAudience(true, note: "private")

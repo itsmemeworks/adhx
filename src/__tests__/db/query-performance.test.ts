@@ -35,7 +35,7 @@ import { listMembers } from '@/lib/people/members'
 import { postPlays, watchCountFor, watchYear } from '@/lib/people/watch-counts'
 import { __resetVectorIndex, refreshIndex } from '@/lib/semantic/vector-index'
 import { reactedPosts } from '@/lib/reactions/reacted'
-import { unseenSendsTo } from '@/lib/sends/sends'
+import { unseenSendsTo, sendRecipients } from '@/lib/sends/sends'
 
 const directory = mkdtempSync(join(tmpdir(), 'adhx-query-plans-'))
 const count = Number(process.env.ADHX_QUERY_ROWS || 2000)
@@ -235,6 +235,22 @@ const cases: [string, () => unknown | Promise<unknown>, boolean][] = [
   ['reactions page', () => reactedPosts('u0', 0, 20), false],
   ['last sitting', () => lastLookedAt('u0', Date.parse(at) + 3600000), false],
   ['incoming sends', () => unseenSendsTo('u0'), false],
+  ['share recipients', () => sendRecipients('u0'), false],
+  [
+    'sent to me',
+    () => blendPage('u0', 'sent', { limit: 20, now: Date.parse(at) + 3600000 }),
+    false,
+  ],
+  [
+    'sent search',
+    () => blendPage('u0', 'sent', { limit: 20, query: 'synthetic', now: Date.parse(at) + 3600000 }),
+    false,
+  ],
+  [
+    'weekly highlights',
+    () => blendPage('u0', 'weekly', { limit: 7, now: Date.parse(at) + 3600000 }),
+    false,
+  ],
   [
     'first feed page',
     () => {

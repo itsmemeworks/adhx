@@ -92,7 +92,7 @@ final class ShareViewController: UIViewController {
     private func finish() {
         guard !finished else { return }
         finished = true
-        if flow.isSaving {
+        if flow.hasTransfer {
             let flow = self.flow
             ProcessInfo.processInfo.performExpiringActivity(withReason: "Saving a link to ADHX") { expired in
                 guard !expired else { return }

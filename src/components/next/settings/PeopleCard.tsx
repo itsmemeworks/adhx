@@ -8,6 +8,7 @@ import { usableAvatarUrl } from '@/lib/avatar/generated-avatar'
 import { FaceInitial } from '../FaceInitial'
 import { GobShape } from '../GobShape'
 import { useInvites, type PendingInvite } from './InviteCard'
+import { WelcomePicker, picksPayload, type ClipPick } from './WelcomePicker'
 import { IN_CARD, SECONDARY, SettingsCard } from './parts'
 import { agoLabel, expiresLabel } from './when'
 
@@ -126,6 +127,7 @@ export function JoinQueue({
   requests: JoinRequestRow[]
   onDecided: () => void
 }) {
+  const [approvals, setApprovals] = useState<Record<string, ClipPick[]>>({})
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -138,7 +140,10 @@ export function JoinQueue({
       const res = await fetch(`/api/people/requests/${encodeURIComponent(r.id)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({
+          decision,
+          picks: decision === 'approve' ? picksPayload(approvals[r.id]) : undefined,
+        }),
       })
       if (!res.ok && res.status !== 404) throw new Error()
     } catch {
@@ -195,6 +200,12 @@ export function JoinQueue({
                 </span>
               </span>
             </div>
+            <WelcomePicker
+              person={r.username}
+              value={approvals[r.id]}
+              onChange={(picks) => setApprovals((all) => ({ ...all, [r.id]: picks }))}
+              disabled={!!busy}
+            />
             <div className="flex flex-nowrap items-center gap-2">
               <button
                 type="button"
@@ -521,6 +532,9 @@ export function PeopleCard({
               </button>
             )}
           </h3>
+          {inv.canInvite && (
+            <WelcomePicker value={inv.clips} onChange={inv.setClips} disabled={inv.busy} />
+          )}
           {inv.made && !invites && <NewInviteCard inv={inv} />}
           {inv.invites.length === 0 ? (
             <p className="m-0 border-t border-white/[0.08] py-3 text-[13px] text-nx-ink/55">

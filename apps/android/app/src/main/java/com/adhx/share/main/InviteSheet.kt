@@ -167,6 +167,7 @@ fun InviteSheet(connection: Connection, onClose: () -> Unit) {
     val invites = remember { mutableStateListOf<Invite>() }
     var loading by remember { mutableStateOf(true) }
     var making by remember { mutableStateOf(false) }
+    var welcome by remember(connection) { mutableStateOf(emptyList<PickedVideo>()) }
     var revoking by remember { mutableStateOf<Set<String>>(emptySet()) }
     var error by remember { mutableStateOf<String?>(null) }
     var listError by remember { mutableStateOf<String?>(null) }
@@ -212,6 +213,7 @@ fun InviteSheet(connection: Connection, onClose: () -> Unit) {
             )
             Text(InviteCopy.NOTE, fontSize = 15.sp, lineHeight = 21.sp, color = AdhxColors.InkSoft)
             if (canInvite) {
+                WelcomePicker(welcome, enabled = !making) { welcome = it }
                 PrimaryButton(
                     if (making) "Making a link…" else InviteCopy.MAKE,
                     enabled = !making,
@@ -219,8 +221,9 @@ fun InviteSheet(connection: Connection, onClose: () -> Unit) {
                         making = true
                         error = null
                         scope.launch {
-                            when (val result = api.createInvite()) {
+                            when (val result = api.createInvite(welcome.map { it.payload })) {
                                 is ApiResult.Ok -> {
+                                    welcome = emptyList()
                                     val made = result.value
                                     if (made.url.isNotBlank()) shareInvite(context, made.url)
                                     reload()

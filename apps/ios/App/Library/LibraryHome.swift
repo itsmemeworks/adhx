@@ -37,6 +37,8 @@ struct LibraryHome: View {
     @State private var why: PhonePost?
     /// "What's in your feed" is up.
     @State private var filtering = false
+    @State private var searchingSent = false
+    @State private var sentText = ""
     /// The top bar and tabs, measured, so what's under them starts below.
     @State private var headerHeight: CGFloat = 112
     /// Home is the screen on top (not under Settings or Search).
@@ -87,13 +89,15 @@ struct LibraryHome: View {
             .onPreferenceChange(PlayerToastUp.self) { up in playerToast = up }
             if !playerChromeHidden {
                 header
-                if let strip = lineupStrip {
+                if tab == .new, let welcome = welcomeSelection, !playerToast {
+                    welcomeBar(welcome).padding(.top, headerHeight + 6)
+                } else if let strip = lineupStrip {
                     strip
                         .padding(.horizontal, 16)
                         .padding(.top, headerHeight + 8)
                 }
                 if tab == .new && !playerToast {
-                    newPills.padding(.top, headerHeight + (lineupStrip == nil ? 6 : 44))
+                    newPills.padding(.top, headerHeight + secondaryInset)
                 }
             }
         }
@@ -195,10 +199,30 @@ struct LibraryHome: View {
                 }
             }
         }
-        .boardSheet(isPresented: $filtering, height: 590) {
+        .boardSheet(isPresented: $filtering, height: 660) {
             FeedFilterSheet(types: feed.types, mode: feed.mode, newCount: newBadge, hidden: feed.hidden,
                             setTypes: { types in Task { await feed.setTypes(types) } },
                             choose: { mode in Task { await feed.setMode(mode) } })
+        }
+        .sheet(isPresented: $searchingSent) {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("Sent to me").font(Theme.serif(34))
+                    Spacer()
+                    CloseButton { searchingSent = false }
+                }
+                TextField("Friend, message or post", text: $sentText)
+                    .font(Theme.sans(17)).textInputAutocapitalization(.never)
+                    .submitLabel(.search).onSubmit(findSent)
+                    .padding().background(Theme.bg, in: RoundedRectangle(cornerRadius: 16))
+                Button(sentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Show all" : "Search", action: findSent)
+                    .buttonStyle(PillButtonStyle(kind: .primary))
+                if !feed.sentQuery.isEmpty {
+                    Button("Clear search") { sentText = ""; findSent() }
+                        .font(Theme.sans(15, .bold)).foregroundStyle(Theme.accent)
+                }
+            }
+            .padding(20).presentationDetents([.height(300), .large]).frostedSheet()
         }
         .navigationDestination(isPresented: $seeAllDoing) {
             if let server = model.server {
@@ -208,6 +232,55 @@ struct LibraryHome: View {
     }
 
     // MARK: New
+
+    private func findSent() {
+        searchingSent = false
+        Task { await feed.searchSent(sentText) }
+    }
+
+    private var secondaryInset: CGFloat {
+        if welcomeSelection != nil { return 64 }
+        if feed.mode == .sent || feed.mode == .weekly { return 58 }
+        return lineupStrip == nil ? 6 : 44
+    }
+
+    private var welcomeSelection: PhonePost? {
+        guard feed.mode == .new, !model.welcome, feed.items.indices.contains(feed.currentIndex),
+              feed.items[feed.currentIndex].whyReasons.first?.welcome != nil else { return nil }
+        return feed.items[feed.currentIndex]
+    }
+
+    private func welcomeBar(_ current: PhonePost) -> some View {
+        HStack(spacing: 6) {
+            let picks = feed.items.prefix(3).filter { $0.whyReasons.first?.welcome != nil }
+            let label = current.why ?? "Picked for you"
+            Text(picks.count > 1 && label.hasSuffix(" picked this for you")
+                ? String(label.dropLast(" picked this for you".count)) + " picked these for you" : label).lineLimit(2)
+                .font(Theme.sans(14, .bold)).foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(picks, id: \.key) { pick in
+                Button { jumpTo = pick.key } label: {
+                    CoverImage(url: model.server.flatMap { ADHXClient.resolve(pick.posterUrl, against: $0) })
+                        .frame(width: 40, height: 44).clipShape(RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(current.key == pick.key ? Theme.accent : .clear, lineWidth: 2))
+                }
+                .accessibilityLabel("Play pick \(pick.whyReasons.first?.welcome ?? 1)")
+                .accessibilityAddTraits(current.key == pick.key ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 5).padding(.leading, 14).padding(.trailing, 6)
+        .frosted(RoundedRectangle(cornerRadius: 16), dim: 0.6)
+        .padding(.horizontal, 16)
+    }
+
+    private var emptyCaption: String {
+        switch feed.mode {
+        case .mine: return "Share something from another app and it lands here."
+        case .sent: return feed.sentQuery.isEmpty ? "Posts friends send you stay here, even after you watch." : "Try a different name, message or post."
+        case .weekly: return "When friends share posts, see up to seven from the last seven days here."
+        default: return "Your people haven’t saved anything yet. Give them a nudge."
+        }
+    }
 
     @ViewBuilder
     private var newTab: some View {
@@ -223,15 +296,13 @@ struct LibraryHome: View {
                     .frame(maxHeight: .infinity, alignment: .top)
             } else if feed.items.isEmpty && feed.mode != .new && feed.mode != .everyone {
                 VStack(alignment: .leading, spacing: 0) {
-                    EmptyNote(title: "Nothing here yet",
-                              message: feed.mode == .mine ? "Share something from another app and it lands here."
-                                  : "Your people haven’t saved anything yet. Give them a nudge.")
+                    EmptyNote(title: feed.sentQuery.isEmpty ? "Nothing here yet" : "No matches", message: emptyCaption)
                     Button("Back to Home") { Task { await feed.setMode(.new) } }
                         .buttonStyle(PillButtonStyle(kind: .outline, height: 44, fullWidth: false))
                         .padding(.horizontal, 20)
                         .padding(.top, 14)
                 }
-                .padding(.top, headerHeight)
+                .padding(.top, headerHeight + secondaryInset)
                 .frame(maxHeight: .infinity, alignment: .top)
             } else if feed.items.isEmpty && feed.nothingYet {
                 // Nobody has saved anything new yet: not "all caught up". Your own
@@ -276,7 +347,16 @@ struct LibraryHome: View {
         }
     }
 
-    private func caughtUp(_ server: URL, topInset: CGFloat) -> some View {
+    @ViewBuilder private func caughtUp(_ server: URL, topInset: CGFloat) -> some View {
+        if feed.mode == .sent || feed.mode == .weekly {
+            VStack(spacing: 20) {
+                Text(feed.mode == .weekly ? "That’s your week" : "That’s everything sent to you")
+                    .font(Theme.serif(34)).multilineTextAlignment(.center)
+                Button("Back to Home") { Task { await feed.setMode(.new) } }
+                    .buttonStyle(PillButtonStyle(kind: .primary))
+            }
+            .padding(30).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg)
+        } else {
         CaughtUpView(people: feed.sessionPeople, watched: feed.items.count, server: server,
                      browseChannels: { switchTab(.channels) },
                      seeLive: { switchTab(.live) },
@@ -288,6 +368,7 @@ struct LibraryHome: View {
                      hidden: feed.hidden,
                      showHidden: { Task { await feed.setTypes(feed.types.union(feed.hidden.keys)) } },
                      covers: feed.items.compactMap { ADHXClient.resolve($0.posterUrl, against: server) })
+        }
     }
 
     /// The end page is full screen (under the status bar), so it clears that too.
@@ -305,7 +386,7 @@ struct LibraryHome: View {
     private var newPills: some View {
         if feed.hasDelivery {
             Button { Task { await feed.openDelivery() } } label: {
-                Label("Sent to you · Watch", systemImage: "paperplane.fill")
+                Label("New in Sent to me", systemImage: "paperplane.fill")
                     .font(Theme.sans(14, .heavy))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 16)
@@ -331,7 +412,7 @@ struct LibraryHome: View {
             } else if !library.saves.isEmpty {
                 onTheirWay
             }
-        } else if !feed.items.isEmpty && feed.currentIndex < feed.items.count {
+        } else if !feed.items.isEmpty && feed.currentIndex < feed.items.count && welcomeSelection == nil {
             // Not over "You're all caught up": its Gob sits there.
             onTheirWay
         }
@@ -399,7 +480,26 @@ struct LibraryHome: View {
 
     /// One row: Gob (Settings), the tabs, Search.
     private var header: some View {
-        topBar
+        VStack(spacing: 4) {
+            topBar
+            if tab == .new && (feed.mode == .sent || feed.mode == .weekly) {
+                HStack(spacing: 8) {
+                    Button { Task { await feed.setMode(.new) } } label: {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Back to Home")
+                    if feed.mode == .sent {
+                        Button { sentText = feed.sentQuery; searchingSent = true } label: {
+                            Label(feed.sentQuery.isEmpty ? "Sent to me" : feed.sentQuery, systemImage: "magnifyingglass")
+                                .lineLimit(1).frame(minHeight: 44).padding(.trailing, 16)
+                        }.accessibilityLabel("Search Sent to me")
+                    } else {
+                        Text("Weekly highlights · \(min(feed.currentIndex + 1, feed.items.count))/\(feed.items.count)")
+                            .padding(.trailing, 16)
+                    }
+                }.font(Theme.sans(15, .semibold)).foregroundStyle(Theme.ink)
+                    .frosted(Capsule(), dim: 0.65).padding(.horizontal, 16)
+            }
+        }
         .padding(.top, 4)
         .background {
             GeometryReader { box in
@@ -529,12 +629,13 @@ private struct TabPills: View {
                             Circle().fill(Theme.live).frame(width: 7, height: 7)
                         }
                         Text(item.title)
+                        if item == .new && on { Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)) }
                     }
                     .font(Theme.sans(15, on ? .heavy : .semibold))
                     .foregroundStyle(on ? Theme.onCream : Theme.ink)
                     .lineLimit(1)
                     .fixedSize()
-                    .padding(.horizontal, on ? 16 : 14)
+                    .padding(.horizontal, on ? 12 : 10)
                     .frame(height: 40)
                     .background(Capsule(style: .continuous).fill(on ? Theme.cream : .clear))
                     .contentShape(Capsule(style: .continuous))

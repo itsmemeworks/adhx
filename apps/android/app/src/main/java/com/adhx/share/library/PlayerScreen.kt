@@ -122,15 +122,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import com.adhx.share.net.ServerAuthInterceptor
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
@@ -265,11 +260,13 @@ fun PlayerScreen(
     var saving by remember { mutableStateOf<String?>(null) }
     // Keeping a friend's post in your own saves (the bookmark), and the ones kept this time.
     var keeping by remember { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf<PhonePost?>(null) }
     val kept = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     // The post whose files are coming down for Share, and how far (null: unknown).
     var sharing by remember { mutableStateOf<String?>(null) }
     var shareProgress by remember { mutableStateOf<Float?>(null) }
-    var player by remember { mutableStateOf<ExoPlayer?>(null) }
+    var clips by remember { mutableStateOf<ClipPlayer?>(null) }
+    val player = clips?.player
     val playback = remember { Playback() }
     // Picking up where you left off (board 14.2): the post the player has, and a spot it offers.
     val credential = ConnectionStore.get(context).current()
@@ -338,26 +335,26 @@ fun PlayerScreen(
     // Leaving the app or the player: remember where you are in a long post.
     fun rememberSpot() {
         val key = playingKey ?: return
-        val p = player ?: return
+        val p = clips?.player ?: return
         if (resumeOffer != null || playback.trouble != null) return
         p.duration.takeIf { it != C.TIME_UNSET && it > 0 }?.let { resume.leave(key, p.currentPosition, it) }
     }
 
     // While the app can be seen (full screen or as a small window): the
     // decoder is let go once it can't.
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle, credential?.server, credential?.key) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
-                    if (player == null) player = buildPlayer(context)
+                    if (clips == null) clips = ClipPlayer(context)
                     // Counts left from last time (or from before a restart).
                     watch.flush()
                 }
                 Lifecycle.Event.ON_STOP -> {
                     rememberSpot()
                     watch.flush()
-                    player?.release()
-                    player = null
+                    clips?.release()
+                    clips = null
                 }
                 else -> Unit
             }
@@ -366,8 +363,8 @@ fun PlayerScreen(
         onDispose {
             lifecycle.removeObserver(observer)
             rememberSpot()
-            player?.release()
-            player = null
+            clips?.release()
+            clips = null
         }
     }
 
@@ -401,7 +398,7 @@ fun PlayerScreen(
         floats.clear()
         val post = current ?: return@LaunchedEffect
         Replies.replaceAnswer(answers, post.key, null)
-        if (inPip) return@LaunchedEffect
+        if (inPip || post.directOnly) return@LaunchedEffect
         val note = Copy.noteOf(post.savers)
         val settledAt = SystemClock.uptimeMillis()
         suspend fun noteAlone() {
@@ -444,6 +441,7 @@ fun PlayerScreen(
     LaunchedEffect(whoOpen) {
         val key = whoOpen ?: return@LaunchedEffect
         val post = posts.firstOrNull { it.key == key } ?: return@LaunchedEffect
+        if (post.directOnly) return@LaunchedEffect
         val connection = ConnectionStore.get(context).current() ?: return@LaunchedEffect
         val got = AdhxApi(connection).who(post.platform, post.id)
         if (got is ApiResult.Ok && connection.sameCredential(ConnectionStore.get(context).current())) whoSaid[key] = got.value
@@ -542,7 +540,7 @@ fun PlayerScreen(
             watch.begin(null)
             resumeOffer = null
             p.stop()
-            p.clearMediaItems()
+            clips?.select(null, settled)
             return@LaunchedEffect
         }
         // The same post again (Try again, or back in the app): carry on. A new one
@@ -555,7 +553,7 @@ fun PlayerScreen(
             !samePost -> key?.let { resume.spot(it) }
             else -> null
         }
-        p.setMediaItem(MediaItem.fromUri(mediaUrl))
+        clips?.select(mediaUrl, settled)
         p.prepare()
         val carryOn = from ?: wasAt.takeIf { samePost && resumeOffer == null }
         if (carryOn != null && carryOn > 1000) p.seekTo(carryOn)
@@ -605,7 +603,7 @@ fun PlayerScreen(
     // something is open over it (React, Reply, Send, More, the original, Read,
     // Up next): then it waits at the end and moves on when that closes.
     var ended by remember { mutableIntStateOf(0) }
-    val overVideo = replyTo != null || queueOpen || reactingNow || sendingPost != null ||
+    val overVideo = replyTo != null || queueOpen || reactingNow || sendingPost != null || choosing != null ||
         more != null || original != null || reading != null
     LaunchedEffect(ended) {
         if (ended > 0 && !repeat && !overVideo) following()?.let { goTo(it) }
@@ -622,6 +620,14 @@ fun PlayerScreen(
     // A video on screen can go in a small window.
     val video = current?.takeIf { it.kind == PostKind.VIDEO && player != null && playback.problem == null }
     val playingNow = video != null && !playback.paused
+    val ahead = if (playingNow && playback.ready && playback.drawn && !overVideo &&
+        !repeat && !inPip && resumeOffer == null && playingKey == current?.key)
+        nextClip(server, current, posts.getOrNull(settled + 1)) else null
+    LaunchedEffect(clips, ahead, settled) {
+        // Wait for the first frame, and don't spend bandwidth while flicking through.
+        if (ahead != null) delay(200)
+        clips?.warm(ahead, settled + 1)
+    }
     DisposableEffect(pip, video?.key, playingNow, inPip, posts.size) {
         pip?.offer(
             video?.let { post ->
@@ -644,7 +650,7 @@ fun PlayerScreen(
         val p = player
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) playback.ready = true
+                if (playbackState == Player.STATE_READY) playback.arrived()
                 if (playbackState == Player.STATE_ENDED) {
                     watch.ended()
                     // Watched to the end: nothing to pick up next time.
@@ -659,8 +665,7 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 val url = p?.currentMediaItem?.localConfiguration?.uri?.toString()
-                playback.problem = if (kindNow == PostKind.AUDIO) "This sound couldn’t load." else "This video couldn’t load."
-                playback.trouble = Trouble.CANT_LOAD
+                playback.failed(if (kindNow == PostKind.AUDIO) "This sound couldn’t load." else "This video couldn’t load.")
                 failedUrl = url
             }
         }
@@ -688,10 +693,7 @@ fun PlayerScreen(
         val connection = ConnectionStore.get(context).current() ?: return@LaunchedEffect
         val status = AdhxApi(connection).status(post.platform, post.id)
         if (status is ApiResult.Ok && stillKeeping(status.value.status)) return@LaunchedEffect
-        if (!playback.ready && playback.trouble == null && current?.key == post.key) {
-            playback.problem = CantPlay.GENERIC
-            playback.trouble = Trouble.CANT_LOAD
-        }
+        if (playingKey == post.key) playback.slowStart()
     }
 
     // Above the bottom row: an answer someone left ("Pete replied · 2m"), the
@@ -709,15 +711,23 @@ fun PlayerScreen(
                 aboveCaption?.invoke(post)
                 if (justYou) PrivateLock(size = 15.dp)
                 if (lead != null) {
+                    if (lead.kind == WhyKind.SENT && !lead.note.isNullOrBlank()) {
+                        Text(lead.note, color = AdhxColors.Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(AdhxColors.Bg.copy(alpha = .78f))
+                                .clickable(enabled = onReason != null) { onReason?.invoke(post) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp))
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ReasonChip(
-                            text = lead.text.ifBlank { sender?.let { "${it.label} sent you this" } ?: "" },
+                            text = if (lead.welcome != null) "About this pick"
+                                else lead.text.ifBlank { sender?.let { "${it.label} sent you this" } ?: "" },
                             face = sender,
                             server = server,
                             onClick = onReason?.let { open -> { open(post) } },
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (sender != null && ownReact) ReplyButton { replyTo = post }
+                        if (!post.directOnly && sender != null && ownReact) ReplyButton { replyTo = post }
                     }
                 }
             }
@@ -756,7 +766,7 @@ fun PlayerScreen(
                 landscape = landscape,
                 repeat = repeat,
                 // A photo's timer waits while a sheet or picker is up, in the small window and while the app is away.
-                held = more != null || original != null || sendingPost != null || reading != null || replyTo != null || queueOpen || reactingNow || inPip || player == null,
+                held = overVideo || inPip || player == null,
                 onPhotosDone = { following()?.let { scope.launch { goTo(it) } } },
                 onHide = { hidden = true },
                 // Sideways hides everything, without touching what upright had.
@@ -786,27 +796,17 @@ fun PlayerScreen(
                 count = countFor(post),
                 onCount = { if (onUpNext != null) onUpNext() else queueOpen = true },
                 // Live's React (its room), or the player's own on every other post.
-                onReact = onReact?.let { react -> { react(post) } } ?: {
+                onReact = if (post.directOnly) null else onReact?.let { react -> { react(post) } } ?: {
                     if (current?.key == post.key) picking = if (picking == null) post else null
                 },
                 reacting = reactingNow,
-                onKeep = if (post.yours || post.sourceUrl.isNullOrBlank()) null else {
-                    {
-                        if (keeping == null) {
-                            keeping = post.key
-                            scope.launch {
-                                val (ok, said) = KeepToo.keep(context, post)
-                                if (ok) kept.add(post.key)
-                                notice = Notice(said)
-                                keeping = null
-                            }
-                        }
-                    }
+                onKeep = if (post.yours || post.key in kept || post.directOnly && post.sourceUrl.isNullOrBlank()) null else {
+                    { if (keeping == null) choosing = post }
                 },
                 keeping = keeping == post.key || kept.contains(post.key),
                 onShare = {
                     // Every post goes through the send sheet: files or words, and straight to your people.
-                    sendingPost = post
+                    if (!post.directOnly) sendingPost = post
                 },
                 muted = muted,
                 onSound = {
@@ -964,6 +964,19 @@ fun PlayerScreen(
             }
         }
         if (!inPip) {
+            choosing?.let { post ->
+                KeepChoice(post, onDismiss = { choosing = null }) { draft ->
+                    choosing = null
+                    keeping = post.key
+                    scope.launch {
+                        try {
+                            val (ok, said) = KeepToo.keep(context, post, draft)
+                            if (ok) kept.add(post.key)
+                            notice = Notice(said)
+                        } finally { keeping = null }
+                    }
+                }
+            }
             sendingPost?.let { post -> SendSheet(post, server, onNotice = { text -> notice = Notice(text) }, onDismiss = { sendingPost = null }) }
         }
         if (!inPip) {
@@ -973,7 +986,7 @@ fun PlayerScreen(
             more?.let { post ->
                 val plays = PostKind.plays(post.kind)
                 // Save to phone keeps the video, sound or every photo (the words are in Copy the words).
-                val canSave = post.media.isNotEmpty() && (ShareKept.files(post, server).isEmpty() || SaveToPhone.supported)
+                val canSave = !post.directOnly && post.media.isNotEmpty() && (ShareKept.files(post, server).isEmpty() || SaveToPhone.supported)
                 MoreSheet(
                     post,
                     server,
@@ -1022,21 +1035,6 @@ fun PlayerScreen(
             }
         }
     }
-}
-
-@OptIn(UnstableApi::class)
-private fun buildPlayer(context: Context): ExoPlayer {
-    // The server can hold a request while it fetches the file from the network.
-    val store = ConnectionStore.get(context)
-    val http = OkHttpDataSource.Factory(ServerAuthInterceptor.mediaClient { store.current() })
-    val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
-    return ExoPlayer.Builder(context)
-        .setMediaSourceFactory(source)
-        .build()
-        .apply {
-            repeatMode = Player.REPEAT_MODE_OFF
-            volume = 0f
-        }
 }
 
 private val MOVIE = AudioAttributes.Builder()
@@ -1642,7 +1640,7 @@ private fun ActionColumn(
             ActionIcon(rememberVectorPainter(if (yours) Glyphs.BookmarkFilled else Glyphs.Bookmark), tint = if (yours) AdhxColors.Accent else AdhxColors.Ink)
         }
         // Send it: the kept file itself (or the words), and straight to your people.
-        ActionButton(
+        if (!post.directOnly) ActionButton(
             description = when (post.kind) {
                 PostKind.VIDEO -> "Share the video"
                 PostKind.PHOTO -> "Share the photos"

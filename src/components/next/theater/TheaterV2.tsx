@@ -61,8 +61,10 @@ import type { FeedItem } from '@/components/feed/types'
 import { sanitizeTag } from '@/lib/utils/tag'
 import { Stage } from '@/components/theater/Stage'
 import { feedItemToTheaterItem } from '@/components/theater/collection-item'
+import { SavePrompt, type Audience } from '../SaveAudience'
 import { PhoneOffer } from '../PhoneOffer'
 import { phoneOptionsFor } from '@/lib/app/phone-install'
+import { useWarmNextVideo } from '@/components/theater/usePlaybackSource'
 import { useSendFile } from '@/components/theater/useSendFile'
 import { useTheaterSoundPreference } from '@/components/theater/useTheaterSoundPreference'
 import { usePreferencesOptional } from '@/lib/preferences-context'
@@ -170,6 +172,8 @@ import { GettingReadyStage, KeptChip, SharedWithChip } from './GettingReady'
 import { OriginalSheet } from './OriginalSheet'
 import { onItsWay, useKeepStatus } from './useKeepStatus'
 import { useReactionReplay } from './useReactionReplay'
+import { ExtraFeeds } from './ExtraFeeds'
+import { InboxSearch, InboxArrival, WelcomeStrip } from './FeedExtras'
 
 /** How long a reaction floats on screen. */
 const REACTION_MS = 3_600
@@ -182,9 +186,12 @@ type Load =
   | { status: 'loading' }
   | { status: 'error'; missing?: boolean; busy?: boolean }
   | { status: 'ready' }
-type Panel = null | 'queue' | 'more' | 'save' | 'share' | 'why' | 'original'
+type Panel =
+  null | 'audience' | 'inbox-search' | 'queue' | 'more' | 'save' | 'share' | 'why' | 'original'
 
 type QueueResponse = SearchResponse & {
+  inbox?: string[]
+  inboxVersion?: number
   name?: string
   channel?: { tag: string }
   /** A moment's detail (Tune in): its items carry when they were saved. */
@@ -213,6 +220,8 @@ const FEED_TITLES: Record<BlendMode, string> = {
   friends: 'Friends',
   mine: 'Mine',
   lineup: 'Home',
+  sent: 'Sent to me',
+  weekly: 'Weekly highlights',
 }
 
 /** Blended feed items are plain posts; "saved" is whether you're among the savers. */
@@ -290,6 +299,20 @@ function emptyState(
       action: 'Go back',
       href: backHref(source),
       retry: true,
+    }
+  if (source.feed === 'sent')
+    return {
+      title: 'Sent to me',
+      body: 'Posts friends send you stay here, even after you watch or skip them.',
+      action: 'Back to Home',
+      href: feedPlayHref('new'),
+    }
+  if (source.feed === 'weekly')
+    return {
+      title: 'A quiet week',
+      body: 'When friends share something, you’ll find up to seven highlights from the last seven days here.',
+      action: 'Back to Home',
+      href: feedPlayHref('new'),
     }
   if (source.feed === 'new' || source.feed === 'everyone')
     return {
@@ -475,6 +498,12 @@ export function TheaterV2({
   const feedCursor = useRef<string | null>(null)
   const feedLoading = useRef<Promise<boolean> | null>(null)
   const [feedTotal, setFeedTotal] = useState(0)
+  const [inbox, setInbox] = useState<string[]>()
+  const [inboxVersion, setInboxVersion] = useState<number>()
+  const [filter, setFilter] = useState({ query: '', refresh: 0 })
+  const sentQuery = source.feed === 'sent' ? filter.query : ''
+  const finite = source.feed === 'weekly' || source.feed === 'sent'
+  const monitorInbox = source.feed === 'new' || source.feed === 'sent'
   /** Home's lineup: how many posts each part holds (`just`, `unseen`, `foryou`). */
   const [feedSections, setFeedSections] = useState<Record<string, number> | null>(null)
   const [caughtUp, setCaughtUp] = useState(false)
@@ -548,13 +577,20 @@ export function TheaterV2({
     }
     const controller = new AbortController()
     setFeedTotal(0)
+    setInbox(undefined)
+    if (source.feed === 'sent' || source.feed === 'weekly') {
+      setItems([])
+      setIndex(0)
+    }
+    setEnded(false)
+    setReactOpen(false)
     setLoad({ status: 'loading' })
     setCaughtUp(false)
     watchingLive.current = false
     const types = typesKey ? (typesKey.split(',') as FeedKind[]) : null
     fetchQueue(
       source.feed
-        ? feedUrl(source.feed, null, 20, types)
+        ? feedUrl(source.feed, null, 20, types, sentQuery) + (monitorInbox ? '&withInbox=1' : '')
         : queueUrl(source, () => searchUrl({ ...source.search, view: 'bento' }, { refine: true })),
       controller.signal,
     )
@@ -613,6 +649,10 @@ export function TheaterV2({
           setFeedTotal(response.total ?? results.length)
         }
         if (source.feed) {
+          if (monitorInbox) {
+            setInbox(response.inbox)
+            setInboxVersion(response.inboxVersion)
+          }
           feedCursor.current = response.nextCursor ?? null
           feedTypesUsed.current = response.types ?? types
           if (response.types?.length) setShownTypes(response.types)
@@ -681,7 +721,7 @@ export function TheaterV2({
       controller.abort()
       pageEpoch.current++
     }
-  }, [source, lead, typesKey])
+  }, [source, lead, typesKey, sentQuery, filter.refresh, monitorInbox])
 
   const current = items[index] ?? null
   const currentKey = current ? resultKey(current) : ''
@@ -695,7 +735,37 @@ export function TheaterV2({
   )
   const video = useVideoState(currentKey)
   const { me, loading: authLoading } = useAuthMe()
-  const send = useSendFile(authLoading ? null : theaterItem, {
+  const directOnly = !!current?.post.directOnly
+  const nextClip = useMemo(() => {
+    if (
+      !me?.user ||
+      !video.playing ||
+      panel ||
+      source.shared ||
+      directOnly ||
+      repeat === 'one' ||
+      load.status !== 'ready'
+    )
+      return null
+    const i = nextIndex(items, index, { repeat: 'off', videosOnly })
+    const next = i === null ? undefined : items[i]
+    if (!next || !isVideoItem(next) || next.post.isPrivate || next.post.directOnly || next.stage)
+      return null
+    return feedItemToTheaterItem(next.post)
+  }, [
+    me?.user,
+    video.playing,
+    panel,
+    source.shared,
+    directOnly,
+    repeat,
+    load.status,
+    items,
+    index,
+    videosOnly,
+  ])
+  useWarmNextVideo(nextClip)
+  const send = useSendFile(authLoading || directOnly ? null : theaterItem, {
     account: me?.user?.id ?? null,
     eager: !!source.shared,
   })
@@ -706,9 +776,25 @@ export function TheaterV2({
   // Your note on each post, as set here in the Save sheet (else the server's).
   const [noteNow, setNoteNow] = useState<Map<string, string | null>>(new Map())
   // Seen (the feed's watched list): 2s on stage, or skipped. Members only.
-  const markSeen = useSeenPosts(!authLoading && !!me?.user && !source.shared, me?.user?.id)
+  const recordSeen = useSeenPosts(!authLoading && !!me?.user && !source.shared, me?.user?.id)
+  const privateView =
+    directOnly || !!current?.post.isPrivate || !!current?.post.whyReasons?.some((r) => r.direct)
+  const sentThrough =
+    current?.post.whyReasons?.reduce(
+      (latest, reason) => (reason.kind === 'sent' ? Math.max(latest, reason.at ?? 0) : latest),
+      0,
+    ) ?? 0
+  const markSeen = useCallback(
+    (key: string) => recordSeen(key, privateView, sentThrough),
+    [recordSeen, privateView, sentThrough],
+  )
   // Watch counts (plays, finishes, seconds): members only, never a shared preview.
-  useWatchCounts(!authLoading && !!me?.user && !source.shared, me?.user?.id, currentKey, isVideo)
+  useWatchCounts(
+    !authLoading && !!me?.user && !source.shared && !directOnly,
+    me?.user?.id,
+    currentKey,
+    isVideo,
+  )
   const currentKeyRef = useRef(currentKey)
   currentKeyRef.current = currentKey
   useEffect(() => {
@@ -728,7 +814,7 @@ export function TheaterV2({
   const member = !!me?.user
   // What people left on this post floats up once it settles (members only, once per visit).
   useReactionReplay({
-    enabled: member && !caughtUp && !!current,
+    enabled: member && !caughtUp && !!current && !directOnly,
     fresh: !!source.reacted,
     scope: me?.user?.id ?? 'signed-out',
     platform: current ? (current.post.platform ?? 'twitter') : null,
@@ -853,6 +939,13 @@ export function TheaterV2({
     itemsRef.current = list
     setItems(list)
   }, [])
+  const withdrawn = useCallback(() => {
+    // Don't keep playing a buffered delivery while the new snapshot loads,
+    // including when the current search will no longer return any matches.
+    replaceItems([])
+    setIndex(0)
+    setFilter((old) => ({ ...old, refresh: old.refresh + 1 }))
+  }, [replaceItems])
 
   /** Paginated source queues share a single in-flight request per visit. */
   const loadMoreFeed = useCallback((): Promise<boolean> => {
@@ -863,7 +956,7 @@ export function TheaterV2({
     const epoch = pageEpoch.current
     const url = source.reacted
       ? `/api/posts/reacted?limit=50&offset=${offset}`
-      : feedUrl(source.feed!, cursor, 20, feedTypesUsed.current)
+      : feedUrl(source.feed!, cursor, 20, feedTypesUsed.current, sentQuery)
     const task = fetchQueue(url)
       .then((response) => {
         if (epoch !== pageEpoch.current) return false
@@ -889,7 +982,7 @@ export function TheaterV2({
       })
     feedLoading.current = task
     return task
-  }, [source.feed, source.reacted, replaceItems])
+  }, [source.feed, source.reacted, replaceItems, sentQuery])
 
   useEffect(() => {
     if (
@@ -1033,7 +1126,7 @@ export function TheaterV2({
   const sendReaction = useCallback(
     async (reaction: { emoji: ReactionEmoji } | { text: string }): Promise<boolean> => {
       const post = reactionTarget.current ?? itemsRef.current[indexRef.current]?.post
-      if (!post || reactionRequest.current) return false
+      if (!post || post.directOnly || reactionRequest.current) return false
       const controller = new AbortController()
       reactionRequest.current = controller
       setReacting(true)
@@ -1145,7 +1238,8 @@ export function TheaterV2({
 
   const finishedWhileReacting = useRef<{ key: string; source: PlaySource } | null>(null)
   const blockingPanel = useRef(false)
-  blockingPanel.current = panel === 'share' || panel === 'original'
+  blockingPanel.current =
+    panel === 'share' || panel === 'original' || panel === 'audience' || panel === 'inbox-search'
   const next = useCallback(async () => {
     if (blockingPanel.current) return
     const epoch = pageEpoch.current
@@ -1174,6 +1268,11 @@ export function TheaterV2({
         setCaughtUp(true)
         return
       }
+      if ((source.feed === 'weekly' || source.feed === 'sent') && repeat === 'off') {
+        markSeen(currentKeyRef.current)
+        setEnded(true)
+        return
+      }
     }
     const i = nextIndex(items, index, { repeat, videosOnly })
     if (i !== null) return goTo(i)
@@ -1186,7 +1285,8 @@ export function TheaterV2({
       setWaiting(true)
       return
     }
-    const extended = stick && current ? await extendWithVibe(current) : null
+    const extended =
+      stick && current && !current.post.directOnly ? await extendWithVibe(current) : null
     if (epoch !== pageEpoch.current || blockingPanel.current) return
     const after = extended ? nextIndex(extended, index, { repeat: 'off', videosOnly }) : null
     if (after !== null) {
@@ -1375,7 +1475,8 @@ export function TheaterV2({
   const pausedForShare = useRef(false)
   const modalPause = useRef<{ key: string; source: PlaySource; resume: boolean } | null>(null)
   useEffect(() => {
-    const blocked = panel === 'share' || panel === 'original'
+    const blocked =
+      panel === 'share' || panel === 'original' || panel === 'audience' || panel === 'inbox-search'
     if (blocked) {
       if (
         !modalPause.current ||
@@ -1407,16 +1508,26 @@ export function TheaterV2({
 
   // ——— Actions ———
   const ensureSaved = useCallback(
-    async (opts: { private?: boolean } = {}): Promise<boolean> => {
+    async (
+      opts: { private?: boolean; direct?: Extract<Audience, { kind: 'direct' }> } = {},
+    ): Promise<boolean> => {
       if (!current) return false
       if (saved) return true
+      const keepPrivate =
+        current.post.directOnly ||
+        !!opts.direct ||
+        (opts.private ??
+          (current.post.whyReasons?.[0]?.welcome ? true : !!me?.user?.privateDefault))
+      const localCopy =
+        !source.shared && !current.post.directOnly && !!current.post.savers?.length && me?.user
+      const person = opts.direct?.person?.username
       const url = sourceUrl(
         current.post.platform ?? 'twitter',
         current.post.author,
         current.post.id,
         kind === 'photo' ? 'photo' : null,
       )
-      if (!url) return false
+      if (!url && !localCopy) return false
       // Signed out: sign in, then land on this post's own page, which saves
       // it (`?save=1`), whichever queue it was playing in.
       const signIn = () => {
@@ -1432,24 +1543,67 @@ export function TheaterV2({
       // Known to be signed out: straight there, without a save that can only fail.
       if (!authLoading && !me?.authenticated) return signIn()
       try {
-        const res = await fetch('/api/bookmarks/add', {
+        if (opts.direct && (!person || !localCopy)) throw Error('This post is no longer available.')
+        const res = await fetch(localCopy ? '/api/posts/send' : '/api/bookmarks/add', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(opts.private ? { url, private: true } : { url }),
+          body: JSON.stringify(
+            localCopy
+              ? {
+                  keep: true,
+                  platform: current.post.platform ?? 'twitter',
+                  id: current.post.id,
+                  private: keepPrivate,
+                  ...(person ? { to: person, message: opts.direct?.message } : {}),
+                }
+              : {
+                  url,
+                  ...(opts.private !== undefined || keepPrivate ? { private: keepPrivate } : {}),
+                },
+          ),
+          signal: AbortSignal.timeout(localCopy ? 8000 : 24000),
         })
         if (res.status === 401) return signIn()
-        const data = (await res.json().catch(() => null)) as { error?: string } | null
-        if (!res.ok || data?.error) throw new Error(data?.error || 'save failed')
+        const data = (await res.json().catch(() => null)) as {
+          error?: string
+          saved?: boolean
+          sent?: boolean
+        } | null
+        if (!res.ok || data?.error || (localCopy && !data?.saved))
+          throw new Error(data?.error || 'save failed')
+        if (person)
+          flash(
+            data?.sent
+              ? 'Sent privately to @' + person
+              : 'Saved privately. Check whether you already sent this.',
+          )
         setSavedNow((s) => new Set(s).add(currentKey))
-        if (opts.private) setPrivateNow((m) => new Map(m).set(currentKey, true))
+        setPrivateNow((m) => new Map(m).set(currentKey, !!keepPrivate))
         window.dispatchEvent(new CustomEvent(NX_POST_SAVED, { detail: { key: currentKey } }))
         return true
-      } catch {
+      } catch (error) {
+        if (opts.direct || panel === 'audience')
+          throw Error(
+            error instanceof Error && error.message !== 'save failed'
+              ? error.message
+              : 'Couldn’t save that. Try again.',
+          )
         flash('Couldn’t save that. Try again.')
         return false
       }
     },
-    [current, saved, kind, currentKey, flash, authLoading, me?.authenticated],
+    [
+      current,
+      saved,
+      kind,
+      currentKey,
+      flash,
+      authLoading,
+      me?.authenticated,
+      me?.user,
+      source.shared,
+      panel,
+    ],
   )
 
   /** "Just for me": save it privately, or switch an existing save. */
@@ -1482,19 +1636,42 @@ export function TheaterV2({
   )
 
   /** Save (if needed) and open "add to a channel". */
-  const save = useCallback(async () => {
-    if (!(await ensureSaved())) return
-    setCreated(null)
-    setPanel('save')
-    if (channels === null) {
-      fetch('/api/tags', { credentials: 'same-origin' })
-        .then((r) => (r.ok ? (r.json() as Promise<{ tags: ChannelOption[] }>) : { tags: [] }))
-        .then((d) =>
-          setChannels(d.tags.map((t) => ({ tag: t.tag, count: t.count, isPublic: t.isPublic }))),
-        )
-        .catch(() => setChannels([]))
-    }
-  }, [ensureSaved, channels])
+  const save = useCallback(
+    async (choice?: Audience) => {
+      if (!saved && !choice && member && !directOnly && !source.shared) {
+        setPanel('audience')
+        return
+      }
+      const key = currentKey
+      if (
+        !(await ensureSaved(
+          choice
+            ? {
+                private: choice.kind !== 'friends',
+                direct: choice.kind === 'direct' ? choice : undefined,
+              }
+            : {},
+        )) ||
+        currentKeyRef.current !== key
+      )
+        return
+      if (choice?.kind === 'direct') {
+        setPanel(null)
+        return
+      }
+      setCreated(null)
+      setPanel('save')
+      if (channels === null) {
+        fetch('/api/tags', { credentials: 'same-origin' })
+          .then((r) => (r.ok ? (r.json() as Promise<{ tags: ChannelOption[] }>) : { tags: [] }))
+          .then((d) =>
+            setChannels(d.tags.map((t) => ({ tag: t.tag, count: t.count, isPublic: t.isPublic }))),
+          )
+          .catch(() => setChannels([]))
+      }
+    },
+    [ensureSaved, channels, member, saved, directOnly, currentKey, source.shared],
+  )
 
   const currentTags = useMemo(
     () => postTags.get(currentKey) ?? new Set(current?.saved ? current.post.tags : []),
@@ -1651,7 +1828,14 @@ export function TheaterV2({
 
   // ——— The blended feed ———
   /** New · Everyone · Friends · Mine (and "Watch it all again" → Everyone). */
-  const switchFeed = useCallback((mode: BlendMode) => router.push(feedPlayHref(mode)), [router])
+  const switchFeed = useCallback(
+    (mode: BlendMode) => {
+      if (mode === source.feed && mode === 'sent')
+        setFilter((old) => ({ query: '', refresh: old.refresh + 1 }))
+      else router.push(feedPlayHref(mode))
+    },
+    [router, source.feed],
+  )
 
   /** "What's in your feed": remember the choice and reload the feed with it. */
   const changeTypes = useCallback(
@@ -1890,20 +2074,42 @@ export function TheaterV2({
   // Where the top-left chips end on a phone: LIVE and the watchers can wrap onto two rows.
   useEffect(() => {
     const el = chipsRef.current
-    if (wide || !source.moment || !el) return
+    if ((wide && !monitorInbox) || (!source.moment && !monitorInbox) || !el) return
     const measure = () => setChipsBottom(Math.round(el.getBoundingClientRect().bottom))
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [wide, source.moment, load.status])
+  }, [wide, source.moment, load.status, monitorInbox])
 
+  const historySearch =
+    source.feed === 'sent' ? (
+      <InboxSearch
+        open={panel === 'inbox-search'}
+        setOpen={(open) => setPanel(open ? 'inbox-search' : null)}
+        query={sentQuery}
+        onChange={(query) => setFilter((old) => ({ ...old, query }))}
+      />
+    ) : null
+  const arrivalNotice =
+    monitorInbox && me?.user && inbox ? (
+      <InboxArrival
+        account={me.user.id}
+        top={current ? chipsBottom : undefined}
+        baseline={inbox}
+        version={inboxVersion}
+        withdrawn={withdrawn}
+        watch={() => switchFeed('sent')}
+      />
+    ) : null
   const phoneOffer =
     load.status === 'ready' &&
     me?.user &&
     !wide &&
     source.feed &&
+    !finite &&
+    !current?.post.whyReasons?.[0]?.welcome &&
     !panel &&
     !source.moment &&
     !toast ? (
@@ -1921,6 +2127,10 @@ export function TheaterV2({
       <div className="flex min-h-dvh flex-col bg-nx-stage font-nx-sans text-nx-cream">
         <NxHeader current={navHere} />
         {phoneOffer}
+        {arrivalNotice}
+        <div className="mx-auto w-full max-w-[380px] px-4 pt-4">
+          <ExtraFeeds />
+        </div>
         <main className="flex flex-1 flex-col pb-20 md:pb-0">
           <CaughtUpStage
             className="flex-1"
@@ -1944,13 +2154,26 @@ export function TheaterV2({
       <div className="flex min-h-dvh flex-col bg-nx-stage font-nx-sans text-nx-cream">
         <NxHeader current={navHere} />
         {phoneOffer}
+        {arrivalNotice}
         <main className="flex flex-1 flex-col items-center justify-center gap-5 px-6 pb-24 text-center">
           {load.status === 'loading' ? (
             <AdhxLoader label="Lining them up…" />
           ) : (
             <>
-              <span className="font-nx-serif text-[34px] leading-tight">{empty.title}</span>
-              <span className="max-w-[440px] text-[15px] text-nx-ink/70">{empty.body}</span>
+              <span className="font-nx-serif text-[34px] leading-tight">
+                {sentQuery && load.status === 'ready' ? 'No matching sends' : empty.title}
+              </span>
+              <span className="max-w-[440px] text-[15px] text-nx-ink/70">
+                {sentQuery && load.status === 'ready'
+                  ? 'Try a friend’s name or a word from the message or post.'
+                  : empty.body}
+              </span>
+              {historySearch}
+              {source.feed && member && (
+                <div className="w-full max-w-[380px]">
+                  <ExtraFeeds mode={source.feed} onChange={switchFeed} />
+                </div>
+              )}
               <span className="flex flex-wrap justify-center gap-2.5">
                 {empty.retry && (
                   <button
@@ -2021,7 +2244,7 @@ export function TheaterV2({
     ...(current.post.why ? [{ label: 'Why this one', onSelect: openWhy }] : []),
     { label: 'Add to a channel', more: true, onSelect: () => void save() },
     // Members only (savers come with a session): keep this save to yourself.
-    ...(saved || savers
+    ...(!directOnly && (saved || savers)
       ? [
           {
             label: 'Just for me',
@@ -2031,8 +2254,10 @@ export function TheaterV2({
           },
         ]
       : []),
-    { label: 'Copy link', onSelect: () => void copyLink() },
-    { label: 'More like this', onSelect: () => void moreLikeThis() },
+    ...(!directOnly ? [{ label: 'Copy link', onSelect: () => void copyLink() }] : []),
+    ...(!directOnly && !finite
+      ? [{ label: 'More like this', onSelect: () => void moreLikeThis() }]
+      : []),
     ...(originalUrl
       ? [
           {
@@ -2052,11 +2277,15 @@ export function TheaterV2({
       checked: videosOnly,
       onSelect: () => setVideosOnly((v) => !v),
     },
-    {
-      label: 'Stick to this vibe',
-      checked: stick,
-      onSelect: () => setStick((v) => !v),
-    },
+    ...(!finite && !directOnly
+      ? [
+          {
+            label: 'Stick to this vibe',
+            checked: stick,
+            onSelect: () => setStick((v) => !v),
+          },
+        ]
+      : []),
     // Wide screens have Up next beside the stage, and ⌘V (or the header's keyboard Paste).
     ...(!wide ? [{ label: 'Up next', onSelect: () => setPanel('queue') }] : []),
     ...(isVideo && video.pip.supported
@@ -2281,6 +2510,7 @@ export function TheaterV2({
 
   return (
     <>
+      {arrivalNotice}
       <div
         ref={rootRef}
         className={cn(
@@ -2297,24 +2527,38 @@ export function TheaterV2({
           // New's own column: whose saves, and what's coming up and why.
           <aside aria-label="Up next" className="flex min-h-0 w-[280px] shrink-0 flex-col gap-3">
             <div className="flex items-baseline gap-2">
-              <h1 className="m-0 flex-1 font-nx-serif text-[40px] font-normal leading-[0.95]">
+              <h1
+                className={cn(
+                  'm-0 min-w-0 flex-1 font-nx-serif font-normal leading-[0.95]',
+                  source.feed === 'weekly' ? 'text-[34px]' : 'text-[40px]',
+                )}
+              >
                 {FEED_TITLES[source.feed]}
               </h1>
               <span className="whitespace-nowrap text-[13px] font-semibold text-nx-ink-soft">
                 {countLine}
               </span>
-              <FeedTypesControl
-                types={shownTypes}
-                onChange={changeTypes}
-                compact
-                className="self-center [&>button]:h-9 [&>button]:w-9"
-              />
+              {!finite && (
+                <FeedTypesControl
+                  types={shownTypes}
+                  onChange={changeTypes}
+                  compact
+                  className="self-center [&>button]:h-9 [&>button]:w-9"
+                />
+              )}
             </div>
             <FeedSwitch
               mode={source.feed}
               onChange={switchFeed}
               className="gap-1 bg-nx-surface [&>button]:h-10 [&>button]:flex-1"
             />
+            <ExtraFeeds mode={source.feed} onChange={switchFeed} />
+            {historySearch}
+            {source.feed === 'weekly' && (
+              <span className="text-sm text-nx-ink-soft">
+                The last seven days, picked for you. Unseen posts first.
+              </span>
+            )}
             <h2 className="m-0 mt-2 text-xs font-extrabold uppercase tracking-[0.08em] text-nx-ink-faint">
               Up next
             </h2>
@@ -2596,13 +2840,43 @@ export function TheaterV2({
                     )}
                     {layout === 'list' && !source.recent && !source.shared && backChip}
                     {!wide && layout === 'panel' && !source.moment && backChip}
-                    {gettingReady && !isPrivate ? (
+                    {!wide && source.feed === 'sent' && historySearch}
+                    {!wide && source.feed === 'weekly' && (
+                      <span className="nx-plate rounded-full px-3 py-2 text-sm font-extrabold">
+                        {'Weekly highlights · ' + countLine}
+                      </span>
+                    )}
+                    {source.feed === 'new' &&
+                    current.post.whyReasons?.[0]?.welcome &&
+                    !gettingReady ? (
+                      <WelcomeStrip
+                        items={items}
+                        index={index}
+                        onPlay={goTo}
+                        saved={saved}
+                        busy={privateBusy}
+                        onKeep={() => void setPostPrivate(true)}
+                      />
+                    ) : null}
+                    {gettingReady && !isPrivate && !directOnly ? (
                       <SharedWithChip people={keep.people} className="max-w-full" />
-                    ) : keep.justKept ? (
+                    ) : keep.justKept && !directOnly && !current.post.whyReasons?.[0]?.welcome ? (
                       <KeptChip />
                     ) : null}
-                    {wide && whyChip && !gettingReady && (
-                      <WhyChip post={current.post} onOpen={openWhy} />
+                    {(wide || overlay) &&
+                      whyChip &&
+                      !gettingReady &&
+                      (source.feed !== 'new' || !current.post.whyReasons?.[0]?.welcome) && (
+                        <WhyChip post={current.post} onOpen={openWhy} />
+                      )}
+                    {overlay && whyFirst === 'sent' && current.post.whyReasons?.[0].note && (
+                      <button
+                        type="button"
+                        onClick={openWhy}
+                        className="pointer-events-auto line-clamp-2 max-w-full rounded-[12px] bg-nx-sheet px-3 py-2 text-left text-sm font-bold"
+                      >
+                        {'“' + current.post.whyReasons[0].note + '”'}
+                      </button>
                     )}
                     {overlay && (isPrivate || (savers && savers.length > 0)) && (
                       // Who saved it, by the chips: text and article stages have no byline scrim.
@@ -2705,20 +2979,35 @@ export function TheaterV2({
                             <span className="min-w-0 truncate font-extrabold">{title}</span>
                           </span>
                         )}
-                        {!wide && whyChip && (
-                          <WhyChip
-                            post={current.post}
-                            onOpen={openWhy}
-                            chevron
-                            className="self-start [text-shadow:none]"
-                          />
-                        )}
+                        {!wide &&
+                          whyChip &&
+                          (source.feed !== 'new' || !current.post.whyReasons?.[0]?.welcome) && (
+                            <WhyChip
+                              post={current.post}
+                              onOpen={openWhy}
+                              chevron
+                              className="self-start [text-shadow:none]"
+                            />
+                          )}
                         {/* The note sits on its own line over the whole byline. */}
-                        {savers && savers.length > 0 && !gettingReady && bylineNote(savers) && (
-                          <SaverNote
-                            saver={bylineNote(savers)!}
-                            className="self-start [text-shadow:none]"
-                          />
+                        {whyFirst === 'sent' && current.post.whyReasons?.[0].note ? (
+                          <button
+                            type="button"
+                            onClick={openWhy}
+                            className="pointer-events-auto line-clamp-2 max-w-full self-start rounded-[14px] bg-black/60 px-3 py-2 text-left text-[15px] font-bold text-nx-cream backdrop-blur-md"
+                          >
+                            {'“' + current.post.whyReasons[0].note + '”'}
+                          </button>
+                        ) : (
+                          savers &&
+                          savers.length > 0 &&
+                          !gettingReady &&
+                          bylineNote(savers) && (
+                            <SaverNote
+                              saver={bylineNote(savers)!}
+                              className="self-start [text-shadow:none]"
+                            />
+                          )
                         )}
                         {/* Who saved it: faces and "You and Mum saved this · 1h". The post's
                             own author, network and words live in the original-post sheet. */}
@@ -2935,19 +3224,34 @@ export function TheaterV2({
                   )}
                   {ended && (
                     <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/75 px-6 text-center">
-                      <span className="font-nx-serif text-[32px]">{`That’s all ${items.length}`}</span>
+                      <span className="font-nx-serif text-[32px]">
+                        {source.feed === 'weekly'
+                          ? 'You’re caught up for the week'
+                          : source.feed === 'sent'
+                            ? 'That’s everything sent to you'
+                            : `That’s all ${items.length}`}
+                      </span>
                       <div className="flex flex-wrap justify-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void moreLikeThis().then((added) => {
-                              if (added) goTo(index + 1)
-                            })
-                          }
-                          className="rounded-full bg-nx-accent px-5 py-3 text-sm font-bold text-nx-bg"
-                        >
-                          Keep going with more like this
-                        </button>
+                        {finite || directOnly ? (
+                          <Link
+                            href={feedPlayHref('new')}
+                            className="rounded-full bg-nx-accent px-5 py-3 text-sm font-bold text-black"
+                          >
+                            Back to Home
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void moreLikeThis().then((added) => {
+                                if (added) goTo(index + 1)
+                              })
+                            }
+                            className="rounded-full bg-nx-accent px-5 py-3 text-sm font-bold text-nx-bg"
+                          >
+                            Keep going with more like this
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => goTo(0)}
@@ -2964,7 +3268,7 @@ export function TheaterV2({
                       </div>
                     </div>
                   )}
-                  {member && reactOpen && (
+                  {member && !directOnly && reactOpen && (
                     <ReactionPicker
                       onEmoji={(emoji) => sendReaction({ emoji })}
                       onText={(text) => sendReaction({ text })}
@@ -3001,6 +3305,7 @@ export function TheaterV2({
                 )}
               >
                 {current &&
+                  !directOnly &&
                   railItem(
                     <ReactButton
                       open={reactOpen}
@@ -3044,57 +3349,59 @@ export function TheaterV2({
                   </button>,
                   saved ? 'Saved' : 'Save',
                 )}
-                {railItem(
-                  <button
-                    type="button"
-                    aria-label="Share"
-                    title="Share"
-                    onClick={(e) => {
-                      railAnchor(e.currentTarget)
-                      shareIt()
-                    }}
-                    className={railStyle()}
-                  >
-                    <Send aria-hidden className="h-[22px] w-[22px]" />
-                  </button>,
-                  'Share',
-                )}
-                {railItem(
-                  <button
-                    type="button"
-                    aria-label={
-                      textOnly
-                        ? copied
-                          ? 'Copied'
-                          : kind === 'article'
-                            ? 'Copy the article'
-                            : 'Copy the text'
-                        : fileLabel
-                    }
-                    title={textOnly ? 'Copy the text' : fileLabel}
-                    disabled={send.sending}
-                    onClick={() => void downloadIt()}
-                    className={railStyle()}
-                  >
-                    {textOnly ? (
-                      copied ? (
-                        <Check
-                          aria-hidden
-                          className="h-[22px] w-[22px] text-nx-accent"
-                          strokeWidth={2.6}
-                        />
+                {!directOnly &&
+                  railItem(
+                    <button
+                      type="button"
+                      aria-label="Share"
+                      title="Share"
+                      onClick={(e) => {
+                        railAnchor(e.currentTarget)
+                        shareIt()
+                      }}
+                      className={railStyle()}
+                    >
+                      <Send aria-hidden className="h-[22px] w-[22px]" />
+                    </button>,
+                    'Share',
+                  )}
+                {!directOnly &&
+                  railItem(
+                    <button
+                      type="button"
+                      aria-label={
+                        textOnly
+                          ? copied
+                            ? 'Copied'
+                            : kind === 'article'
+                              ? 'Copy the article'
+                              : 'Copy the text'
+                          : fileLabel
+                      }
+                      title={textOnly ? 'Copy the text' : fileLabel}
+                      disabled={send.sending}
+                      onClick={() => void downloadIt()}
+                      className={railStyle()}
+                    >
+                      {textOnly ? (
+                        copied ? (
+                          <Check
+                            aria-hidden
+                            className="h-[22px] w-[22px] text-nx-accent"
+                            strokeWidth={2.6}
+                          />
+                        ) : (
+                          <Copy aria-hidden className="h-[21px] w-[21px]" />
+                        )
                       ) : (
-                        <Copy aria-hidden className="h-[21px] w-[21px]" />
-                      )
-                    ) : (
-                      <Download
-                        aria-hidden
-                        className={cn('h-[21px] w-[21px]', send.sending && 'animate-pulse')}
-                      />
-                    )}
-                  </button>,
-                  textOnly ? 'Copy' : send.sending ? 'Preparing…' : fileLabel,
-                )}
+                        <Download
+                          aria-hidden
+                          className={cn('h-[21px] w-[21px]', send.sending && 'animate-pulse')}
+                        />
+                      )}
+                    </button>,
+                    textOnly ? 'Copy' : send.sending ? 'Preparing…' : fileLabel,
+                  )}
                 {railItem(
                   // The network's own mark: who posted it and everything they wrote.
                   <button
@@ -3400,6 +3707,15 @@ export function TheaterV2({
             onClose={() => setPanel(null)}
           />
         )}
+        {panel === 'audience' && current && me?.user && (
+          <SavePrompt
+            key={currentKey + me.user.id}
+            initial={!!me.user.privateDefault || !!current.post.whyReasons?.[0]?.welcome}
+            details={current.post.text || '@' + current.post.author}
+            onCancel={() => setPanel(null)}
+            onSave={save}
+          />
+        )}
         {panel === 'save' && (
           <SaveSheet
             channels={channels}
@@ -3444,7 +3760,7 @@ export function TheaterV2({
             onClose={() => setPanel(null)}
           />
         )}
-        {panel === 'share' && (
+        {panel === 'share' && !directOnly && (
           <ShareSheet
             anchor={wide ? moreAnchor : null}
             url={publicUrl()}

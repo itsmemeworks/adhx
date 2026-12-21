@@ -10,6 +10,8 @@ import com.adhx.share.data.ShareState
 import com.adhx.share.net.AdhxApi
 import com.adhx.share.net.ApiResult
 import com.adhx.share.ui.Copy
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Sends one waiting link with `POST /api/app/save` once there's a network.
@@ -39,6 +41,7 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         var item = history.find(itemId) ?: return Result.success()
+        if (item.state == ShareState.FAILED && !item.publishPending) return Result.failure()
         if (!store.ownsHistory(item, connection)) return Result.failure()
         // Upgrade offline history written by an older app before submitting it with deferPublish.
         if (item.postId == null && item.queueId == null && !item.publishPending) {
@@ -50,12 +53,21 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             (item.ownerUsername != null && item.ownerUsername != connection.username)) return Result.failure()
         val api = AdhxApi(connection)
         if (!item.publishPending && item.queueId == null && item.postId != null) return sendNote(api, history, itemId)
-        val follow = QueuedSaveDelivery(api, { history.find(itemId) }, { change -> history.update(itemId, change) })
-            .run(interval = { 1_500L }, limitMs = FOLLOW_MS)
+        var polls = 0
+        val follow = QueuedSaveDelivery(api, { history.find(itemId) }, { change -> history.update(itemId, change) },
+            waitForChoice = { ms ->
+                withTimeoutOrNull(ms) {
+                    history.items.first { rows -> rows.none { it.id == itemId && it.audienceConfirmed == false } }
+                }
+            }).run(interval = { when (polls++) {
+                0 -> 350L
+                in 1..5 -> 1_500L
+                else -> 5_000L
+            } }, limitMs = FOLLOW_MS)
         return when (val result = follow) {
             is ApiResult.Ok -> {
                 history.update(itemId) { it.savedWith(result.value) }
-                sendNote(api, history, itemId)
+                if (history.find(itemId)?.publishPending == true) Result.success() else sendNote(api, history, itemId)
             }
             is ApiResult.Offline -> retryOrGiveUp(history, itemId)
             is ApiResult.Failed -> {
@@ -66,11 +78,13 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     retryOrGiveUp(history, itemId)
                 } else if (result.status in 200..499) {
                     history.update(itemId) {
+                        val terminal = it.recipient != null || result.code == "not_delivered"
                         it.copy(state = ShareState.FAILED, errorStatus = result.status, errorCode = result.code,
                             // A rejected metadata job has no save left to publish. Keep acknowledgement
                             // failures durable when a post already exists.
-                            publishPending = it.publishPending && it.postId != null,
-                            queueId = it.queueId.takeIf { _ -> it.postId != null },
+                            publishPending = !terminal && it.publishPending && it.postId != null,
+                            queueId = it.queueId.takeIf { _ -> !terminal && it.postId != null },
+                            recipient = null, privateMessage = null,
                             error = Copy.shareError(result.status, result.code, result.message))
                     }
                     Result.failure()

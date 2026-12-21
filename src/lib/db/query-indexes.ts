@@ -17,6 +17,7 @@ export const QUERY_INDEX_DDL = `
   CREATE INDEX IF NOT EXISTS post_views_post_seen_idx ON post_views(platform, post_id, seen_at);
   CREATE INDEX IF NOT EXISTS post_views_user_seen_idx ON post_views(user_id, seen_at DESC);
   CREATE INDEX IF NOT EXISTS post_sends_inbox_idx ON post_sends(to_user_id, seen_at, created_at DESC);
+  CREATE INDEX IF NOT EXISTS post_sends_history_idx ON post_sends(to_user_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS post_sends_sender_post_idx ON post_sends(from_user_id, platform, post_id, to_user_id);
   CREATE INDEX IF NOT EXISTS post_sends_recipient_post_idx ON post_sends(to_user_id, platform, post_id, seen_at);
   CREATE INDEX IF NOT EXISTS phone_save_queue_user_status_idx ON phone_save_queue(user_id, status);

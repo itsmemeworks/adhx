@@ -147,6 +147,7 @@ export interface FeedItem {
   savers?: Saver[]
   /** The viewer's own save is just for them ("Just for me"). Set only for signed-in viewers. */
   isPrivate?: boolean
+  directOnly?: boolean
   /** The blended feed only: why it's here ("Ana and Ben saved this"). */
   why?: string
   /** The blended feed only: every reason, headline first ("Why this one"). */

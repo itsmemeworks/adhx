@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Network
 import SwiftUI
 import UIKit
 
@@ -18,6 +19,9 @@ final class Playback: ObservableObject {
     static let choicesChanged = Notification.Name("adhx.playback.choicesChanged")
     private var choicesWatch: NSObjectProtocol?
     private var session: PlaybackSession?
+    private var upcomingAsset: AVURLAsset?
+    private var preparation: Task<Void, Never>?
+    private let network = NWPathMonitor()
     @Published private(set) var paused = false
     @Published private(set) var ready = false
     /// Retry keeps the post's identity but starts a new loading deadline.
@@ -70,6 +74,12 @@ final class Playback: ObservableObject {
     private var stallWatch: NSObjectProtocol?
 
     init() {
+        network.pathUpdateHandler = { [weak self] path in
+            if path.status != .satisfied || path.isConstrained || path.isExpensive {
+                Task { @MainActor in self?.cancelPreparation() }
+            }
+        }
+        network.start(queue: DispatchQueue(label: "adhx.player.network"))
         // Settings → "Sound on by default", or the last sound button you pressed.
         muted = !Prefs.soundOn
         player.isMuted = muted
@@ -88,6 +98,7 @@ final class Playback: ObservableObject {
             self.player.pause()
             self.player.currentItem?.cancelPendingSeeks()
             self.player.currentItem?.asset.cancelLoading()
+            self.cancelPreparation()
             self.show(nil)
         }
         player.automaticallyWaitsToMinimizeStalling = true
@@ -156,9 +167,49 @@ final class Playback: ObservableObject {
     }
 
     deinit {
+        preparation?.cancel()
+        upcomingAsset?.cancelLoading()
+        network.cancel()
         if let timeWatch { player.removeTimeObserver(timeWatch) }
         for observer in [choicesWatch, endWatch, stallWatch].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    private func asset(for url: URL) -> AVURLAsset {
+        if let client = Store.client(), let key = client.key,
+           let cookie = MediaAccess.playbackCookie(for: url, server: client.server, key: key) {
+            return AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]])
+        }
+        return AVURLAsset(url: url)
+    }
+
+    private func cancelPreparation() {
+        preparation?.cancel()
+        preparation = nil
+        upcomingAsset?.cancelLoading()
+        upcomingAsset = nil
+    }
+
+    /// Ask AVFoundation for metadata only, after the current item is ready.
+    /// Promote that same asset on a swipe without creating a second player.
+    func prepareNext(_ url: URL?) {
+        guard upcomingAsset?.url != url else { return }
+        cancelPreparation()
+        let path = network.currentPath
+        guard ready, !paused, session?.active == true, let url, url != currentURL,
+              let server = Store.server, MediaAccess.sameOrigin(url, server),
+              path.status == .satisfied, !path.isExpensive, !path.isConstrained,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let next = asset(for: url)
+        upcomingAsset = next
+        preparation = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 220_000_000)
+                guard !Task.isCancelled else { return }
+                if try await next.load(.isPlayable) { return }
+            } catch {}
+            if self?.upcomingAsset === next { self?.cancelPreparation() }
         }
     }
 
@@ -190,14 +241,16 @@ final class Playback: ObservableObject {
             player.replaceCurrentItem(with: nil)
             return
         }
-        let item: AVPlayerItem
-        if let client = Store.client(), let key = client.key,
-           let cookie = MediaAccess.playbackCookie(for: url, server: client.server, key: key) {
-            let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [cookie]])
-            item = AVPlayerItem(asset: asset)
+        let active: AVURLAsset
+        if let next = upcomingAsset, next.url == url {
+            active = next
+            upcomingAsset = nil
+            preparation = nil
         } else {
-            item = AVPlayerItem(url: url)
+            cancelPreparation()
+            active = asset(for: url)
         }
+        let item = AVPlayerItem(asset: active)
         item.preferredForwardBufferDuration = 4
         statusWatch = item.observe(\.status) { [weak self] item, _ in
             Task { @MainActor in self?.itemChanged(item, url: url) }
@@ -296,6 +349,7 @@ final class Playback: ObservableObject {
 
     /// Leaving the player (or the app going to the background).
     func stop() {
+        cancelPreparation()
         leaveCurrent()
         player.pause()
         paused = true
@@ -312,10 +366,15 @@ final class Playback: ObservableObject {
         switch item.status {
         case .readyToPlay:
             ready = true
+            if trouble == .cantLoad {
+                problem = nil
+                trouble = nil
+            }
         case .failed:
             problem = "This video couldn’t load."
             trouble = .cantLoad
-            Task { await explain(url) }
+            let attempt = loadAttempt
+            Task { await explain(url, attempt: attempt) }
         default:
             break
         }
@@ -324,14 +383,14 @@ final class Playback: ObservableObject {
     /// A video that can't play says why (404/410 with `{ reason }`), like the web player.
     /// 404 or 410 is gone (with the server's words when it says why);
     /// anything else, or no answer, is the connection.
-    private func explain(_ url: URL) async {
+    private func explain(_ url: URL, attempt: UUID) async {
         let client = Store.client()
         var request = MediaAccess.request(url, server: client?.server, key: client?.key)
         request.timeoutInterval = 10
         request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
         guard let (data, response) = try? await MediaAccess.session.data(for: request),
               let http = response as? HTTPURLResponse, [404, 410].contains(http.statusCode),
-              url == currentURL
+              url == currentURL, attempt == loadAttempt, trouble == .cantLoad
         else { return }
         trouble = .gone
         let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

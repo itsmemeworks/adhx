@@ -251,6 +251,7 @@ export const postViews = sqliteTable(
     platform: text('platform').notNull(),
     postId: text('post_id').notNull(),
     seenAt: text('seen_at').notNull(),
+    isPrivate: integer('is_private', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => ({
     pk: primaryKey({ columns: [table.userId, table.platform, table.postId] }),
@@ -308,6 +309,8 @@ export const postSends = sqliteTable(
     platform: text('platform').notNull(),
     postId: text('post_id').notNull(),
     note: text('note'),
+    direct: integer('direct', { mode: 'boolean' }).notNull().default(false),
+    welcomePosition: integer('welcome_position'),
     createdAt: text('created_at').notNull(),
     seenAt: text('seen_at'),
   },
@@ -332,6 +335,7 @@ export const postSends = sqliteTable(
       table.seenAt,
       sql`${table.createdAt} DESC`,
     ),
+    historyIdx: index('post_sends_history_idx').on(table.toUserId, sql`${table.createdAt} DESC`),
   }),
 )
 
@@ -512,6 +516,9 @@ export const phoneSaveQueue = sqliteTable(
     publishPending: integer('publish_pending', { mode: 'boolean' }).notNull().default(false),
     /** Highest acknowledged phone intent; replay never overrides a later web edit. */
     privacyIntentVersion: integer('privacy_intent_version').notNull().default(0),
+    /** A one-person delivery. Its message is never a bookmark note. */
+    recipientId: text('recipient_id'),
+    recipientMessage: text('recipient_message'),
     /** The note shared with it (cleaned): '' clears an existing note; null leaves it. */
     note: text('note'),
     /** Set once failed: a code the apps know, and words fit to show. */
@@ -632,6 +639,7 @@ export const invites = sqliteTable(
     // A join through a group link gets its own spent row pointing at the link,
     // so approvals and "who invited you" work as for one-person invites.
     groupId: text('group_id'),
+    welcomePicks: text('welcome_picks'),
   },
   (table) => ({
     createdByIdx: index('invites_created_by_idx').on(table.createdBy),
@@ -1011,6 +1019,7 @@ export const users = sqliteTable('users', {
   // When the person last used ADHX (a session or phone-key request), written
   // at most once every 5 minutes (src/lib/people/last-seen.ts). Admins only.
   lastSeenAt: text('last_seen_at'),
+  inboxVersion: integer('inbox_version').notNull().default(0),
 })
 
 // Linked sign-in identities for a user — X OAuth and/or email magic link.

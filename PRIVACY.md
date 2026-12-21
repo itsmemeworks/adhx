@@ -2,22 +2,23 @@
 
 ADHX is made to be **self-hosted**, for you and the people you invite. Whoever runs an ADHX server is responsible for the data on it and is its data controller. This file is the honest description of what the software stores and sends on every ADHX server, and who can see it. The separate product website in `site/` runs no ADHX account service; its hosting provider may process ordinary request logs.
 
-Last updated 18 December 2026.
+Last updated 21 December 2026.
 
 ## Short version
 
 - **Named to friends, never to strangers.** A _member_ is anyone who can sign in to your server (approved and not banned). When you share a save, members see the post, your username, display name, picture, when you saved it and your note.
 - **New accounts** created through group links start with **Just for me**. One-person invitations start with shared saves. Change your default in **Settings → You**. This leaves earlier saves as they were.
-- **Just for me** keeps a save out of everyone else's feed, channels, search, Right now and counts, and its kept files are yours alone. One exception you should know about: admins' post and member counts include it.
+- **Just for me** keeps your save and its note out of other people’s feeds, channels, search, Right now and public counts. Admins’ post and member counts include it.
+- **One friend** keeps your save private and lets one person see the post, your name and an optional private message. They can play its media. This never shares your private note, tags or viewing history.
 - **Strangers** (anyone not signed in) see posts and counts, never who saved them. Right now, preview pages and public channels do show _which posts_ people on your server shared, to anyone who has the link.
 - **Joining is by invite.** A new server lets nobody make an account by email unless the owner lists who may (`ALLOWED_EMAILS`); invite links need no email.
 - **Search engines are kept out** unless the owner turns on **Show up in search engines** (Admin → System). A server that already had a public channel before that switch existed keeps being listed after upgrading, and shows the switch On.
-- **Kept media files of shared posts are not behind sign-in.** Anyone who can reach your server and knows a post's network and ID can fetch them. A post only saved Just for me is served to its owner alone. Quoted files follow their live parent save's access; files with no remaining
+- **Kept media files of shared posts are not behind sign-in.** Anyone who can reach your server and knows a post's network and ID can fetch them. Only owners and people with a current private send can play files that have no shared save. Quoted files follow their live parent save's access; files with no remaining
   save or quote parent are inaccessible while disk cleanup catches up. Shared
   media must revalidate access when reused from a browser cache. Private files
   are not cached. A previously downloaded copy cannot be recalled. Keep the
   server on a private network if that matters to you.
-- Your archive, tags (until you make a channel public), viewing history, Show more / less choices, bells and alerts are yours alone. A send is seen by you and the person you sent it to.
+- Your archive, tags (until you make a channel public), exact play counts, Show more / less choices, bells and alerts are yours alone. Members can see who watched a shared post. Private views stay off that list. A send is seen by you and the person you sent it to.
 - No ads, no advertising pixels, nothing sold. Search by meaning runs on your server (or the operator's own Mac). Only the optional search refinement service receives text, described below.
 
 ## Who sees what
@@ -28,7 +29,7 @@ Last updated 18 December 2026.
 | A Just for me save                   | Nothing                                               | Nothing                                                             | Counted in post and member numbers, never listed |
 | Your note on a save                  | Yes, on a shared save                                 | Never                                                               | Can clear notes; no admin page shows them        |
 | A send                               | Only the person you sent it to (who, when, your note) | Never                                                               | Never                                            |
-| What you've watched (`post_views`)   | Never                                                 | Never                                                               | How many in 30 days, never which                 |
+| What you've watched (`post_views`)   | Viewer names on shared posts, excluding private views | Never                                                               | Count of non-private views in 30 days            |
 | Show more / Show less                | Never                                                 | Never                                                               | Never                                            |
 | Watching a moment                    | Yes, while it happens                                 | A watcher count only                                                | Same as members                                  |
 | Your reactions on a post             | Yes, if they can see the post (name, face, reaction)  | Never, not even a count                                             | Counts per person; no admin page shows them      |
@@ -66,7 +67,7 @@ If you connect X, ADHX checks your X bookmarks for new ones about every hour. Yo
 Saves (`bookmarks`), their media and link rows, tags, archive state and preferences are keyed by your account.
 
 - **Members** see which posts you shared, when, with your username, display name, picture and note: on posts, in Everyone's saves search, in New, in your channel under Your people and in From everyone channels. They never see your tags (unless you make a channel public), archive state or preferences.
-- **Just for me** (`bookmarks.is_private`): the save stays yours to search and play. No other member sees it in a feed, channel, search result or moment, it is never counted on public pages, and it writes no public pulse event. Making an existing save private also removes your earlier pulse events for it. Its kept files are served only to you (see Kept media). One place still reflects it: **admins** see saver and save counts that include private saves (never the save itself).
+- **Just for me** (`bookmarks.is_private`): the save stays yours to search and play. No other member sees it in a feed, channel, search result or moment, it is never counted on public pages, and it writes no public pulse event. Making an existing save private also removes your earlier pulse events for it. You can separately send the post to someone (see Sends). One place still reflects it: **admins** see saver and save counts that include private saves (never the save itself).
 - **Just for me by default** (Settings → You) makes new saves start private: from the web, the phone apps, X bookmark sync, **Keep this channel** and saving someone's public channel.
 - **Notes** (up to 140 characters, text only) are shown to members next to your face. A Just for me save's note is shown only to you. Notes are never shown to signed-out visitors, never copied when someone saves a public channel or keeps a channel, and never sent to any outside service. Admins can clear notes; the audit log records that they did, not the note.
 - **Archive** is private and writes no public event.
@@ -74,7 +75,7 @@ Saves (`bookmarks`), their media and link rows, tags, archive state and preferen
 
 ### New, viewing and weights
 
-- **What you've watched** (`post_views`): a post is marked seen after about 2 seconds on screen or when you skip it. ADHX uses it to leave watched posts out of your New and to work out which friends' saves you watch most ("You watch most of Ben's saves", shown only to you). Nobody else can see your viewing marks. They are deleted after 180 days (when the server restarts), and with Clear data or account deletion. Unsent marks wait in your browser for up to 7 days.
+- **What you've watched** (`post_views`): a post is marked seen after about 2 seconds on screen or when you skip it. ADHX uses it to leave watched posts out of your New and to work out which friends' saves you watch most ("You watch most of Ben's saves", shown only to you). Members who can see a shared post can see its viewer list, including when people watched. Viewing a private save or a privately sent post leaves a private mark. A later shared copy doesn’t make that mark public. Older marks keep their existing visibility. They are deleted after 180 days (when the server restarts), and with Clear data or account deletion. Unsent marks wait in your browser for up to 7 days.
 - **Show more / Show less** from a friend, and **What's in your feed**, are stored as your preferences. Only you see them. Show more / less is stored by your friend's username.
 
 Watch-count requests have a random batch ID to avoid counting a retry twice.
@@ -84,7 +85,11 @@ no post IDs, names, search words or timestamps and are never public.
 
 ### Sends
 
-**Send straight to your people** stores who sent what to whom, with the optional note and when the recipient saw it (`post_sends`). Only the sender and the recipient see a send. While choosing, the sender sees which members already have a shared save of the post (never a Just for me one) and whom they already sent it to, never whether the recipient watched it. You can't send a post you only have as Just for me. Sends are kept until either person clears their data or deletes their account.
+**One friend** stores who sent which post to whom, any private message, the send time and when the recipient first saw or skipped the post (`post_sends`). A send appears in **Sent to me**. The recipient can search by person, words in the post or message. The sender can see who they sent it to. ADHX does not give them a private read receipt. On a shared post, the ordinary viewer list still applies to public views. ADHX stores messages on your server. They are not end-to-end encrypted.
+
+The recipient can watch the post and see its original source. They can save the original separately if it’s available. Sending never copies your bookmark note, tags or viewing history. You can remove a private send in the post’s send sheet. Deleting the source save removes its private sends and welcome picks. Clearing data or deleting either account removes sends between you. Withdrawal can’t recall screenshots, downloads or other copies. A shared copy from someone else stays shared.
+
+**Welcome picks** use videos the inviter or approving member already shares. The server holds the selections and messages with the invitation or accepts them at approval. An unclaimed link never shows the picks or messages. Someone who claims a one-person link can read its messages, so pass it to the intended person privately. A group link requires approval for each request. **Weekly highlights** only draws from other members’ shared saves.
 
 ### Reactions
 
@@ -110,7 +115,7 @@ When a post is saved, the server downloads its video, pictures and sound once, f
 
 **Kept files of shared posts are served without sign-in.** Anyone who can reach the server and knows a post's network and source ID can fetch them at `/api/files/…`, and browsers must recheck access with this server before reusing a cached copy; shared proxies must not cache them. New media URLs bypass the previous seven-day cache entries, but a copy someone already downloaded cannot be recalled. Those IDs come from the original networks and are not secret, so a determined stranger can tell that someone on the server shared a particular post.
 
-A post that is only saved **Just for me** is different: its files are served only to the people who saved it (signed in, with their phone key, or through a link the server adds to their own phone's copy, which works for that post alone), and are never cached. To anyone else the server answers exactly as if nobody had saved the post. Why a file isn't available ("couldn't be downloaded", "nobody here has saved this yet") is only told to members. Kept files of hidden (moderated) posts are not served. Invites and the email allowlist control who can make an account, not who can play files: if that matters to you, run the server on a private network (LAN, VPN or tailnet).
+A post that is only saved **Just for me** is different: its files are served only to the people who saved it and recipients with an active private send. ADHX checks the session, phone key or a short-lived link for that post and tells clients not to cache those files. Treat phone playback links as private. To anyone else the server answers exactly as if nobody had saved the post. Why a file isn't available ("couldn't be downloaded", "nobody here has saved this yet") is only told to members. Kept files of hidden (moderated) posts are not served. Invites and the email allowlist control who can make an account, not who can play files: if that matters to you, run the server on a private network (LAN, VPN or tailnet).
 
 Quoted files follow a live parent save’s access in the same account. Files with no remaining save or quote parent become inaccessible immediately, while disk cleanup removes them within about an hour.
 

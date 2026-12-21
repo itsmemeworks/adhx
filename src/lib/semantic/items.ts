@@ -19,6 +19,8 @@ import {
 import { buildFeedItem, type FeedItemResponse } from '@/lib/feed/build-item'
 import type { MatchSignal, MatchStrength, SearchHit } from './search'
 import { ownedSave, saversFor, visibleSaveFilter } from '@/lib/people/savers'
+import { deliveredCopy } from '@/lib/sends/access'
+import { keptSrc } from '@/lib/keep/src'
 
 /**
  * Turn search hits into feed-shaped posts.
@@ -29,6 +31,8 @@ import { ownedSave, saversFor, visibleSaveFilter } from '@/lib/people/savers'
  * saver: no tags, no archive state, no save time, no summary, and link rows
  * lose their `userId` and row id.
  *
+ * The recipient-only New and Sent to me feeds may opt into deliveredCopy,
+ * which additionally removes source URLs and row IDs for a direct-only post.
  * Signed in, each post then gets `savers` (members who saved it, by name —
  * `saversFor`) and `isPrivate` (the viewer's own save is just for them).
  * Signed out (`viewerUserId === ''`), nothing in the response says who saved it.
@@ -44,7 +48,7 @@ export interface SearchItem {
   learning?: boolean
 }
 
-type Owned = { row: Bookmark; viewer: boolean }
+type Owned = { row: Bookmark; viewer: boolean; direct?: boolean }
 
 function isArticleLink(link: BookmarkLink): boolean {
   return !!(link.expandedUrl?.includes('/article/') || link.expandedUrl?.includes('/i/article/'))
@@ -66,7 +70,7 @@ function anonymize(item: FeedItemResponse): FeedItemResponse {
 export async function loadSearchItems(
   hits: SearchHit[],
   viewerUserId: string,
-  opts: { savers?: boolean } = {},
+  opts: { savers?: boolean; deliveries?: boolean } = {},
 ): Promise<SearchItem[]> {
   hits = await withoutGone(hits) // channels pass keys straight here
   if (hits.length === 0) return []
@@ -96,6 +100,22 @@ export async function loadSearchItems(
     for (const { bookmark } of others) {
       const key = `${bookmark.platform}:${bookmark.id}`
       if (wanted.has(key) && !owners.has(key)) owners.set(key, { row: bookmark, viewer: false })
+    }
+  }
+
+  // Last resort for New and Sent to me only. A direct recipient sees the
+  // post content and their message, never the private bookmark's metadata.
+  if (opts.deliveries && viewerUserId) {
+    for (const part of postKeyBatches(refs.filter((r) => !owners.has(`${r.platform}:${r.id}`)))) {
+      const rows = db
+        .select()
+        .from(bookmarks)
+        .where(
+          and(postKeyWhere(bookmarks.platform, bookmarks.id, part), deliveredCopy(viewerUserId)),
+        )
+        .all()
+      for (const row of rows)
+        owners.set(`${row.platform}:${row.id}`, { row, viewer: false, direct: true })
     }
   }
 
@@ -193,7 +213,29 @@ export async function loadSearchItems(
       postLinks.some(isArticleLink),
     )
     items.push({
-      post: owned.viewer ? item : anonymize(item),
+      post: owned.viewer
+        ? item
+        : owned.direct
+          ? {
+              ...anonymize(item),
+              directOnly: true,
+              links: null,
+              quoteContext: null,
+              retweetContext: null,
+              // Secondary videos can carry external, signed preview URLs.
+              // Use the access-checked local poster for every video here.
+              media:
+                item.media?.map((m, i) => ({
+                  ...m,
+                  id: String(i),
+                  originalUrl: null,
+                  thumbnailUrl:
+                    m.mediaType === 'photo'
+                      ? m.url
+                      : keptSrc(item.platform, item.id, 'poster', item.author),
+                })) ?? null,
+            }
+          : anonymize(item),
       saved: owned.viewer,
       matched: hit.matched,
       strength: hit.strength,

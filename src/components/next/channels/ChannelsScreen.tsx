@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { Lock, Play } from 'lucide-react'
+import { ExtraFeeds } from '../theater/ExtraFeeds'
 import { cn } from '@/lib/utils'
 import type { FeedItem } from '@/components/feed/types'
 import { autoPlayHref, channelPlayHref, recentPlayHref } from '../theater/queue'
@@ -131,6 +132,9 @@ export function ChannelsScreen() {
 
           {!error && (
             <>
+              <div className="max-w-[440px]">
+                <ExtraFeeds />
+              </div>
               <FromEveryoneRow channels={data ? (data.group ?? []) : null} seeAll="#nx-all" />
               <YourPeopleRow
                 friends={data ? (data.friends ?? []) : null}

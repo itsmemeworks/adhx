@@ -25,6 +25,89 @@ class QueuedPrivacyDeliveryTest {
     private fun delivery(server: MockWebServer, state: AtomicReference<HistoryItem>) = QueuedSaveDelivery(
         AdhxApi(server.url("/").toString(), "phone-key"), { state.get() }, { f -> state.updateAndGet(f) })
 
+    private fun staged() = HistoryItem("11111111-1111-4111-8111-111111111111", "https://example.com/post", 0,
+        publishPending = true, privateDefault = false, audienceConfirmed = false)
+
+    @Test fun serverCanFinishFirstButOnlyDoneReleasesASend() = runBlocking {
+        MockWebServer().use { server ->
+            val state = AtomicReference(staged())
+            server.enqueue(receipt())
+            server.enqueue(response(post()))
+            assertTrue(delivery(server, state).run({ 0L }, 1000) is ApiResult.Ok)
+            val body = server.takeRequest().body.readUtf8()
+            assertTrue(body.contains("\"deferPublish\":true"))
+            assertFalse(body.contains("\"private\":false"))
+            assertEquals("GET", server.takeRequest().method)
+            assertEquals(2, server.requestCount)
+            assertTrue(state.get().publishPending)
+            assertTrue(state.get().isPrivate)
+            val restored = AtomicReference(restore(state.get().confirm(true, "sam", "  one friend  ")))
+            server.enqueue(response("""{"ok":true,"direct":true}"""))
+            server.enqueue(response(post()))
+            assertTrue(delivery(server, restored).run({ 0L }, 1000) is ApiResult.Ok)
+            val patch = server.takeRequest()
+            assertEquals("PATCH", patch.method)
+            val intent = AdhxApi.json.parseToJsonElement(patch.body.readUtf8()).jsonObject
+            assertEquals("one friend", intent["message"]!!.jsonPrimitive.content)
+            assertEquals("sam", intent["to"]!!.jsonPrimitive.content)
+            assertEquals("true", intent["private"]!!.jsonPrimitive.content)
+            assertNull(intent["note"])
+            assertNull(restored.get().privateMessage)
+            assertFalse(restored.get().notePending)
+            assertFalse(restored.get().publishPending)
+            assertEquals("GET", server.takeRequest().method)
+        }
+    }
+
+    @Test fun confirmedSendDoesNotWaitForMetadataAndRetriesTheExactReceipt() = runBlocking {
+        MockWebServer().use { server ->
+            val state = AtomicReference(staged().confirm(true, "sam", "Only Sam"))
+            server.enqueue(receipt())
+            server.enqueue(MockResponse().setResponseCode(503))
+            assertEquals(ApiResult.Offline, delivery(server, state).run({ 0L }, 1000))
+            val postBody = server.takeRequest().body.readUtf8()
+            assertFalse(postBody.contains("Only Sam"))
+            val lost = server.takeRequest()
+            assertEquals("PATCH", lost.method)
+            val restored = AtomicReference(restore(state.get()))
+            assertEquals("receipt", restored.get().queueId)
+            assertEquals("sam", restored.get().recipient)
+            server.enqueue(response("""{"ok":true,"direct":true}"""))
+            server.enqueue(response(post()))
+            assertTrue(delivery(server, restored).run({ 0L }, 1000) is ApiResult.Ok)
+            val retry = server.takeRequest()
+            assertEquals("PATCH", retry.method)
+            assertEquals(lost.body.readUtf8(), retry.body.readUtf8())
+            assertEquals("GET", server.takeRequest().method)
+            assertNull(restored.get().queueId)
+            assertNull(restored.get().recipient)
+            assertTrue(restored.get().isPrivate)
+        }
+    }
+
+    @Test fun aGenericAcknowledgementIsNotProofOfAPrivateSend() = runBlocking {
+        MockWebServer().use { server ->
+            val state = AtomicReference(staged().confirm(true, "sam", "Private"))
+            server.enqueue(receipt())
+            server.enqueue(response("""{"ok":true}"""))
+            val result = delivery(server, state).run({ 0L }, 1000)
+            assertEquals("not_delivered", (result as ApiResult.Failed).code)
+            assertNull(state.get().note)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun backDoesNotSendOrChangeAnExistingAudience() {
+        val item = restore(staged().confirm(false, "sam", "Not sent", cancelled = true))
+        val fresh = SaveResponse(platform = "youtube", id = "video", alreadySaved = false)
+        assertEquals(true, item.publicationChoice(fresh))
+        assertNull(item.publicationChoice(fresh.copy(alreadySaved = true)))
+        assertNull(item.recipient)
+        assertNull(item.note)
+        assertNull(item.privateMessage)
+        assertEquals(item, item.confirm(false, null, "Too late"))
+    }
+
     @Test fun inFlightToggleIsAcknowledgedBeforeSaveFinishes() = runBlocking {
         MockWebServer().use { server ->
             val state = AtomicReference(HistoryItem("11111111-1111-4111-8111-111111111111", "https://example.com/post", 0, publishPending = true))

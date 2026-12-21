@@ -1,4 +1,5 @@
 import { notifyInviteChange } from '@/lib/admin/invite-events'
+import { welcomeMember, type WelcomePick } from '@/lib/sends/welcome'
 import { and, eq, sql } from 'drizzle-orm'
 import { db, runInTransaction } from '@/lib/db'
 import { invites, userIdentities, users } from '@/lib/db/schema'
@@ -121,6 +122,7 @@ export function decideJoinRequest(
   decision: JoinDecision,
   actorUserId: string,
   now = Date.now(),
+  picks?: WelcomePick[],
 ): DecideResult {
   const result = runInTransaction((): DecideResult => {
     const target = db
@@ -148,6 +150,13 @@ export function decideJoinRequest(
       .set({ approval, approvalSnoozedUntil: null })
       .where(and(eq(users.id, target.userId), eq(users.approval, 'pending')))
       .run()
+    if (approval === 'approved')
+      welcomeMember(
+        requestId,
+        target.userId,
+        now,
+        picks ? { sender: actorUserId, picks } : undefined,
+      )
     writeAudit(actorUserId, decision === 'approve' ? 'approve_join' : 'decline_join', {
       username: target.username,
     })

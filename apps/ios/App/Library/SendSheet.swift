@@ -93,17 +93,22 @@ final class SendModel: ObservableObject {
     }
 
     /// Sends the post to one person; their face gets a tick when it lands.
-    func send(to person: SendPerson) async {
-        guard let client = Store.client(), let current = targets, current.sendable,
-              !person.has, !person.sent, !sendingTo.contains(person.username) else { return }
+    func send(to person: SendPerson, message: String) async {
+        guard let connection = Store.captureConnection(), let current = targets, current.sendable,
+              (!person.has && !person.sent) || person.direct, !sendingTo.contains(person.username) else { return }
         sendingTo.insert(person.username)
         sendProblem = nil
         defer { sendingTo.remove(person.username) }
         do {
-            let result = try await client.sendPost(post.ref, to: [person.username])
+            let result = try await connection.client.sendPost(post.ref, to: [person.username],
+                note: person.direct ? nil : message, direct: current.privateSend || person.direct, revoke: person.direct)
+            guard connection.isCurrent else { return }
             let skipped = result.skipped.first { $0.username == person.username }
             update(person.username) { someone in
-                if result.sent.contains(person.username) || skipped?.reason == "sent" { someone.sent = true }
+                if result.sent.contains(person.username) || skipped?.reason == "sent" {
+                    someone.sent = !person.direct
+                    someone.direct = !person.direct && current.privateSend
+                }
                 if skipped?.reason == "has" { someone.has = true }
             }
             if skipped?.reason == "unknown" { sendProblem = "\(person.displayName) isn’t on your ADHX any more." }
@@ -122,7 +127,9 @@ final class SendModel: ObservableObject {
         guard let current = targets else { return }
         var people = current.people
         if let index = people.firstIndex(where: { $0.username == username }) { change(&people[index]) }
-        targets = SendTargets(sendable: current.sendable, people: people)
+        var updated = SendTargets(sendable: current.sendable, people: people)
+        updated.privateSend = current.privateSend
+        targets = updated
     }
 }
 
@@ -133,6 +140,8 @@ struct SendSheet: View {
     @Environment(\.boardDismiss) private var boardDismiss
     private var dismiss: SheetCloser { SheetCloser(board: boardDismiss, system: systemDismiss) }
     @State private var composing: Composer?
+    @State private var selected: SendPerson?
+    @State private var message = ""
 
     init(post: PhonePost, server: URL, say: @escaping (String) -> Void) {
         _model = StateObject(wrappedValue: SendModel(post: post, server: server))
@@ -180,6 +189,24 @@ struct SendSheet: View {
         .padding(.top, 12)
         .padding(.bottom, 20)
         .task { await model.loadTargets() }
+        .alert(selected?.direct == true ? "Remove private access?" : "Send to @\(selected?.username ?? "")?",
+               isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }), presenting: selected) { person in
+            if !person.direct { TextField("Private message (optional)", text: $message) }
+            Button("Cancel", role: .cancel) { message = "" }
+            Button(person.direct ? "Remove" : "Send", role: person.direct ? .destructive : nil) {
+                let text = String(message.prefix(140))
+                message = ""
+                Task { await model.send(to: person, message: text) }
+            }
+        } message: { person in
+            if person.direct {
+                Text("Removes this delivery for @\(person.username). Copies already saved won’t change.")
+            } else if model.targets?.privateSend == true {
+                Text("Only this friend receives the post and message. Your note stays private.")
+            } else {
+                Text("Only they get your message. The original post stays shared.")
+            }
+        }
         .onDisappear {
             model.stop()
             if composing == nil { model.export?.cleanup() }
@@ -295,7 +322,7 @@ struct SendSheet: View {
     /// them. Someone who has it already is dimmed, and said so.
     private func yourPeople(_ targets: SendTargets) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("OR STRAIGHT TO YOUR PEOPLE")
+            Text(targets.privateSend ? "SEND PRIVATELY" : "OR STRAIGHT TO YOUR PEOPLE")
                 .font(Theme.sans(12, .heavy))
                 .tracking(0.72)
                 .foregroundStyle(Theme.inkFaint)
@@ -306,6 +333,10 @@ struct SendSheet: View {
                     .foregroundStyle(Theme.inkSoft)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
+                if targets.people.contains(where: \.direct) {
+                    Text("Tap a private send with a tick to remove access.")
+                        .font(Theme.sans(13)).foregroundStyle(Theme.inkSoft)
+                }
                 // The boards' row: the note beside the faces while they fit, else under them.
                 let note = targets.alreadyLine
                 if targets.people.count <= 4, (note?.count ?? 0) <= 22 {
@@ -347,7 +378,8 @@ struct SendSheet: View {
     private func personButton(_ person: SendPerson) -> some View {
         let busy = model.sendingTo.contains(person.username)
         return Button {
-            Task { await model.send(to: person) }
+            message = ""
+            selected = person
         } label: {
             VStack(spacing: 6) {
                 Face(saver: person.asSaver, server: model.server, size: 52, ring: .clear)
@@ -380,10 +412,10 @@ struct SendSheet: View {
         }
         .buttonStyle(.plain)
         // Not `.disabled`: that would dim a face that just got its tick.
-        .allowsHitTesting(!(person.has || person.sent || busy))
+        .allowsHitTesting(!busy && (person.direct || (!person.has && !person.sent)))
         .accessibilityLabel(person.displayName)
         .accessibilityValue(person.has ? "Already has it" : person.sent ? "Sent" : busy ? "Sending" : "")
-        .accessibilityHint(person.has || person.sent ? "" : "Sends it to \(person.displayName)")
+        .accessibilityHint(person.direct ? "Remove private access" : person.has || person.sent ? "" : "Sends it to \(person.displayName)")
     }
 
     // MARK: Where it goes

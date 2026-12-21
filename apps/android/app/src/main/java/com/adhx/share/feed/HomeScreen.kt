@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -117,7 +118,10 @@ fun HomeScreen(
             header = { b, atEnd, strip ->
                 if (atEnd) {
                     // A solid page (caught up, loading): the same row, on the surface colour.
-                    HomeHeader(tab, onTab, actions.onSettings, actions.onSearch, overMedia = false, newBadge = b, liveDot = liveDot)
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        HomeHeader(tab, onTab, actions.onSettings, actions.onSearch, overMedia = false, newBadge = b, liveDot = liveDot)
+                        strip?.invoke()
+                    }
                 } else {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         HomeHeader(tab, onTab, actions.onSettings, actions.onSearch, overMedia = true, newBadge = b, liveDot = liveDot)
@@ -302,7 +306,11 @@ private fun HomeTabs(
                                 }
                             }
                         }
-                        .padding(horizontal = if (on) 16.dp else 14.dp),
+                        .padding(horizontal = when {
+                            on && t == HomeTab.New -> 9.dp
+                            on -> 16.dp
+                            else -> 14.dp
+                        }),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -319,6 +327,10 @@ private fun HomeTabs(
                         softWrap = false,
                         modifier = Modifier.clearAndSetSemantics { },
                     )
+                    if (on && t == HomeTab.New) {
+                        Icon(Glyphs.Chevron, contentDescription = null, tint = AdhxColors.OnCream,
+                            modifier = Modifier.size(14.dp).rotate(90f))
+                    }
                 }
                 if (badge != null) {
                     Box(

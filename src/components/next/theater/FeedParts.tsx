@@ -64,6 +64,20 @@ export function WhyIcon({
 }
 
 /** The short label for a post's why: "Saved together", else the why line itself. */
+export function sentDetail(reason: { text: string; note?: string; at?: number }) {
+  const words = reason.note ? reason.text + ': “' + reason.note + '”' : reason.text
+  if (!reason.at) return words
+  return (
+    words +
+    ' · ' +
+    new Date(reason.at).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })
+  )
+}
+
 export function whyLabel(post: Pick<FeedItem, 'why' | 'whyReasons'>): string {
   if (!post.why) return ''
   return post.whyReasons?.[0]?.kind === 'together' ? 'Saved together' : post.why
@@ -86,7 +100,9 @@ export function sentBy(
   return {
     avatarUrl: saver?.avatarUrl ?? null,
     handle: reason.username,
-    name: saver ? saverName(saver) : reason.text.split(/ (?:and|sent) /)[0] || reason.username,
+    name: saver
+      ? saverName(saver)
+      : reason.text.split(/ (?:and|sent|picked) /)[0] || reason.username,
   }
 }
 

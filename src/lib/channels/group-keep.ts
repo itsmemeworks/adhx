@@ -1,13 +1,8 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
+import { copyVisibleSave } from '@/lib/bookmarks/copy-visible'
 import { privateByDefault } from '@/lib/bookmarks/privacy'
 import { db, runInTransaction } from '@/lib/db'
-import {
-  bookmarkLinks,
-  bookmarkMedia,
-  bookmarkTags,
-  bookmarks,
-  userPreferences,
-} from '@/lib/db/schema'
+import { bookmarkTags, bookmarks, userPreferences } from '@/lib/db/schema'
 import { visibleSave } from '@/lib/people/savers'
 import { noteSaved, PRIORITY } from '@/lib/semantic'
 import { addedAtForIndex } from '@/lib/sync/added-at'
@@ -155,52 +150,8 @@ export async function keepGroupChannel(
     const inserted: string[] = []
     let i = 0
     for (const [key, src] of sources) {
-      db.insert(bookmarks)
-        .values({
-          ...src,
-          userId,
-          source: 'channel_keep',
-          isPrivate,
-          // A note is its writer's own words, never copied to someone else's save.
-          note: null,
-          processedAt: addedAtForIndex(startedAt, i++),
-        })
-        .onConflictDoNothing()
-        .run()
-      const media = db
-        .select()
-        .from(bookmarkMedia)
-        .where(
-          and(
-            eq(bookmarkMedia.userId, src.userId),
-            eq(bookmarkMedia.platform, src.platform),
-            eq(bookmarkMedia.bookmarkId, src.id),
-          ),
-        )
-        .all()
-      if (media.length) {
-        db.insert(bookmarkMedia)
-          .values(media.map((m) => ({ ...m, userId })))
-          .onConflictDoNothing()
-          .run()
-      }
-      const links = db
-        .select()
-        .from(bookmarkLinks)
-        .where(
-          and(
-            eq(bookmarkLinks.userId, src.userId),
-            eq(bookmarkLinks.platform, src.platform),
-            eq(bookmarkLinks.bookmarkId, src.id),
-          ),
-        )
-        .all()
-      if (links.length) {
-        db.insert(bookmarkLinks)
-          .values(links.map(({ id: _id, ...l }) => ({ ...l, userId })))
-          .onConflictDoNothing()
-          .run()
-      }
+      if (!copyVisibleSave(userId, src, isPrivate, addedAtForIndex(startedAt, i++), 'channel_keep'))
+        continue
       owned.add(key)
       saved.push({ platform: src.platform, postId: src.id })
     }

@@ -348,6 +348,22 @@ describe('searchPosts', () => {
     expect(result.understood).toBe(false)
     expect(result.hits.map((h) => h.key)).toEqual(['twitter:kw'])
   })
+
+  it('returns scoped text matches while a slow model warms and leaves settled search intact', async () => {
+    save(USER_A, 'fast')
+    save(USER_B, 'someone')
+    for (const id of ['fast', 'someone'])
+      indexPostText('twitter', id, 'squirrels eating caramel wafers')
+    const result = await searchPosts(
+      { ...request(), quick: true },
+      { embed: () => new Promise<Float32Array>(() => {}) },
+    )
+    expect(result).toMatchObject({ pendingMeaning: true, understood: false })
+    expect(result.hits.map((h) => h.key)).toEqual(['twitter:fast'])
+    const next = await searchPosts(request())
+    expect(next.understood).toBe(true)
+    expect(next.pendingMeaning).toBeUndefined()
+  })
 })
 
 describe('similarPosts', () => {

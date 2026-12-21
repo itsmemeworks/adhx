@@ -43,11 +43,12 @@ class AdhxApi(private val server: String, private val key: String?) {
 
     constructor(connection: Connection) : this(connection.server, connection.key)
 
-    fun liveChanges(slug: String? = null): kotlinx.coroutines.flow.Flow<Unit> {
+    fun liveChanges(slug: String? = null, inbox: Boolean = false): kotlinx.coroutines.flow.Flow<Unit> {
         require(slug == null || Regex("^[a-z0-9-]{1,64}$").matches(slug))
         val builder = requireNotNull(url("api/app/live")).newBuilder()
         if (slug != null) builder.addPathSegment(slug)
-        val address = builder.addPathSegment("stream").addQueryParameter("notify", "1").build()
+        val address = builder.addPathSegment("stream").addQueryParameter("notify", "1")
+            .apply { if (inbox) addQueryParameter("scope", "inbox") }.build()
         return openLiveChanges(authed(address).header("Accept", "text/event-stream").get().build())
     }
 
@@ -127,9 +128,10 @@ class AdhxApi(private val server: String, private val key: String?) {
     }
 
     /** A new invite link to share. 403 when only the admin may invite, 409 with too many waiting. */
-    suspend fun createInvite(): ApiResult<CreatedInvite> {
+    suspend fun createInvite(picks: List<WelcomePick> = emptyList()): ApiResult<CreatedInvite> {
         val url = url("api/app/invites") ?: return badAddress
-        return send(authed(url).post("{}".toRequestBody(JSON)).build(), CreatedInvite.serializer())
+        val body = json.encodeToString(InviteRequest.serializer(), InviteRequest(picks.ifEmpty { null }))
+        return send(authed(url).post(body.toRequestBody(JSON)).build(), CreatedInvite.serializer())
     }
 
     /**
@@ -197,6 +199,7 @@ class AdhxApi(private val server: String, private val key: String?) {
         deferPublish: Boolean = false,
         requestId: String? = null,
         note: String? = null,
+        waitForPoll: suspend (Long) -> ApiResult<Unit> = ::ordinaryPoll,
     ): ApiResult<SaveResponse> {
         val url = url("api/app/save") ?: return badAddress
         val body = json.encodeToString(
@@ -218,7 +221,12 @@ class AdhxApi(private val server: String, private val key: String?) {
             ApiResult.Offline -> return ApiResult.Offline
         }
         onQueued(queueId)
-        return followQueued(queueId, interval, limitMs)
+        return followQueued(queueId, interval, limitMs, waitForPoll)
+    }
+
+    private suspend fun ordinaryPoll(ms: Long): ApiResult<Unit> {
+        delay(ms)
+        return ApiResult.Ok(Unit, 200)
     }
 
     /** Resume a durably remembered share without posting the link again. */
@@ -226,10 +234,15 @@ class AdhxApi(private val server: String, private val key: String?) {
         queueId: String,
         interval: () -> Long,
         limitMs: Long = FOLLOW_LIMIT_MS,
+        waitForPoll: suspend (Long) -> ApiResult<Unit> = ::ordinaryPoll,
     ): ApiResult<SaveResponse> {
         val until = System.currentTimeMillis() + limitMs
         while (System.currentTimeMillis() < until) {
-            delay(interval())
+            when (val wait = waitForPoll(interval())) {
+                is ApiResult.Failed -> return wait
+                ApiResult.Offline -> return ApiResult.Offline
+                is ApiResult.Ok -> Unit
+            }
             when (val polled = queued(queueId)) {
                 is ApiResult.Ok -> {
                     val q = polled.value
@@ -253,10 +266,19 @@ class AdhxApi(private val server: String, private val key: String?) {
     }
 
     /** Acknowledge the latest durable choice without ever submitting the link again. */
-    suspend fun queuedPrivacy(id: String, choice: Boolean?, intentVersion: Long? = null): ApiResult<Unit> {
+    suspend fun queuedPrivacy(id: String, choice: Boolean?, intentVersion: Long? = null,
+                              to: String? = null, message: String? = null): ApiResult<Unit> {
         val url = url("api/app/save") ?: return badAddress
-        val body = json.encodeToString(QueuedPrivacyRequest.serializer(), QueuedPrivacyRequest(id, choice, intentVersion))
-        return send(authed(url).patch(body.toRequestBody(JSON)).build()) { _, _ -> Unit }
+        val body = json.encodeToString(QueuedPrivacyRequest.serializer(), QueuedPrivacyRequest(id,
+            if (to == null) choice else true, intentVersion, to, if (to != null) cleanNote(message) else null))
+        val request = authed(url).patch(body.toRequestBody(JSON)).build()
+        if (to == null) return send(request) { _, _ -> Unit }
+        return when (val result = send(request, DeliveryAck.serializer())) {
+            ApiResult.Offline -> ApiResult.Offline
+            is ApiResult.Failed -> result
+            is ApiResult.Ok -> if (result.value.direct) ApiResult.Ok(Unit, result.status)
+                else ApiResult.Failed(409, "not_delivered", "This ADHX didn’t confirm a private send.")
+        }
     }
 
     suspend fun status(platform: String, id: String): ApiResult<StatusResponse> {
@@ -289,12 +311,13 @@ class AdhxApi(private val server: String, private val key: String?) {
     }
 
     /** Search saves by meaning: yours, or everyone's on this server ([SearchScope]). */
-    suspend fun search(q: String, offset: Int = 0, scope: String = SearchScope.MINE): ApiResult<SearchResponse> {
+    suspend fun search(q: String, offset: Int = 0, scope: String = SearchScope.MINE, quick: Boolean = false): ApiResult<SearchResponse> {
         val base = url("api/app/search") ?: return badAddress
         val url = base.newBuilder()
             .addQueryParameter("q", q)
             .addQueryParameter("offset", offset.toString())
             .addQueryParameter("scope", scope)
+            .apply { if (offset == 0 && quick) addQueryParameter("quick", "1") }
             .build()
         return send(authed(url).get().build(), SearchResponse.serializer())
     }
@@ -312,10 +335,15 @@ class AdhxApi(private val server: String, private val key: String?) {
      * A page of the friends feed ([FeedMode]), only of [types] ([MediaType]) when given.
      * [lineup]: New in its three parts (`mode=lineup`) instead of the blend.
      */
-    suspend fun feed(mode: String, cursor: String? = null, types: Collection<String>? = null, lineup: Boolean = false): ApiResult<FeedResponse> {
+    suspend fun feed(mode: String, cursor: String? = null, types: Collection<String>? = null, lineup: Boolean = false,
+                     sentQuery: String = "", withInbox: Boolean = false): ApiResult<FeedResponse> {
         val base = url("api/app/feed") ?: return badAddress
         val url = base.newBuilder()
             .addQueryParameter("mode", if (lineup && mode == FeedMode.NEW) Lineup.MODE else mode)
+            .apply {
+                if (mode == FeedMode.SENT && sentQuery.isNotBlank()) addQueryParameter("q", sentQuery.trim().take(120))
+                if (cursor == null && withInbox) addQueryParameter("withInbox", "1")
+            }
             .apply { if (cursor != null) addQueryParameter("cursor", cursor) }
             .apply { if (!types.isNullOrEmpty()) addQueryParameter("types", MediaType.all.filter { it in types }.joinToString(",")) }
             .build()
@@ -466,16 +494,41 @@ class AdhxApi(private val server: String, private val key: String?) {
     suspend fun sendTargets(platform: String, id: String): ApiResult<SendTargets> {
         val base = url("api/app/send") ?: return badAddress
         val url = base.newBuilder()
+            .addQueryParameter("direct", "1")
             .addQueryParameter("platform", platform)
             .addQueryParameter("id", id)
             .build()
         return send(authed(url).get().build(), SendTargets.serializer())
     }
 
-    /** Send a post to members ([to] are usernames), with an optional note. */
-    suspend fun sendTo(platform: String, id: String, to: List<String>, note: String? = null): ApiResult<SendResult> {
+    suspend fun inbox(): ApiResult<FeedResponse> {
+        val base = url("api/app/feed") ?: return badAddress
+        return send(authed(base.newBuilder().addQueryParameter("inbox", "1").build()).get().build(), FeedResponse.serializer())
+    }
+
+    suspend fun recipients(): ApiResult<SendTargets> {
+        val base = url("api/app/send") ?: return badAddress
+        return send(authed(base.newBuilder().addQueryParameter("recipients", "1").build()).get().build(), SendTargets.serializer())
+    }
+
+    suspend fun welcomeVideos(query: String): ApiResult<WelcomeOptions> {
+        val base = url("api/app/send") ?: return badAddress
+        val url = base.newBuilder().addQueryParameter("picker", "1").addQueryParameter("q", query.take(120)).build()
+        return send(authed(url).get().build(), WelcomeOptions.serializer())
+    }
+
+    suspend fun keepPost(post: PhonePost, isPrivate: Boolean, to: String?, message: String?): ApiResult<KeepResult> {
         val url = url("api/app/send") ?: return badAddress
-        val body = json.encodeToString(SendRequest.serializer(), SendRequest(platform, id, to, cleanNote(note)))
+        val body = json.encodeToString(KeepRequest.serializer(), KeepRequest(post.platform, post.id, isPrivate || to != null,
+            to, if (to != null) cleanNote(message) else null, keep = true))
+        return send(authed(url).post(body.toRequestBody(JSON)).build(), KeepResult.serializer())
+    }
+
+    /** Send a post to members ([to] are usernames), with an optional note. */
+    suspend fun sendTo(platform: String, id: String, to: List<String>, note: String? = null,
+                       direct: Boolean = false, revoke: Boolean = false): ApiResult<SendResult> {
+        val url = url("api/app/send") ?: return badAddress
+        val body = json.encodeToString(SendRequest.serializer(), SendRequest(platform, id, to, cleanNote(note), direct, revoke))
         return send(authed(url).post(body.toRequestBody(JSON)).build(), SendResult.serializer())
     }
 
@@ -510,10 +563,10 @@ class AdhxApi(private val server: String, private val key: String?) {
     }
 
     /** An admin's answer to a join request ([JoinDecision]). Answers what the account is now. */
-    suspend fun decideJoin(requestId: String, decision: String): ApiResult<JoinDecisionResponse> {
+    suspend fun decideJoin(requestId: String, decision: String, picks: List<WelcomePick> = emptyList()): ApiResult<JoinDecisionResponse> {
         val base = url("api/app/people/requests") ?: return badAddress
         val url = base.newBuilder().addPathSegment(requestId).build()
-        val body = json.encodeToString(JoinDecisionRequest.serializer(), JoinDecisionRequest(decision))
+        val body = json.encodeToString(JoinDecisionRequest.serializer(), JoinDecisionRequest(decision, picks.takeIf { decision == "approve" && it.isNotEmpty() }))
         return send(authed(url).post(body.toRequestBody(JSON)).build(), JoinDecisionResponse.serializer())
     }
 

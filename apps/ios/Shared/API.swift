@@ -147,6 +147,9 @@ struct WhyReason: Decodable, Hashable {
 
     /// A note sent to this recipient, independent of the sender's public save.
     let note: String?
+    var direct = false
+    var welcome: Int?
+    var at: Double?
 
     init(kind: String? = nil, text: String, username: String? = nil, post: ReasonPost? = nil, note: String? = nil) {
         self.kind = kind
@@ -156,7 +159,7 @@ struct WhyReason: Decodable, Hashable {
         self.note = kind == "sent" && username?.isEmpty == false ? Saver.clean(note) : nil
     }
 
-    private enum Keys: String, CodingKey { case kind, text, username, post, note }
+    private enum Keys: String, CodingKey { case kind, text, username, post, note, direct, welcome, at }
 
     /// An object with `text`, or just a line.
     init(from decoder: Decoder) throws {
@@ -169,6 +172,13 @@ struct WhyReason: Decodable, Hashable {
                       username: (try? c.decodeIfPresent(String.self, forKey: .username)) ?? nil,
                       post: (try? c.decodeIfPresent(ReasonPost.self, forKey: .post)) ?? nil,
                       note: try? c.decode(String.self, forKey: .note))
+            if kind == "sent", username?.isEmpty == false {
+                direct = (try? c.decode(Bool.self, forKey: .direct)) == true
+                if let position = try? c.decode(Int.self, forKey: .welcome), (1...3).contains(position) {
+                    welcome = position
+                }
+                at = try? c.decode(Double.self, forKey: .at)
+            }
         }
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "empty reason"))
@@ -206,6 +216,15 @@ struct ReasonPost: Decodable, Hashable {
 extension PhonePost {
     /// Someone sent it to you and you haven't seen it yet ("Pete sent you this").
     var sentToYou: Bool { whyReasons.contains { $0.kind == "sent" } }
+    /// Keep a delayed receipt private even after withdrawal or a later public save.
+    var viewRef: PostRef {
+        // A retry after the next send must only acknowledge the original card.
+        let through = whyReasons.compactMap { $0.kind == "sent" ? $0.at : nil }
+            .filter { $0.isFinite && $0 >= 0 && $0 <= 8_640_000_000_000_000 }.max()
+        return PostRef(platform: platform, id: postId,
+                       privateView: directOnly || isPrivate || whyReasons.contains { $0.direct },
+                       sentThrough: through.map { Int64($0) } ?? (sentToYou ? nil : 0))
+    }
 }
 
 struct PhonePost: Decodable, Hashable {
@@ -228,6 +247,8 @@ struct PhonePost: Decodable, Hashable {
     var savers: [Saver]
     /// Your save is "Just for me".
     var isPrivate: Bool
+    /// The only readable copy belongs to a private delivery.
+    var directOnly = false
     /// Why the feed picked it ("Ana and Ben saved this"). Feed items only.
     let why: String?
     /// Every reason, the headline first (feed items on newer servers).
@@ -246,7 +267,7 @@ struct PhonePost: Decodable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case platform, postId = "id", kind, author, text, postedAt, savedAt, sourceUrl, openPath,
-             media, article, match, learning, savers, isPrivate, why, whyReasons, isNew, section
+             media, article, match, learning, savers, isPrivate, why, whyReasons, isNew, section, directOnly
     }
 
     init(platform: String, postId: String, kind: String, author: PhoneAuthor, text: String,
@@ -293,6 +314,7 @@ struct PhonePost: Decodable, Hashable {
         savers = (try? c.decodeIfPresent(Lossy<Saver>.self, forKey: .savers))?.items ?? []
         isPrivate = (try? c.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? false
         isNew = (try? c.decodeIfPresent(Bool.self, forKey: .isNew)) ?? nil
+        directOnly = (try? c.decode(Bool.self, forKey: .directOnly)) == true
         section = ((try? c.decodeIfPresent(String.self, forKey: .section)) ?? nil).flatMap(LineupSection.init(rawValue:))
         let reasons = (try? c.decodeIfPresent(Lossy<WhyReason>.self, forKey: .whyReasons))?.items ?? []
         whyReasons = reasons
@@ -307,6 +329,8 @@ struct PhonePost: Decodable, Hashable {
 struct PostRef: Hashable, Identifiable {
     let platform: String
     let id: String
+    var privateView = false
+    var sentThrough: Int64? = nil
     var key: String { "\(platform):\(id)" }
 }
 
@@ -323,6 +347,7 @@ struct OneSave: Decodable {
 }
 
 struct SearchPage: Decodable {
+    var canRefine: Bool? = nil
     let items: [PhonePost]
     let total: Int
     /// False: meaning isn't ready on the server; these matched on exact words.
@@ -383,6 +408,7 @@ enum APIError: Error {
         case "unavailable": return "That post is gone, private or can’t be read."
         case "not_a_post": return "That’s not one post."
         case "not_saved": return "That post isn’t in your saves."
+        case "not_delivered": return "Couldn’t send that privately. Check your saves before trying again."
         default: return "Something went wrong on your ADHX. Try again in a bit."
         }
     }
@@ -497,11 +523,20 @@ struct ADHXClient {
     }
 
     /// Persist the share card's latest choice before a queued post is published.
-    func queuedPrivacy(id: String, private isPrivate: Bool? = nil, intentVersion: Int? = nil) async throws {
+    func queuedPrivacy(id: String, private isPrivate: Bool? = nil, intentVersion: Int? = nil,
+                       to: String? = nil, message: String? = nil) async throws {
         var body: [String: Any] = ["id": id]
         if let isPrivate { body["private"] = isPrivate }
         if let intentVersion { body["intentVersion"] = intentVersion }
-        let _: [String: Bool] = try await send("PATCH", "/api/app/save", body: body)
+        if let to {
+            body["private"] = true
+            body["to"] = to
+            if let text = Saver.clean(message) { body["message"] = text }
+        }
+        let receipt: [String: Bool] = try await send("PATCH", "/api/app/save", body: body)
+        guard to == nil || receipt["direct"] == true else {
+            throw APIError.server(status: 409, code: "not_delivered", message: APIError.fallbackMessage(for: "not_delivered"))
+        }
     }
 
     func queuedSave(id: String) async throws -> QueuedSave {
@@ -530,12 +565,14 @@ struct ADHXClient {
         return one.item
     }
 
-    func search(_ q: String, scope: SearchScope = .mine, offset: Int = 0) async throws -> SearchPage {
-        try await send("GET", "/api/app/search", query: [
+    func search(_ q: String, scope: SearchScope = .mine, offset: Int = 0, quick: Bool = false) async throws -> SearchPage {
+        var query = [
             URLQueryItem(name: "q", value: q),
             URLQueryItem(name: "scope", value: scope.rawValue),
             URLQueryItem(name: "offset", value: String(offset)),
-        ], timeout: Self.searchTimeout)
+        ]
+        if quick && offset == 0 { query.append(URLQueryItem(name: "quick", value: "1")) }
+        return try await send("GET", "/api/app/search", query: query, timeout: Self.searchTimeout)
     }
 
     /// Resolves a relative address from the server (posterUrl, openPath).

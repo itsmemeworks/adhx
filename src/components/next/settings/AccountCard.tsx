@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Camera, Lock, LogOut, Mail } from 'lucide-react'
 import { usableAvatarUrl } from '@/lib/avatar/generated-avatar'
 import { FaceInitial } from '../FaceInitial'
-import { useAuthMe } from '@/components/auth/useAuthMe'
+import { invalidateAuthMe, useAuthMe } from '@/components/auth/useAuthMe'
 import { UsernameChooser } from '@/components/auth/UsernameChooser'
 import { MAX_USERNAME_CHANGES } from '@/lib/auth/username-rules'
 import { cn } from '@/lib/utils'
@@ -204,7 +204,9 @@ function PrivateDefaultRow({ me }: { me: AuthMe }) {
       })
       if (!res.ok || (await res.json()).success !== true) throw new Error()
       setOn(next)
-      // A later web share in this tab reads the account-wide cached default.
+      // A later share reads the account-wide default. An in-flight GET that
+      // began before this write must neither serve nor replace that default.
+      invalidateAuthMe()
       void refresh()
     } catch {
       setFailed(true)

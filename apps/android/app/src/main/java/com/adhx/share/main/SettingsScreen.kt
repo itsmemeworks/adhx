@@ -417,7 +417,7 @@ private fun WaitingCard(
     server: String,
     deciding: Set<String>,
     errors: Map<String, String>,
-    onDecide: (JoinRequest, String) -> Unit,
+    onDecide: (JoinRequest, String, List<PickedVideo>) -> Unit,
 ) {
     val shape = SquircleShape(22.dp)
     Column(
@@ -449,6 +449,7 @@ private fun WaitingCard(
         requests.forEachIndexed { i, request ->
             if (i > 0) Divider()
             val busy = request.id in deciding
+            var welcome by remember(request.id) { mutableStateOf(emptyList<PickedVideo>()) }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { }) {
                 Avatar(request.username, request.label, null, server, 44.dp)
                 Spacer(Modifier.width(12.dp))
@@ -460,17 +461,18 @@ private fun WaitingCard(
                     CircularProgressIndicator(Modifier.size(20.dp), color = AdhxColors.Accent, strokeWidth = 2.dp)
                 } else {
                     // Decline sits quietly at the end of the row, so the two buttons stay as on the boards.
-                    QuietButton(SettingsCopy.DECLINE) { onDecide(request, JoinDecision.DECLINE) }
+                    QuietButton(SettingsCopy.DECLINE) { onDecide(request, JoinDecision.DECLINE, emptyList()) }
                 }
             }
             // The last request's buttons sit on the card's foot: 22 − 14 padding = 8 (the same for every request).
+            WelcomePicker(welcome, enabled = !busy) { welcome = it }
             val inner = SquircleShape(SquircleShape.nested(22.dp, 14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(
                     SettingsCopy.letIn(request),
                     filled = true,
                     enabled = !busy,
-                    onClick = { onDecide(request, JoinDecision.APPROVE) },
+                    onClick = { onDecide(request, JoinDecision.APPROVE, welcome) },
                     modifier = Modifier.weight(1f),
                     shape = inner,
                 )
@@ -478,7 +480,7 @@ private fun WaitingCard(
                     SettingsCopy.NOT_NOW,
                     filled = false,
                     enabled = !busy,
-                    onClick = { onDecide(request, JoinDecision.NOT_NOW) },
+                    onClick = { onDecide(request, JoinDecision.NOT_NOW, emptyList()) },
                     modifier = Modifier.weight(1f),
                     shape = inner,
                 )

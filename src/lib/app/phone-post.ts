@@ -44,6 +44,7 @@ export interface PhonePost {
   savers: Saver[]
   /** Your save is just for you: no one else sees, counts or is told about it. */
   isPrivate: boolean
+  directOnly?: boolean
   /** The feed (`/api/app/feed`) only: why it's here, "Ana and Ben saved this". */
   why?: string
   /** The feed only: every reason, headline first (for "Why this one"). */
@@ -75,10 +76,9 @@ export function toPhonePost(
   { post, matched, strength, learning }: SearchItem,
   search: boolean,
 ): PhonePost {
-  // The viewer's own Just for me save: its files are theirs alone, and phone
-  // players can't send the key, so its URLs carry the post's file token.
+  // Private media needs an account-bound grant for players without headers.
   const own = (url: string | null | undefined) =>
-    post.isPrivate ? withFileToken(url, post.platform, post.id) : (url ?? null)
+    post.isPrivate || post.directOnly ? withFileToken(url, post.platform, post.id) : (url ?? null)
   return {
     platform: post.platform,
     id: post.id,
@@ -115,6 +115,7 @@ export function toPhonePost(
     ...(learning ? { learning: true } : {}),
     savers: post.savers ?? [],
     isPrivate: post.isPrivate ?? false,
+    ...(post.directOnly ? { directOnly: true } : {}),
   }
 }
 

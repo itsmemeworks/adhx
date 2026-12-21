@@ -12,9 +12,9 @@ for (const mobile of [false, true]) {
       await page.addInitScript(() => {
         Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
       })
-      await page.route('**/api/bookmarks/add', (route) =>
+      await page.route('**/api/share/queue', (route) =>
         route.fulfill({
-          status: 404,
+          status: 422,
           contentType: 'application/json',
           body: JSON.stringify({ error: 'Instagram post not available' }),
         }),
@@ -32,6 +32,13 @@ for (const mobile of [false, true]) {
       const input = page.getByPlaceholder(/Paste a (post )?link/)
       await input.fill(reelUrl)
       await input.press('Enter')
+      const audience = page.getByRole('dialog', { name: 'Save to ADHX' })
+      const label = mobile ? 'Just for me' : 'Everyone here'
+      await audience.getByText(label, { exact: true }).click()
+      await expect(audience.getByRole('radio', { name: label })).toBeChecked()
+      await audience
+        .getByRole('button', { name: mobile ? 'Save just for me' : 'Share with everyone' })
+        .click()
       await expect(page.getByText('Couldn’t save it: Instagram post not available')).toBeVisible()
       await page.getByRole('button', { name: 'Watch it anyway' }).click()
       await expect(page).toHaveURL(/\/reels\/Dc5ATuiiS0V$/)

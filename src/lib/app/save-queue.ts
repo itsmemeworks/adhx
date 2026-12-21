@@ -10,6 +10,10 @@ import { setSaveNote } from '@/lib/bookmarks/note'
 import { isLinkNetwork } from '@/lib/platform/networks'
 import { wakeKeep } from '@/lib/keep/worker'
 import { captureException } from '@/lib/sentry'
+import { grantDelivery } from '@/lib/sends/access'
+import { notifyInbox } from '@/lib/sends/changes'
+
+export type Delivery = { recipientId: string; message: string | null }
 
 /**
  * Links shared from the phone app, saved in the background. The share sheet
@@ -45,6 +49,7 @@ interface State {
   timer: ReturnType<typeof setInterval> | null
   running: boolean
   lastClean: number
+  scheduled?: boolean
 }
 
 const g = globalThis as unknown as { __adhxSaveQueue?: State }
@@ -61,7 +66,7 @@ export function enqueueSave(
   userId: string,
   url: string,
   now = new Date(),
-  options: SaveOptions & { deferPublish?: boolean; requestId?: string } = {},
+  options: SaveOptions & { deferPublish?: boolean; requestId?: string; delivery?: Delivery } = {},
 ): QueuedSave {
   const id = nanoid()
   const iso = now.toISOString()
@@ -74,12 +79,14 @@ export function enqueueSave(
         requestId: options.requestId ?? null,
         url,
         status: 'waiting',
-        isPrivate: options.private === true,
-        privateChoice: options.private ?? null,
+        isPrivate: !!options.delivery || options.private === true,
+        privateChoice: options.delivery ? true : (options.private ?? null),
+        recipientId: options.delivery?.recipientId,
+        recipientMessage: options.delivery?.message,
         publishPending: options.deferPublish === true,
         defaultPrivate: options.private === undefined && privateByDefault(userId),
         // '' keeps "clear the note" distinct from null ("not given").
-        note: options.note === undefined ? null : (options.note ?? ''),
+        note: options.delivery || options.note === undefined ? null : (options.note ?? ''),
         createdAt: iso,
         updatedAt: iso,
       })
@@ -94,17 +101,31 @@ export function enqueueSave(
         )
         .get()
       if (!existing || existing.url !== url) throw new QueuedSaveConflict()
+      // A phone may replay its original staging POST after confirmation.
+      // Browser retries, however, must never acknowledge a different person
+      // or a group share for a request that already named a recipient.
+      if (
+        (options.delivery && existing.recipientId !== options.delivery.recipientId) ||
+        (existing.recipientId && !options.delivery && !options.deferPublish) ||
+        (options.delivery &&
+          existing.status !== 'saved' &&
+          existing.recipientMessage !== options.delivery.message)
+      )
+        throw new QueuedSaveConflict()
       // The same share again with a note (the phone adds it once the card
       // closes): keep it, and put it on the post if that has already landed.
-      if (options.note !== undefined) {
+      if (!existing.recipientId && !options.delivery && options.note !== undefined) {
         const note = options.note ?? ''
         if (existing.note !== note) {
           db.update(phoneSaveQueue)
             .set({ note, updatedAt: iso })
             .where(eq(phoneSaveQueue.id, existing.id))
             .run()
-          if (existing.status === 'saved' && existing.platform && existing.postId)
-            setSaveNote(userId, existing.platform, existing.postId, note || null)
+          if (existing.status === 'saved' && existing.platform && existing.postId) {
+            if (existing.publishPending)
+              stagePrivateNote(userId, existing.platform, existing.postId, note)
+            else setSaveNote(userId, existing.platform, existing.postId, note || null)
+          }
         }
       }
       return queuedSave(userId, existing.id)!
@@ -117,6 +138,21 @@ export function enqueueSave(
 
 /** Reusing a request id must never replace the URL or privacy intent it already accepted. */
 export class QueuedSaveConflict extends Error {}
+
+/** A pending repeat of a shared post must wait for a confirmed audience. */
+function stagePrivateNote(userId: string, platform: string, id: string, note: string) {
+  db.update(bookmarks)
+    .set({ note: note || null })
+    .where(
+      and(
+        eq(bookmarks.userId, userId),
+        eq(bookmarks.platform, platform),
+        eq(bookmarks.id, id),
+        eq(bookmarks.isPrivate, true),
+      ),
+    )
+    .run()
+}
 
 /** One of your queued saves, or null when it isn't yours (or is long gone). */
 export function queuedSave(userId: string, id: string): QueuedSave | null {
@@ -211,8 +247,6 @@ export async function runQueuedSave(row: typeof phoneSaveQueue.$inferSelect): Pr
     // Repeat saves are untouched until that same atomic publication step.
     const response = await addBookmark(row.userId, row.url, 'phone_app', canSave, {
       defaultPrivate: true,
-      // A new save is staged private, so its note shows only once it's published.
-      ...(row.note === null ? {} : { note: row.note }),
     })
     status = response.status
     data = (await response.json().catch(() => ({}))) as typeof data
@@ -235,7 +269,7 @@ export async function runQueuedSave(row: typeof phoneSaveQueue.$inferSelect): Pr
   const platform = data.bookmark?.platform ?? data.platform
   const postId = data.bookmark?.id
   if (status >= 200 && status < 300 && platform && postId) {
-    runInTransaction(() => {
+    const delivered = runInTransaction(() => {
       finish(row.id, {
         status: 'saved',
         platform,
@@ -244,11 +278,9 @@ export async function runQueuedSave(row: typeof phoneSaveQueue.$inferSelect): Pr
         attempts: row.attempts + 1,
       })
       const latest = db.select().from(phoneSaveQueue).where(eq(phoneSaveQueue.id, row.id)).get()
-      if (latest) publishQueuedSave(latest)
-      // A note that arrived while this save was running.
-      if (latest && latest.note !== null && latest.note !== row.note)
-        setSaveNote(row.userId, platform, postId, latest.note || null)
+      if (latest) return publishQueuedSave(latest)
     })
+    if (delivered) notifyInbox(delivered)
     // Link-network saves already woke the downloader; start the others now.
     if (!data.isDuplicate && !isLinkNetwork(platform)) wakeKeep()
     return
@@ -271,10 +303,23 @@ export async function runQueuedSave(row: typeof phoneSaveQueue.$inferSelect): Pr
  * A new save remains private until the phone acknowledges its chosen intent.
  * Omitting a choice never changes an existing private save on a repeat share.
  */
-function publishQueuedSave(row: typeof phoneSaveQueue.$inferSelect): void {
-  if (row.publishPending || !row.platform || !row.postId) return
+function publishQueuedSave(row: typeof phoneSaveQueue.$inferSelect): string | undefined {
+  if (row.status !== 'saved' || !row.platform || !row.postId) return
+  if (row.publishPending) {
+    if (row.note !== null && !row.recipientId)
+      stagePrivateNote(row.userId, row.platform, row.postId, row.note)
+    return
+  }
   const choice = row.privateChoice ?? (row.isPrivate ? true : undefined)
-  const isPrivate = choice ?? (row.alreadySaved ? undefined : row.defaultPrivate)
+  const isPrivate = row.recipientId
+    ? true
+    : (choice ?? (row.alreadySaved ? undefined : row.defaultPrivate))
+  // Set the latest note inside the publication transaction. In particular, a
+  // private repeat must never attach new words to an old shared row first.
+  if (!row.recipientId && row.note !== null) {
+    setSaveNote(row.userId, row.platform, row.postId, row.note || null)
+    finish(row.id, { note: null })
+  }
   if (isPrivate === undefined) return
   const wasPrivate = db
     .select({ isPrivate: bookmarks.isPrivate })
@@ -288,6 +333,30 @@ function publishQueuedSave(row: typeof phoneSaveQueue.$inferSelect): void {
     )
     .get()?.isPrivate
   setSavePrivate(row.userId, row.platform, row.postId, isPrivate)
+  if (row.recipientId) {
+    if (
+      grantDelivery(
+        row.userId,
+        row.recipientId,
+        row.platform,
+        row.postId,
+        row.recipientMessage,
+        new Date().toISOString(),
+      )
+    ) {
+      finish(row.id, { recipientMessage: null })
+      return row.recipientId
+    }
+    // Keep the save private on a failed or duplicate delivery. Do not claim
+    // that a new message was delivered when it wasn't.
+    finish(row.id, {
+      status: 'failed',
+      errorCode: 'not_delivered',
+      recipientMessage: null,
+      error: 'Saved privately. Check the recipient or whether you already sent this.',
+    })
+    return
+  }
   if (wasPrivate && !isPrivate && !row.alreadySaved) {
     const post = db
       .select()
@@ -326,8 +395,10 @@ export function updateQueuedPrivacy(
   id: string,
   choice?: boolean,
   intentVersion?: number,
+  delivery?: Delivery,
 ): boolean {
-  return runInTransaction(() => {
+  let delivered: string | undefined
+  const updated = runInTransaction(() => {
     const current = db
       .select()
       .from(phoneSaveQueue)
@@ -337,13 +408,27 @@ export function updateQueuedPrivacy(
     // Versioned clients persist one monotonically increasing value per intent.
     // Accepting and applying it share this transaction. A lost response followed
     // by a retry cannot undo a later web toggle, nor can an older request win.
-    if (intentVersion !== undefined && intentVersion <= current.privacyIntentVersion) return true
+    if (intentVersion !== undefined && intentVersion <= current.privacyIntentVersion)
+      return !delivery || current.recipientId === delivery.recipientId
+    // The first confirmation owns the delivery. Changing a later visibility
+    // preference must neither retarget nor resurrect a revoked send.
+    if (current.recipientId || (delivery && !current.publishPending)) return false
     // Legacy omission-only acknowledgement retries stay idempotent too.
     if (intentVersion === undefined && choice === undefined && !current.publishPending) return true
     const row = db
       .update(phoneSaveQueue)
       .set({
-        ...(choice === undefined ? {} : { privateChoice: choice, isPrivate: choice }),
+        ...(delivery
+          ? {
+              privateChoice: true,
+              isPrivate: true,
+              recipientId: delivery.recipientId,
+              recipientMessage: delivery.message,
+              note: null,
+            }
+          : choice === undefined
+            ? {}
+            : { privateChoice: choice, isPrivate: choice }),
         publishPending: false,
         ...(intentVersion === undefined ? {} : { privacyIntentVersion: intentVersion }),
         updatedAt: new Date().toISOString(),
@@ -352,9 +437,11 @@ export function updateQueuedPrivacy(
       .returning()
       .get()
     if (!row) return false
-    publishQueuedSave(row)
+    delivered = publishQueuedSave(row)
     return true
   })
+  if (delivered) notifyInbox(delivered)
+  return updated
 }
 
 /** Save everything due, one at a time (each can take a while). */
@@ -395,7 +482,13 @@ export async function saveQueueTick(now = new Date()): Promise<number> {
 /** A link just arrived: save it now instead of on the next tick. */
 export function wakeSaveQueue(): void {
   if (process.env.NODE_ENV === 'test') return
-  void saveQueueTick()
+  const s = state()
+  if (s.scheduled || s.running) return
+  s.scheduled = true
+  setImmediate(() => {
+    s.scheduled = false
+    void saveQueueTick()
+  })
 }
 
 export function startSaveQueue(): void {

@@ -42,6 +42,16 @@ struct ShareSheetScreen: View {
     }
 
     private var sheet: some View {
+        ScrollView {
+            card
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .frame(maxHeight: flow.cardHeight > 0 ? flow.cardHeight : .infinity)
+    }
+
+    private var card: some View {
         content
         .padding(20)
         .frame(maxWidth: .infinity)
@@ -64,11 +74,11 @@ struct ShareSheetScreen: View {
             if abs(flow.cardHeight - height) > 0.5 { flow.cardHeight = height }
         }
         .foregroundStyle(.white)
-        .gesture(
+        .simultaneousGesture(
             DragGesture(minimumDistance: 8)
-                .onChanged { value in drag = max(0, value.translation.height) }
+                .onChanged { value in if value.startLocation.y < 56 { drag = max(0, value.translation.height) } }
                 .onEnded { value in
-                    if value.translation.height > 110 || value.predictedEndTranslation.height > 260 {
+                    if value.startLocation.y < 56 && (value.translation.height > 110 || value.predictedEndTranslation.height > 260) {
                         flow.requestClose()
                     } else {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { drag = 0 }
@@ -222,8 +232,10 @@ private struct ButtonsRow: View {
     var body: some View {
         VStack(spacing: 10) {
             if flow.canSend { SendButton(flow: flow) }
-            Button("Done") { flow.requestClose(confirm: true) }
+            Button(flow.oneFriend ? "Send privately" : "Done") { flow.requestClose(confirm: true) }
                 .buttonStyle(PillButtonStyle(kind: .primary, cornerRadius: cardInnerRadius))
+                .disabled(!flow.readyToConfirm)
+                .opacity(flow.readyToConfirm ? 1 : 0.48)
         }
     }
 }
@@ -282,60 +294,20 @@ private func playable(_ platform: String?, _ category: String?) -> Bool {
     return ["tiktok", "youtube", "vimeo", "twitch"].contains(platform ?? "")
 }
 
-/// Who will see this save, and the "Just for me" switch.
 private struct Audience: View {
     @ObservedObject var flow: ShareFlow
-    /// "Add a note", once the post is saved.
     var withNote = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            who
-            if withNote { NoteField(flow: flow) }
-            JustForMeSwitch(isOn: flow.justForMe, busy: flow.closeRequested) { flow.setJustForMe($0) }
+        VStack(alignment: .leading, spacing: 12) {
+            AudienceChoice(selection: flow.audience, people: flow.recipients, recipient: flow.recipient,
+                           choose: flow.chooseAudience, select: flow.chooseRecipient, failed: flow.privacyError != nil)
+                .disabled(flow.closeRequested)
+            if flow.oneFriend ? flow.recipient != nil : withNote { NoteField(flow: flow) }
             if let error = flow.privacyError {
-                Text(error)
-                    .font(Theme.sans(13))
-                    .foregroundStyle(Theme.warn)
+                Text(error).font(Theme.sans(13)).foregroundStyle(Theme.warn)
             }
         }
-    }
-
-    private var who: some View {
-        HStack(spacing: 12) {
-            if flow.justForMe {
-                Image(systemName: "lock")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.black)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(Theme.ink))
-                Text("Only you will see this save when you tap Done.")
-            } else {
-                Text(audienceLine)
-            }
-        }
-        .font(Theme.sans(15, .semibold))
-        .lineSpacing(2)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 12)
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-            shape.fill(.white.opacity(0.06))
-                .overlay {
-                    if flow.justForMe {
-                        shape.strokeBorder(.white.opacity(0.16), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    }
-                }
-        }
-        .accessibilityElement(children: .combine)
-        .animation(.easeInOut(duration: 0.2), value: flow.justForMe)
-    }
-
-    private var audienceLine: String {
-        if flow.result?.alreadySaved == true { return "Everyone who can see this post can see your save after Done." }
-        return "Tap Done to share with your people. Closing without Done keeps new saves private."
     }
 }
 
@@ -415,8 +387,9 @@ private struct SavingContent: View {
 
             Audience(flow: flow)
 
-            Button("Done") { flow.requestClose(confirm: true) }
+            Button(flow.oneFriend ? "Send privately" : "Done") { flow.requestClose(confirm: true) }
                 .buttonStyle(PillButtonStyle(kind: .primary, cornerRadius: cardInnerRadius))
+                .disabled(!flow.readyToConfirm)
                 .disabled(flow.phase == .reading)
         }
     }
@@ -550,12 +523,12 @@ private struct NoteField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Add a note")
+            Text(flow.oneFriend ? "Private message" : "Add a note")
                 .font(Theme.sans(13, .semibold))
                 .foregroundStyle(Theme.inkSoft)
                 .accessibilityHidden(true)
             TextField("", text: $flow.note,
-                      prompt: Text(flow.justForMe ? "A note to future you" : "Say why they’ll like it")
+                      prompt: Text(flow.oneFriend ? "Message (optional)" : flow.justForMe ? "A note to future you" : "Say why they’ll like it")
                           .foregroundColor(Theme.inkFaint))
                 .font(Theme.sans(16))
                 .foregroundStyle(Theme.ink)
@@ -572,8 +545,8 @@ private struct NoteField: View {
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(focused || !flow.note.isEmpty ? Theme.accent.opacity(0.6) : .white.opacity(0.12),
                                   lineWidth: 1))
-                .accessibilityLabel("Add a note")
-                .accessibilityHint(flow.justForMe ? "Only you see this note." : "Everyone who can see this save can read the note.")
+                .accessibilityLabel(flow.oneFriend ? "Private message" : "Add a note")
+                .accessibilityHint(flow.audience.hint)
         }
     }
 }
@@ -689,15 +662,16 @@ private struct OfflineContent: View {
                 }
                 .padding(.vertical, 2)
             }
-            if flow.isWaitingOnPhone {
+            if flow.isWaitingOnPhone || flow.oneFriend {
                 Audience(flow: flow)
             } else {
                 Text("Open the app when you’re back online to check who can see it.")
                     .font(Theme.sans(14, .semibold))
                     .foregroundStyle(Theme.inkSoft)
             }
-            Button("Done") { flow.requestClose(confirm: true) }
+            Button(flow.oneFriend ? "Send privately" : "Done") { flow.requestClose(confirm: true) }
                 .buttonStyle(PillButtonStyle(kind: .primary, cornerRadius: cardInnerRadius))
+                .disabled(!flow.readyToConfirm)
         }
     }
 }

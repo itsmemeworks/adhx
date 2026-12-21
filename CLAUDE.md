@@ -48,8 +48,9 @@ Native iOS and Android apps (`apps/`) talk to `/api/app/*` with a phone key.
 
 The privacy rule is **named to friends, never to strangers.** A **member** is
 a signed-in, approved, non-banned account. Members see who saved what. Signed-out
-visitors only ever see counts. A **Just for me** save is never shown, counted
-or named to anyone but its owner.
+visitors see counts without names. A **Just for me** save stays private. An
+explicit **One friend** send lets that recipient play the post and read a
+separate message. The sender's private note, tags and activity stay private.
 
 ## Session protocol
 
@@ -121,8 +122,11 @@ same).
   public channels too: `/t/{user}/{tag}` never lists a post its owner saved
   privately.
 - **Never copy a note to another account** (clones set `note: null`).
-- **Kept files of Just for me-only posts are owner-only**
-  (`src/lib/keep/file-access.ts`). Quotes inherit a live parent's visibility
+- **Private file access requires ownership or a live direct send**
+  (`src/lib/keep/file-access.ts`). Check `liveDelivery` on every request.
+  Only New, lineup and Sent to me may opt into `deliveredCopy`. A delivery
+  never grants a save, group access, reactions, search or channel visibility.
+  Quotes inherit a live parent's visibility
   in the same account/platform; orphaned retained files are never served. Shared
   files remain reachable without sign-in but must revalidate visibility with
   every cache use (private/no-cache + ETag; private saves use no-store).
@@ -396,9 +400,10 @@ Short notes on what is easy to get wrong. Each links to the full description.
 - **Every phone route reuses the web's library code**, never a fork.
   `DELETE /api/app/me` lets a phone revoke its own key.
 - Share sheets post to `/api/app/save` with `deferPublish: true`: the save is
-  staged privately until `PATCH /api/app/save` confirms the Just for me choice
-  with a monotonic `intentVersion`. Without that confirmation, a new save
-  stays private.
+  staged privately until `PATCH /api/app/save` confirms the audience with a
+  monotonic `intentVersion`. Without confirmation, a new save stays private.
+  A direct send requires `private: true`, `to` and a positive server acknowledgement.
+  Queue the immutable account ID. Never store its message in a bookmark note.
 
 ### Saves, notes and privacy
 
@@ -411,7 +416,8 @@ Short notes on what is easy to get wrong. Each links to the full description.
   hyphens, 15 characters. At most 5 tags a post (`MAX_TAGS_PER_POST`).
 - Seen marks live in `post_views` (`src/lib/feed/views.ts`): 2 seconds on
   stage or a skip, batched through an account-scoped outbox to
-  `POST /api/views` (phones: `/api/app/seen`).
+  `POST /api/views` (phones use `/api/app/seen`). Preserve `privateView` on
+  retry and exclude private marks from watcher lists, even after withdrawal.
 - Watch counts live in `post_watch_counts` (plays, finishes, seconds per
   member, post and UTC year; never pruned): `src/lib/watch/` writes them from
   `POST /api/watched` and `/api/app/watched`, `src/lib/people/watch-counts.ts`
@@ -466,6 +472,11 @@ Short notes on what is easy to get wrong. Each links to the full description.
 - **New** (`/play?feed=new`) is scored in pure functions in
   `src/lib/feed/blend.ts`; snapshots cache only ordering, and every page
   rechecks moderation, savers and gone posts.
+- **Sent to me** searches the current recipient's live sends, including seen
+  ones. **Weekly highlights** is a finite mix of up to seven other members'
+  shared saves from the last seven days. Neither changes Home's filters.
+  Welcome picks are checked again at admission. Inbox streams send empty
+  invalidations to one account. Fetch the authenticated snapshot on reconnect.
 - **Right now** is an in-memory engine in the web process
   (`src/lib/moments/engine.ts`). It is anonymous; names are added per request
   for members only (`people.ts`), and signed-out responses keep their old

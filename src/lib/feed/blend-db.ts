@@ -13,7 +13,7 @@ import {
 import { readModeratedPostKeys } from '@/lib/admin/moderation'
 import { keysToHits } from '@/lib/channels/channels'
 import type { FeedItemResponse } from '@/lib/feed/build-item'
-import { ownedSave, seenBy, visibleSave, withSavers } from '@/lib/people/savers'
+import { ownedSave, seenBy, visibleSave } from '@/lib/people/savers'
 import { SEMANTIC_MODEL_VERSION } from '@/lib/semantic/config'
 import { goneKeys } from '@/lib/semantic/gone'
 import { loadSearchItems } from '@/lib/semantic/items'
@@ -21,6 +21,8 @@ import { fromBlob } from '@/lib/semantic/vectors'
 import {
   FEED_KINDS,
   FEED_WEIGHTS_KEY,
+  LIKE_SHOWN,
+  likeScores,
   blend,
   waitingKinds,
   decodeCursor,
@@ -40,6 +42,7 @@ import { lastLookedAt, lastWatchedAt, seenKeys } from './views'
 import { coverImage } from './cover'
 import { unseenSendsTo, type IncomingSend } from '@/lib/sends/sends'
 import { postKinds, readFeedTypes } from './kinds'
+import { sentPage } from '@/lib/sends/history'
 
 /**
  * "What's in your feed" filters by kind, except a post someone sent you: it
@@ -176,6 +179,14 @@ function candidateKeys(
   now: number,
   sent: ReadonlyMap<string, IncomingSend[]> = new Map(),
 ): string[] {
+  if (mode === 'weekly') {
+    const since = new Date(now - 7 * DAY).toISOString()
+    return recentKeys(
+      viewerId,
+      MAX_POSTS,
+      sql`b.processed_at >= ${since} AND b.user_id != ${viewerId} AND ${visibleSave('b')}`,
+    ).map((r) => r.platform + ':' + r.id)
+  }
   if (mode === 'mine') {
     const rows = db.all<KeyRow>(sql`
       SELECT b.platform, b.id FROM bookmarks b
@@ -300,7 +311,7 @@ function postVectors(keys: string[]): Map<string, Float32Array> {
       const v = fromBlob(r.vector as Buffer | null)
       if (!v || !wanted.has(key)) continue
       const sum = sums.get(key)
-      if (!sum) sums.set(key, v.slice())
+      if (!sum) sums.set(key, v)
       else if (sum.length === v.length) for (let d = 0; d < sum.length; d++) sum[d] += v[d]
     }
   }
@@ -395,15 +406,13 @@ function keptLabels(
  * Each candidate's cosine to the mean of the viewer's last saves, and the
  * kept post it's closest to. Posts not understood yet get null.
  */
-function tasteFor(
+function addTaste(
   viewerId: string,
-  keys: string[],
-): {
-  similarity: Map<string, number>
-  like: Map<string, NonNullable<BlendCandidate['like']>>
-} {
-  const similarity = new Map<string, number>()
-  const like = new Map<string, NonNullable<BlendCandidate['like']>>()
+  candidates: Candidate[],
+  ctx: BlendContext,
+  mode: BlendMode,
+): void {
+  if (!candidates.length) return
   const kept = db
     .select({ platform: bookmarks.platform, id: bookmarks.id })
     .from(bookmarks)
@@ -412,23 +421,39 @@ function tasteFor(
     .limit(TASTE_SAVES)
     .all()
     .map((r) => `${r.platform}:${r.id}`)
-  if (kept.length === 0 || keys.length === 0) return { similarity, like }
-  const vectors = postVectors([...new Set([...kept, ...keys])])
+  if (!kept.length) return
+  const vectors = postVectors([...new Set([...kept, ...candidates.map((c) => c.key)])])
   const keptVectors = kept.flatMap((k) => {
     const v = vectors.get(k)
     return v ? [{ key: k, v }] : []
   })
-  if (keptVectors.length === 0) return { similarity, like }
+  if (!keptVectors.length) return
   const taste = new Float32Array(keptVectors[0].v.length)
   for (const { v } of keptVectors) {
     if (v.length === taste.length) for (let d = 0; d < taste.length; d++) taste[d] += v[d]
   }
   normalize(taste)
+  for (const c of candidates) {
+    const vector = vectors.get(c.key)
+    if (vector) c.similarity = dot(vector, taste)
+  }
+  // The 50-way comparison only supplies the topic and "Like ..." label.
+  // Only strong matches and the short For you list can ever use it. The
+  // latter is capped before variety is applied, so labels cannot alter its
+  // membership. Rank every candidate by personal similarity as before.
+  const scores = likeScores(candidates)
+  const forYou = new Set(
+    mode === 'lineup'
+      ? blend(candidates, ctx, mode)
+          .filter((p) => p.section === 'foryou')
+          .map((p) => p.key)
+      : [],
+  )
   const nearest = new Map<string, string>()
-  for (const key of keys) {
+  for (const { key } of candidates) {
+    if ((scores.get(key) ?? 0) < LIKE_SHOWN && !forYou.has(key)) continue
     const v = vectors.get(key)
     if (!v) continue
-    similarity.set(key, dot(v, taste))
     let best = -2
     for (const k of keptVectors) {
       if (k.key === key) continue
@@ -440,11 +465,12 @@ function tasteFor(
     }
   }
   const labels = keptLabels(viewerId, [...new Set(nearest.values())])
-  for (const [key, keptKey] of nearest) {
+  for (const c of candidates) {
+    const keptKey = nearest.get(c.key)
+    if (!keptKey) continue
     const label = labels.get(keptKey)
-    if (label) like.set(key, { ...label, post: split(keptKey) })
+    if (label) c.like = { ...label, post: split(keptKey) }
   }
-  return { similarity, like }
 }
 
 // ——— Preferences ———
@@ -519,25 +545,28 @@ export async function computeBlend(
   const moderated = readModeratedPostKeys()
   if (!moderated.ok) throw moderated.error
   // Posts sent to you that you haven't seen yet ("Pete sent you this").
-  const sends = mode === 'mine' ? new Map<string, IncomingSend[]>() : unseenSendsTo(viewerId)
+  const sends =
+    mode === 'new' || mode === 'lineup'
+      ? unseenSendsTo(viewerId)
+      : new Map<string, IncomingSend[]>()
   let keys = candidateKeys(viewerId, mode, now, sends).filter((k) => !moderated.value.has(k))
   const gone = await goneKeys(keys)
   if (gone.size) keys = keys.filter((k) => !gone.has(k))
   const saves = savesFor(keys, viewerId)
-  const seen = seenKeys(viewerId, keys)
+  const seen = mode === 'lineup' ? new Set<string>() : seenKeys(viewerId, keys)
   // For you plays what you watched longest ago first (the lineup only).
-  const watched = mode === 'lineup' ? lastWatchedAt(viewerId, keys) : new Map<string, number>()
+  const watched =
+    mode === 'lineup' ? lastWatchedAt(viewerId, keys, seen) : new Map<string, number>()
   const kinds = await postKinds(keys, viewerId)
-  const { similarity, like } = tasteFor(viewerId, keys)
   const all: (BlendCandidate & { kind: FeedKind })[] = keys.flatMap((key) => {
-    const list = saves.get(key)
-    if (!list?.length) return []
+    const list = saves.get(key) ?? []
+    if (!list.length && !sends.has(key)) return []
     return [
       {
         key,
         saves: list,
-        similarity: similarity.get(key) ?? null,
-        like: like.get(key) ?? null,
+        similarity: null,
+        like: null,
         // A send you haven't seen keeps it unseen, even if you saw the post before.
         seen: seen.has(key) && !sends.has(key),
         ...(watched.has(key) ? { watchedAt: watched.get(key)! } : {}),
@@ -548,6 +577,8 @@ export async function computeBlend(
                 name: x.name,
                 at: x.at,
                 note: x.note,
+                ...(x.direct ? { direct: true } : {}),
+                ...(x.welcome ? { welcome: x.welcome } : {}),
               })),
             }
           : {}),
@@ -567,6 +598,7 @@ export async function computeBlend(
     seed: opts.seed,
     ...(mode === 'lineup' ? { lastLookedAt: lastLookedAt(viewerId, now) } : {}),
   }
+  addTaste(viewerId, candidates, ctx, mode)
   const picks = blend(candidates, ctx, mode)
   const waiting =
     mode === 'new' || mode === 'lineup'
@@ -578,7 +610,7 @@ export async function computeBlend(
   // New with nothing at all from your people (not just nothing unseen), of any kind.
   const nothingYet =
     (mode === 'new' || mode === 'lineup') &&
-    !all.some((c) => c.saves.some((s) => s.userId !== viewerId))
+    !all.some((c) => c.sent?.length || c.saves.some((s) => s.userId !== viewerId))
   return { picks, nothingYet, waiting, candidates: all, context: ctx }
 }
 
@@ -634,11 +666,17 @@ export class BadCursorError extends Error {
 export async function blendPage(
   viewerId: string,
   mode: BlendMode,
-  opts: { limit: number; cursor?: string | null; now?: number; types?: FeedKind[] | null },
+  opts: {
+    limit: number
+    cursor?: string | null
+    now?: number
+    types?: FeedKind[] | null
+    query?: string
+  },
 ): Promise<BlendPage> {
   const now = opts.now ?? Date.now()
   // Omitted: the person's stored choice, else videos and photos.
-  const types = opts.types ?? readFeedTypes(viewerId)
+  const types = mode === 'weekly' ? [...FEED_KINDS] : (opts.types ?? readFeedTypes(viewerId))
   let seed: string
   let offset = 0
   if (opts.cursor) {
@@ -649,15 +687,18 @@ export async function blendPage(
   } else {
     seed = newSeed()
   }
+  if (mode === 'sent') return sentPage(viewerId, opts)
   const cacheKey = `${viewerId}|${mode}|${types.join(',')}|${seed}`
+  let first: Awaited<ReturnType<typeof computeBlend>> | undefined
   let snapshot = snapshots.get(cacheKey)
   if (snapshot && (!snapshot.order || now - snapshot.at > SNAPSHOT_MS)) snapshot = undefined
   if (!snapshot) {
-    const { picks, candidates, context } = await computeBlend(viewerId, mode, {
+    first = await computeBlend(viewerId, mode, {
       now,
       seed,
       types,
     })
+    const { picks, candidates, context } = first
     snapshot = {
       order: picks.map((p) => p.key),
       candidates: candidates.map(({ saves: _saves, sent: _sent, ...c }) => c),
@@ -672,23 +713,33 @@ export async function blendPage(
   // savers and moderation so counts and hidden-kind totals cannot reveal a
   // newly private save either. Keep the snapshot's seen state and offsets:
   // watching between pages must not move unconsumed posts backwards.
-  const moderated = readModeratedPostKeys()
-  if (!moderated.ok) throw moderated.error
-  const keys = snapshot.candidates.map((c) => c.key)
-  const gone = await goneKeys(keys)
-  const saves = savesFor(keys, viewerId)
-  const sends = mode === 'mine' ? new Map<string, IncomingSend[]>() : unseenSendsTo(viewerId)
-  const current = snapshot.candidates.flatMap((c) => {
-    const list = saves.get(c.key)
-    return list?.length && !moderated.value.has(c.key) && !gone.has(c.key)
-      ? [{ ...c, saves: list, sent: sends.get(c.key) }]
-      : []
-  })
-  const refreshed = blend(
-    current.filter((c) => inFeed(types, c)),
-    snapshot.context,
-    mode,
-  )
+  const deliveries = mode === 'new' || mode === 'lineup'
+  // Reuse this request's fresh checks only. A later cursor never reuses
+  // authorization, delivery notes or member names from the first request.
+  let current: Candidate[]
+  let refreshed: BlendPick[]
+  if (first) {
+    current = first.candidates
+    refreshed = first.picks
+  } else {
+    const keys = snapshot.candidates.map((c) => c.key)
+    const gone = await goneKeys(keys)
+    const moderated = readModeratedPostKeys()
+    if (!moderated.ok) throw moderated.error
+    const saves = savesFor(keys, viewerId)
+    const sends = deliveries ? unseenSendsTo(viewerId) : new Map<string, IncomingSend[]>()
+    current = snapshot.candidates.flatMap((c) => {
+      const list = saves.get(c.key) ?? []
+      return (list.length || sends.has(c.key)) && !moderated.value.has(c.key) && !gone.has(c.key)
+        ? [{ ...c, saves: list, sent: sends.get(c.key) }]
+        : []
+    })
+    refreshed = blend(
+      current.filter((c) => inFeed(types, c)),
+      snapshot.context,
+      mode,
+    )
+  }
   const byKey = new Map(refreshed.map((p) => [p.key, p]))
   const slice: BlendPick[] = []
   let end = offset
@@ -699,14 +750,11 @@ export async function blendPage(
   // Skip now-invisible slots without changing any surviving post's offset.
   while (end < snapshot.order.length && !byKey.has(snapshot.order[end])) end++
   const nextCursor = end < snapshot.order.length ? encodeCursor({ s: seed, o: end }) : null
-  const loaded = await loadSearchItems(keysToHits(slice.map((p) => p.key)), viewerId, {
-    savers: false,
-  })
-  const posts = withSavers(
-    loaded.map((i) => i.post),
-    viewerId,
-  )
-  const posters = await likePosters(slice, viewerId)
+  const [loaded, posters] = await Promise.all([
+    loadSearchItems(keysToHits(slice.map((p) => p.key)), viewerId, { deliveries }),
+    likePosters(slice, viewerId),
+  ])
+  const posts = loaded.map((i) => i.post)
   const items: BlendItem[] = posts.flatMap((post) => {
     const pick = byKey.get(`${post.platform ?? 'twitter'}:${post.id}`)
     if (!pick) return []
@@ -718,10 +766,11 @@ export async function blendPage(
           }
         : r,
     )
-    // "When a note is given, the item's saver for Pete carries it."
+    // Legacy public sends used the sender's face. A direct or welcome
+    // message is shown once, on the recipient's reason, never as a save note.
     const sent = reasons.find((r) => r.kind === 'sent')
     const savers =
-      sent?.note && post.savers
+      sent?.note && !sent.direct && !sent.welcome && post.savers
         ? post.savers.map((s) => (s.username === sent.username ? { ...s, note: sent.note } : s))
         : post.savers
     return [
@@ -750,7 +799,8 @@ export async function blendPage(
     items,
     nextCursor,
     caughtUp: newish && nextCursor === null,
-    nothingYet: newish && !current.some((c) => c.saves.some((s) => s.userId !== viewerId)),
+    nothingYet:
+      newish && !current.some((c) => c.sent?.length || c.saves.some((s) => s.userId !== viewerId)),
     total: snapshot.order.filter((key) => byKey.has(key)).length,
     types,
     waiting: newish

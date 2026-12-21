@@ -177,8 +177,10 @@ export async function overviewBoard(range: AdminRange, now = Date.now()): Promis
         SELECT COALESCE(SUM(count), 0) AS n FROM reaction_counts WHERE day >= ${since.slice(0, 10)}`)
     : reactionsTotal
 
-  const sendsTotal = one(sql`SELECT COUNT(*) AS n FROM post_sends`)
-  const sendsWatched = one(sql`SELECT COUNT(*) AS n FROM post_sends WHERE seen_at IS NOT NULL`)
+  const sendsTotal = one(sql`SELECT COUNT(*) AS n FROM post_sends WHERE direct=0`)
+  const sendsWatched = one(
+    sql`SELECT COUNT(*) AS n FROM post_sends WHERE direct=0 AND seen_at IS NOT NULL`,
+  )
 
   // Saves per day, last 30 days: shared and Just for me.
   const days = lastDays(30, now)
@@ -255,7 +257,7 @@ export async function overviewBoard(range: AdminRange, now = Date.now()): Promis
     WHERE id IN (${idList}) AND note IS NOT NULL AND is_private = 0 GROUP BY k`)
   const sendsBy = perPost(sql`
     SELECT platform || ':' || post_id AS k, COUNT(*) AS n FROM post_sends
-    WHERE post_id IN (${idList}) GROUP BY k`)
+    WHERE direct=0 AND post_id IN (${idList}) GROUP BY k`)
   const mostSaved: OverviewBoard['mostSaved'] = []
   for (const r of topRows) {
     const k = `${r.platform}:${r.id}`

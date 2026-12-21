@@ -122,7 +122,7 @@ for (const group of [true, false]) {
           await expect(page.getByRole('radio', { name: 'Just for me' })).toBeChecked()
           await expect(page.getByText(first.slice(8), { exact: true })).toBeVisible()
           await expect(page).toHaveURL(E2E_ORIGIN + '/share/receive')
-          await page.getByText('Your friends', { exact: true }).click()
+          await page.getByText('Everyone here', { exact: true }).click()
           await page.goto('/share/receive#url=' + encodeURIComponent(second))
           await expect(page.getByText(second.slice(8), { exact: true })).toBeVisible()
           await expect(page.getByRole('button', { name: 'Save just for me' })).toBeVisible()
@@ -153,10 +153,21 @@ for (const group of [true, false]) {
           await expect(setting).toBeChecked()
           await expect(page.getByText('New saves start private.')).toBeVisible()
           await page.unroute('**/api/preferences')
-          const refresh = page.waitForResponse((r) => r.url() === E2E_ORIGIN + '/api/auth/me')
+          // Settings can still be loading an earlier snapshot of this account.
+          // Assert on the refresh issued after the preference write succeeded.
+          const write = page.waitForResponse(
+            (r) =>
+              r.url() === E2E_ORIGIN + '/api/preferences' &&
+              r.request().method() === 'PATCH' &&
+              r.ok(),
+          )
+          const refresh = write.then(() =>
+            page.waitForRequest((r) => r.url() === E2E_ORIGIN + '/api/auth/me'),
+          )
           await setting.click()
           await expect(setting).not.toBeChecked()
-          expect((await (await refresh).json()).user.privateDefault).toBe(false)
+          const response = await (await refresh).response()
+          expect((await response!.json()).user.privateDefault).toBe(false)
           await expect(page.getByText(/Couldn’t confirm the change/)).toHaveCount(0)
           await expect(page.getByText('New saves are shared with your friends.')).toBeVisible()
           await page.goto('/invite/done')

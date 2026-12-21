@@ -4,7 +4,7 @@ import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import * as schema from '@/lib/db/schema'
 import { UNDERSTANDING_DDL } from '@/lib/semantic/schema-sql'
-import { BOARD_FEATURES_DDL } from '@/lib/sends/schema-sql'
+import { BOARD_FEATURES_DDL, DIRECT_SEND_DDL } from '@/lib/sends/schema-sql'
 import { CHANNEL_VISUAL_DDL } from '@/lib/channels/visual-schema'
 import { ADMIN_COUNTS_DDL } from '@/lib/admin/schema-sql'
 import { POST_REACTIONS_DDL } from '@/lib/reactions/schema-sql'
@@ -274,7 +274,8 @@ export const FULL_SCHEMA_SQL = `
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     approval TEXT NOT NULL DEFAULT 'approved',
     approval_snoozed_until INTEGER,
-    last_seen_at TEXT
+    last_seen_at TEXT,
+    inbox_version INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE server_settings (
@@ -351,7 +352,8 @@ export const FULL_SCHEMA_SQL = `
     name_hint TEXT,
     max_uses INTEGER,
     uses INTEGER NOT NULL DEFAULT 0,
-    group_id TEXT
+    group_id TEXT,
+    welcome_picks TEXT
   );
   CREATE INDEX invites_created_by_idx ON invites(created_by);
   CREATE INDEX invites_group_idx ON invites(group_id);
@@ -360,6 +362,7 @@ export const FULL_SCHEMA_SQL = `
     platform TEXT NOT NULL,
     post_id TEXT NOT NULL,
     seen_at TEXT NOT NULL,
+    is_private INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, platform, post_id)
   );
   CREATE INDEX post_views_seen_at_idx ON post_views(seen_at);
@@ -384,6 +387,8 @@ export const FULL_SCHEMA_SQL = `
     private_choice INTEGER,
     publish_pending INTEGER NOT NULL DEFAULT 0,
     privacy_intent_version INTEGER NOT NULL DEFAULT 0,
+    recipient_id TEXT,
+    recipient_message TEXT,
     note TEXT,
     error_code TEXT,
     error TEXT,
@@ -423,6 +428,7 @@ export const FULL_SCHEMA_SQL = `
 
 ${SAVE_VISIBILITY_DDL}
 ${BOARD_FEATURES_DDL}
+${DIRECT_SEND_DDL}
 ${CHANNEL_VISUAL_DDL}
 ${ADMIN_COUNTS_DDL}
 ${POST_REACTIONS_DDL}

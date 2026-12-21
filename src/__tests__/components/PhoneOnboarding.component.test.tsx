@@ -133,6 +133,32 @@ describe('phone setup', () => {
 })
 
 describe('receiving a post', () => {
+  it('selects exactly one friend, clears a previous draft and keeps the message separate', async () => {
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) =>
+      url === '/api/posts/send?recipients=1'
+        ? Response.json({ direct: true, people: [{ username: 'jo' }, { username: 'ana' }] })
+        : Response.json({ id: 'receipt' }, { status: init?.method === 'POST' ? 202 : 200 }),
+    )
+    vi.stubGlobal('fetch', fetcher)
+    incoming()
+    render(<ReceiveShare />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'One friend' }))
+    expect(screen.getByRole('button', { name: 'Choose a friend' })).toBeDisabled()
+    fireEvent.click(await screen.findByText('@ana'))
+    fireEvent.change(screen.getByLabelText('Private message'), { target: { value: 'for Ana' } })
+    fireEvent.click(screen.getByText('@jo'))
+    expect(screen.getByLabelText('Private message')).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('Private message'), { target: { value: 'for Jo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and send to @jo' }))
+    expect(await screen.findByText('Queued')).toBeVisible()
+    expect(Object.fromEntries(fetcher.mock.calls[1][1]?.body as URLSearchParams)).toEqual({
+      account: 'a',
+      requestId: expect.any(String),
+      url: app,
+      audience: 'direct:jo',
+      message: 'for Jo',
+    })
+  })
   it('never saves on navigation, removes tracking and resets a reused tab for the next post', async () => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)
@@ -144,8 +170,8 @@ describe('receiving a post', () => {
     )
     expect(await screen.findByText('x.com/jade/status/445')).toBeVisible()
     expect(location.hash).toBe('')
-    fireEvent.click(screen.getByRole('radio', { name: 'Your friends' }))
-    expect(screen.getByRole('button', { name: 'Save for friends' })).toBeVisible()
+    fireEvent.click(screen.getByRole('radio', { name: 'Everyone here' }))
+    expect(screen.getByRole('button', { name: 'Share with everyone' })).toBeVisible()
     act(() => incoming('https://x.com/jade/status/446'))
     expect(await screen.findByText('x.com/jade/status/446')).toBeVisible()
     expect(screen.getByRole('radio', { name: 'Just for me' })).toBeChecked()
@@ -161,7 +187,7 @@ describe('receiving a post', () => {
     render(<ReceiveShare />)
     fireEvent.click(await screen.findByRole('button', { name: 'Save just for me' }))
     const retry = await screen.findByRole('button', { name: 'Try again' })
-    expect(screen.getByRole('radio', { name: 'Your friends' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'Everyone here' })).toBeDisabled()
     fireEvent.click(retry)
     expect(await screen.findByText('Queued')).toBeVisible()
     expect(fetcher).toHaveBeenCalledTimes(2)

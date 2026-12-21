@@ -13,7 +13,7 @@ import { renameReadStatusToArchivedPosts } from './rename-read-status'
 import { applyAdminRoleBootstrap, installAccountWriteGuards } from './account-invariants'
 import { runSqlMigrations, SqlMigrationError, type SqlMigration } from './sql-migrations'
 import { UNDERSTANDING_DDL } from '../semantic/schema-sql'
-import { BOARD_FEATURES_DDL } from '../sends/schema-sql'
+import { BOARD_FEATURES_DDL, DIRECT_SEND_DDL } from '../sends/schema-sql'
 import { CHANNEL_VISUAL_DDL } from '../channels/visual-schema'
 import { ADMIN_COUNTS_DDL } from '../admin/schema-sql'
 import { POST_REACTIONS_DDL } from '../reactions/schema-sql'
@@ -181,6 +181,7 @@ try {
       platform TEXT NOT NULL,
       post_id TEXT NOT NULL,
       seen_at TEXT NOT NULL,
+      is_private INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (user_id, platform, post_id)
     );
     CREATE INDEX IF NOT EXISTS post_views_seen_at_idx ON post_views(seen_at);
@@ -699,6 +700,8 @@ for (const [column, definition] of [
   ['private_choice', 'integer'],
   ['publish_pending', 'integer NOT NULL DEFAULT 0'],
   ['privacy_intent_version', 'integer NOT NULL DEFAULT 0'],
+  ['recipient_id', 'text'],
+  ['recipient_message', 'text'],
   ['request_id', 'text'],
 ]) {
   const columns = db.prepare('PRAGMA table_info(phone_save_queue)').all() as { name: string }[]
@@ -733,6 +736,7 @@ try {
     ['max_uses', 'integer'],
     ['uses', 'integer NOT NULL DEFAULT 0'],
     ['group_id', 'text'],
+    ['welcome_picks', 'text'],
   ]) {
     if (!columns.some((c) => c.name === column)) {
       db.exec(`ALTER TABLE invites ADD COLUMN ${column} ${definition}`)
@@ -1260,6 +1264,18 @@ try {
 // account guards below are installed.
 try {
   db.exec(BOARD_FEATURES_DDL)
+  const viewColumns = db.prepare('PRAGMA table_info(post_views)').all() as { name: string }[]
+  if (!viewColumns.some((c) => c.name === 'is_private'))
+    db.exec('ALTER TABLE post_views ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0')
+  const userColumns = db.prepare('PRAGMA table_info(users)').all() as { name: string }[]
+  if (!userColumns.some((c) => c.name === 'inbox_version'))
+    db.exec('ALTER TABLE users ADD COLUMN inbox_version INTEGER NOT NULL DEFAULT 0')
+  const columns = db.prepare('PRAGMA table_info(post_sends)').all() as { name: string }[]
+  if (!columns.some((c) => c.name === 'direct'))
+    db.exec('ALTER TABLE post_sends ADD COLUMN direct INTEGER NOT NULL DEFAULT 0')
+  if (!columns.some((c) => c.name === 'welcome_position'))
+    db.exec('ALTER TABLE post_sends ADD COLUMN welcome_position INTEGER')
+  db.exec(DIRECT_SEND_DDL)
   db.exec(CHANNEL_VISUAL_DDL)
   console.log('[migrate] Ensured post_sends / moment_alert_subs / moment_alerts tables')
 } catch (error) {

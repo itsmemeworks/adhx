@@ -187,6 +187,24 @@ describe('browser share target', () => {
     expect((await check()).status).toBe(404)
     expect((await save(form(route, body))).status).toBe(403)
   })
+  it('retries a one-person receipt without accepting a changed recipient, message or audience', async () => {
+    const choice = { ...body, audience: 'direct:alex', message: 'just us' }
+    const response = await save(form(route, choice))
+    expect(response.status).toBe(202)
+    const { id } = await response.json()
+    expect(await (await save(form(route, choice))).json()).toMatchObject({ id })
+    for (const changed of [
+      body,
+      { ...body, audience: 'friends' },
+      { ...choice, audience: 'direct:owner' },
+      { ...choice, message: 'another' },
+    ]) {
+      expect((await save(form(route, changed))).status).toBe(409)
+    }
+    expect(test.db.select().from(schema.phoneSaveQueue).all()).toMatchObject([
+      { isPrivate: true, recipientId: 'second', recipientMessage: 'just us', note: null },
+    ])
+  })
   it('refuses a foreign form, unsupported link, missing audience and unauthenticated visitor', async () => {
     expect((await save(form(route, body, { origin: 'https://elsewhere.test' }))).status).toBe(403)
     expect(

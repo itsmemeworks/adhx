@@ -6,6 +6,14 @@ Append-only context log for agents and contributors. **Newest entries first.** A
 
 ---
 
+## 2026-12-21 · Personal welcomes, private sends and weekly highlights
+
+- In review. Invite or approve a friend with up to three shared videos and messages. Recheck every pick on admission.
+- Web and both phones offer Just for me, One friend and Everyone. Queue a recipient ID and message separately from the save. Private views stay off viewer lists.
+- Sent to me keeps searchable history after a skip. Foreground streams wake the recipient. Weekly highlights chooses up to seven shared posts on demand.
+- Reuse first-page feed work, return quick search matches and prepare one eligible next clip. Regression tests cover permissions, withdrawal, recovery, filters and first play.
+- Verified with synthetic accounts on Chromium, mobile WebKit, an iPhone simulator and an Android emulator. Physical devices and remote latency remain to check before rollout.
+
 ## 2026-12-18 · Invitations and the first phone connection
 
 - In review. Group invitations and the join form now explain that new saves start private. One-person invitations describe the shared default. The welcome page reads the member’s current preference.

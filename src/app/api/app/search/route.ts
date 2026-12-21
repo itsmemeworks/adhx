@@ -3,6 +3,7 @@ import { appError, withPhoneKey } from '@/lib/api/phone-auth'
 import { toPhonePost } from '@/lib/app/phone-post'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { findPosts } from '@/lib/semantic/find'
+import { rerankAvailable } from '@/lib/semantic/rerank'
 import type { SearchScope, SearchType } from '@/lib/semantic/search'
 import { captureException } from '@/lib/sentry'
 import { noteSearch } from '@/lib/admin/counts'
@@ -52,7 +53,9 @@ export const GET = withPhoneKey(async (request, { userId }) => {
     response.headers.set('Retry-After', Math.ceil(limited.resetMs / 1000).toString())
     return response
   }
-  const refine = offset === 0 && !checkRateLimit(`search-refine:${userId}`, REFINE_LIMIT).limited
+  const quick = offset === 0 && params.get('quick') === '1'
+  const refine =
+    !quick && offset === 0 && !checkRateLimit(`search-refine:${userId}`, REFINE_LIMIT).limited
 
   try {
     const result = await findPosts({
@@ -64,8 +67,11 @@ export const GET = withPhoneKey(async (request, { userId }) => {
       limit,
       offset,
       refine,
+      ...(quick ? { quick: true } : {}),
     })
-    if (offset === 0) {
+    const canRefine =
+      quick && (!!result.pendingMeaning || (result.items.length > 1 && rerankAvailable()))
+    if (offset === 0 && !canRefine) {
       noteSearch(userId, {
         mode: result.understood ? 'meaning' : 'words',
         found: result.items.length > 0 && result.close !== false,
@@ -78,6 +84,7 @@ export const GET = withPhoneKey(async (request, { userId }) => {
         understood: result.understood,
         close: result.close,
         nextOffset: result.nextOffset,
+        ...(quick ? { canRefine } : {}),
       },
       { headers: { 'Cache-Control': 'no-store' } },
     )

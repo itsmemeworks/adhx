@@ -30,6 +30,21 @@ struct BoardFeaturesTests {
               "only attributed send notes, even when the sender never saved the post")
 
         // 1. Send straight to your people.
+        let secret = try decode(PhonePost.self, """
+          {"platform":"x","id":"private","kind":"video","author":{"handle":"x"},"directOnly":true,
+           "whyReasons":[{"kind":"sent","username":"jo","text":"Jo sent this privately","note":"related","direct":true,"at":123456},
+           {"kind":"sent","username":"ana","text":"Ana picked this","welcome":2}]}
+          """)
+        check(secret.directOnly && secret.whyReasons[0].direct && secret.whyReasons[0].at == 123456,
+              "decode a private delivery and its timestamp")
+        check(secret.whyReasons[1].welcome == 2 && !delivered.directOnly, "welcome order and old feed defaults")
+        check(secret.viewRef.privateView && !delivered.viewRef.privateView, "private seen receipts survive a delayed flush")
+        check(secret.viewRef.sentThrough == 123456 && secret.ref.sentThrough == nil, "only the view receipt acknowledges a delivery")
+        let directory = try decode(SendTargets.self, #"{"sendable":true,"privateSend":true,"people":[{"username":"jo","direct":true,"sent":true}]}"#)
+        check(directory.privateSend && directory.people.first?.direct == true, "supports removing a private delivery")
+        var pick = try decode(WelcomeVideo.self, #"{"platform":"x","id":"1","author":"nina","text":"A jump","poster":"/file"}"#)
+        pick.note = "  check this  "
+        check(pick.pick == ["platform":"x","id":"1","note":"check this"], "only identifiers and welcome message go to an invite")
         let targets = try decode(SendTargets.self, """
         {"sendable":true,"people":[
           {"username":"ana","name":"Ana","avatarUrl":null,"has":false,"sent":false},

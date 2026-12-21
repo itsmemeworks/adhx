@@ -18,7 +18,8 @@ link or an email sign-in link; connecting X is optional.
 
 The privacy rule is **named to friends, never to strangers**: members see who
 saved what, signed-out visitors only see counts, and a Just for me save is the
-owner's alone.
+owner's alone. **One friend** can grant a recipient access to the post and a
+separate message. It never exposes the owner's private note, tags or activity.
 
 ## Read in this order
 
@@ -63,7 +64,8 @@ The reasons and the exact helpers are in [`CLAUDE.md` → The rules](CLAUDE.md#t
   whenever it touches `bookmarkId`. No `isNull(userId)` fallbacks.
 - **Other people's saves** go through `visibleSave` / `visibleSaveFilter`;
   names only through `saversFor`, and only for members. Nothing public ever
-  names a saver.
+  names a saver. Only the recipient's New and Sent to me feeds may load
+  a direct-only post via `deliveredCopy`. Recheck `liveDelivery` for playback.
 - **Stored, never shown:** `activity.userId` and `analytics_events.userId`.
 - **No client-supplied display data.** Clients send identifiers; the server
   resolves text, images and types.

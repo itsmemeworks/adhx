@@ -57,6 +57,8 @@ export interface QueueVia {
 }
 
 export interface SearchResponse {
+  canRefine?: boolean
+  pendingMeaning?: boolean
   items: SearchResultItem[]
   total: number
   /** False while meaning isn't available: word matches only. */

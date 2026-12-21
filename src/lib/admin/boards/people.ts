@@ -98,7 +98,7 @@ export function adminMembers(viewerId: string): AdminMember[] {
     WHERE note IS NOT NULL AND is_private = 0 AND COALESCE(source, '') != 'quoted'
     GROUP BY user_id`)
   const sends = countsBy(sql`
-    SELECT from_user_id AS id, COUNT(*) AS n FROM post_sends GROUP BY from_user_id`)
+    SELECT from_user_id AS id, COUNT(*) AS n FROM post_sends WHERE direct=0 GROUP BY from_user_id`)
   const reactions = countsBy(sql`
     SELECT user_id AS id, SUM(count) AS n FROM reaction_counts GROUP BY user_id`)
   const channels = countsBy(sql`
@@ -286,7 +286,7 @@ export function personBoard(
     ORDER BY processed_at DESC LIMIT 1000`)
 
   const [sendsWatched] = db.all<{ n: number }>(sql`
-    SELECT COUNT(*) AS n FROM post_sends WHERE from_user_id = ${userId} AND seen_at IS NOT NULL`)
+    SELECT COUNT(*) AS n FROM post_sends WHERE direct=0 AND from_user_id = ${userId} AND seen_at IS NOT NULL`)
   const [topKind] = db.all<{ kind: string; n: number }>(sql`
     SELECT kind, SUM(count) AS n FROM reaction_counts WHERE user_id = ${userId}
     GROUP BY kind ORDER BY n DESC LIMIT 1`)
@@ -294,7 +294,7 @@ export function personBoard(
     SELECT COUNT(*) AS n FROM tag_shares WHERE user_id = ${userId} AND is_public = 1`)
   const [watched] = db.all<{ n: number }>(sql`
     SELECT COUNT(*) AS n FROM post_views
-    WHERE user_id = ${userId} AND seen_at >= ${new Date(now - 30 * 24 * 60 * 60_000).toISOString()}`)
+    WHERE user_id = ${userId} AND is_private = 0 AND seen_at >= ${new Date(now - 30 * 24 * 60 * 60_000).toISOString()}`)
 
   // Their newest shared saves. Just for me saves are counted above, never listed.
   const sharedRows = db.all<{ platform: string; id: string; at: string; note: string | null }>(sql`

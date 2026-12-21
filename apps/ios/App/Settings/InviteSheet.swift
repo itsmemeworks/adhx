@@ -41,13 +41,13 @@ final class InvitesModel: ObservableObject {
     }
 
     /// A new link, to share at once.
-    func make() async -> URL? {
+    func make(picks: [WelcomeVideo]) async -> URL? {
         guard !making, let client = Store.client() else { return nil }
         making = true
         problem = nil
         defer { making = false }
         do {
-            let made = try await client.makeInvite()
+            let made = try await client.makeInvite(picks: picks)
             if let url = made.url { links[made.id] = url }
             invites.removeAll { $0.id == made.id }
             invites.insert(Invite(id: made.id, url: made.url, createdAt: made.createdAt ?? Date(),
@@ -133,6 +133,7 @@ private struct InviteSheet: View {
     @ObservedObject var model: InvitesModel
     let share: (URL) -> Void
     @State private var confirming: Invite?
+    @State private var picks: [WelcomeVideo] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -153,8 +154,14 @@ private struct InviteSheet: View {
                     .foregroundStyle(Theme.warn)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
+                WelcomePicker(picks: $picks).disabled(model.making)
                 Button {
-                    Task { if let url = await model.make() { share(url) } }
+                    Task {
+                        if let url = await model.make(picks: picks) {
+                            picks = []
+                            share(url)
+                        }
+                    }
                 } label: {
                     HStack(spacing: 10) {
                         if model.making { ProgressView().tint(.black) }

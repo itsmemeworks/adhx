@@ -40,6 +40,17 @@ struct PlayerSelectionTests {
         precondition(PlayerSelection.source(in: [other], current: a) != source)
         let photo = PhonePost(platform: "x", postId: "two", kind: "photo", author: text.author, text: "", media: [clip])
         precondition(PlayerSelection.source(in: [photo], current: b) == nil)
+        let local = PhoneMedia(kind: "video", url: "/api/files/example", posterUrl: nil, width: 432, height: 768, durationMs: 7000)
+        var neighbour = PhonePost(platform: "x", postId: "two", kind: "video", author: text.author, text: "", media: [local])
+        precondition(PlayerSelection.upcoming(in: [other, neighbour], current: a)?.key == b)
+        precondition(PlayerSelection.upcoming(in: [other, photo, neighbour], current: a) == nil)
+        precondition(PlayerSelection.upcoming(in: [other, neighbour], current: b) == nil)
+        neighbour.isPrivate = true
+        precondition(PlayerSelection.upcoming(in: [other, neighbour], current: a) == nil)
+        neighbour.isPrivate = false
+        neighbour.directOnly = true
+        precondition(PlayerSelection.upcoming(in: [other, neighbour], current: a) == nil)
+        precondition(PlayerSelection.share(neighbour, current: b) == nil)
 
         // Finishing while a reaction or Share is up must not dismiss that UI.
         // A delayed finish cannot skip a different post after a manual swipe.

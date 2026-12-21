@@ -241,7 +241,7 @@ fun MoreSheet(
                 Spacer(Modifier.height(6.dp))
             }
             val videoUrl = media?.url?.takeIf { post.kind == PostKind.VIDEO }?.let { AdhxApi.resolve(server, it)?.toString() }
-            if (videoUrl != null) {
+            if (!post.directOnly && videoUrl != null) {
                 MoreRow(
                     icon = rememberVectorPainter(Icons.Filled.Share),
                     title = "Share the video",
@@ -269,7 +269,7 @@ fun MoreSheet(
                     },
                 )
             }
-            if (source != null) {
+            if (!post.directOnly && source != null) {
                 MoreRow(
                     icon = painterResource(R.drawable.ic_net_link),
                     title = "Copy link",
@@ -277,7 +277,7 @@ fun MoreSheet(
                     onClick = { copy("Link", source, "Link copied") },
                 )
             }
-            if (words.isNotBlank()) {
+            if (!post.directOnly && words.isNotBlank()) {
                 MoreRow(
                     icon = painterResource(R.drawable.ic_copy),
                     title = "Copy the words",
@@ -286,7 +286,7 @@ fun MoreSheet(
                 )
             }
             val adhxLink = post.openPath?.takeIf { it.isNotBlank() }?.let { AdhxApi.resolve(server, it)?.toString() }
-            if (adhxLink != null) {
+            if (!post.directOnly && adhxLink != null) {
                 MoreRow(
                     icon = rememberVectorPainter(Icons.Filled.Share),
                     title = "Share an ADHX link",

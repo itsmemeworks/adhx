@@ -15,6 +15,7 @@ import com.adhx.share.ui.Copy
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -369,7 +370,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             return@flow
         }
         emit(SearchUi(query = q, searched = q, loading = true, scope = sc))
-        val ui = when (val result = AdhxApi(connection).search(q, scope = sc)) {
+        val first = AdhxApi(connection).search(q, scope = sc, quick = true)
+        if (!connection.sameCredential(store.current())) return@flow
+        val ui = when (val result = first) {
             is ApiResult.Ok -> SearchUi(
                 scope = sc,
                 query = q,
@@ -387,6 +390,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             ApiResult.Offline -> SearchUi(query = q, searched = q, error = OFFLINE, scope = sc)
         }
         emit(ui)
+        if (first is ApiResult.Ok && first.value.canRefine) {
+            delay(450)
+            if (searchMore.value != null || query.value.trim() != q || searchScope.value != sc) return@flow
+            val final = AdhxApi(connection).search(q, scope = sc)
+            if (final is ApiResult.Ok && query.value.trim() == q && searchScope.value == sc &&
+                connection.sameCredential(store.current()) && searchMore.value == null) {
+                emit(ui.copy(items = final.value.items, total = final.value.total, understood = final.value.understood,
+                    close = final.value.close, nextOffset = final.value.nextOffset))
+            }
+        }
     }
 
     /** A removed key sends the app back to Connect, which says why. */
@@ -397,7 +410,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
-        private const val DEBOUNCE_MS = 350L
+        private const val DEBOUNCE_MS = 100L
         private const val NEAR_END = 5
         const val OFFLINE = "Can’t reach your ADHX right now."
         private const val CANT_LOAD = "Your saves didn’t load. Try again."

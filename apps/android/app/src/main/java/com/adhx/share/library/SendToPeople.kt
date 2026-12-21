@@ -53,6 +53,9 @@ import com.adhx.share.ui.Copy
 import com.adhx.share.ui.Glyphs
 import com.adhx.share.ui.Spinner
 import com.adhx.share.ui.SquircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import kotlinx.coroutines.launch
 
 /** Where each face in the row stands: whether they have it, whether it's gone to them, whether it's going. */
@@ -61,6 +64,7 @@ internal data class SendRow(
     val people: List<SendPerson> = emptyList(),
     val sending: String? = null,
     val problem: String? = null,
+    val privateSend: Boolean = false,
 ) {
     /** "Jo already has it." for the ones who have it (and weren't sent it by you). */
     val alreadyLine: String? get() = Copy.alreadyHave(people.filter { it.has && !it.sent }.map { it.label })
@@ -73,10 +77,11 @@ internal data class SendRow(
         val skipped = result.skipped.associate { it.username to it.reason }
         return copy(
             sending = null,
-            problem = null,
+            problem = if (result.skipped.any { it.reason == "unknown" }) Copy.SEND_FAILED else null,
             people = people.map { p ->
                 when {
-                    p.username in result.sent -> p.copy(sent = true)
+                    p.username in result.sent && p.direct -> p.copy(sent = false, direct = false)
+                    p.username in result.sent -> p.copy(sent = true, direct = privateSend)
                     skipped[p.username] == "has" -> p.copy(has = true)
                     skipped[p.username] == "sent" -> p.copy(sent = true)
                     else -> p
@@ -86,7 +91,8 @@ internal data class SendRow(
     }
 
     companion object {
-        fun of(targets: SendTargets) = SendRow(sendable = targets.sendable, people = if (targets.sendable) targets.people else emptyList())
+        fun of(targets: SendTargets) = SendRow(sendable = targets.sendable,
+            people = if (targets.sendable) targets.people else emptyList(), privateSend = targets.privateSend)
     }
 }
 
@@ -102,6 +108,9 @@ fun SendToPeople(post: PhonePost, server: String, onShown: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var row by remember(post.key) { mutableStateOf<SendRow?>(null) }
+    var selected by remember(post.key) { mutableStateOf<SendPerson?>(null) }
+    var message by remember(post.key) { mutableStateOf("") }
+    if (post.directOnly) return
 
     LaunchedEffect(post.key) {
         val connection = ConnectionStore.get(context).current() ?: return@LaunchedEffect
@@ -117,11 +126,16 @@ fun SendToPeople(post: PhonePost, server: String, onShown: () -> Unit = {}) {
     if (!now.shown) return
 
     val send: (SendPerson) -> Unit = send@{ person ->
-        if (person.has || person.sent || now.sending != null) return@send
+        if (((person.has || person.sent) && !person.direct) || now.sending != null) return@send
         val connection = ConnectionStore.get(context).current() ?: return@send
+        val text = message.takeUnless { person.direct }
+        selected = null
+        message = ""
         row = now.copy(sending = person.username, problem = null)
         scope.launch {
-            val result = AdhxApi(connection).sendTo(post.platform, post.id, listOf(person.username))
+            val result = AdhxApi(connection).sendTo(post.platform, post.id, listOf(person.username),
+                note = text, direct = now.privateSend || person.direct, revoke = person.direct)
+            if (!connection.sameCredential(ConnectionStore.get(context).current())) return@launch
             val current = row ?: return@launch
             row = when (result) {
                 is ApiResult.Ok -> current.after(result.value)
@@ -131,8 +145,29 @@ fun SendToPeople(post: PhonePost, server: String, onShown: () -> Unit = {}) {
         }
     }
 
+    val choose: (SendPerson) -> Unit = { if (now.sending == null) { message = ""; selected = it } }
+    selected?.let { person ->
+        AlertDialog(onDismissRequest = { selected = null }, containerColor = AdhxColors.Surface,
+            title = { Text(if (person.direct) "Remove private access?" else "Send to @${person.username}?", color = AdhxColors.Ink) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(when {
+                        person.direct -> "Remove this delivery for @${person.username}. Copies already saved won’t change."
+                        now.privateSend -> "Only this friend gets the post and message. Your note stays private."
+                        else -> "Only this friend gets the message. The original stays shared."
+                    }, color = AdhxColors.InkSoft)
+                    if (!person.direct) OutlinedTextField(message, { message = it.take(140) },
+                        label = { Text("Private message (optional)") }, singleLine = true)
+                }
+            },
+            confirmButton = { TextButton(onClick = { send(person) }) {
+                Text(if (person.direct) "Remove" else "Send", color = AdhxColors.Accent)
+            } },
+            dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancel", color = AdhxColors.Ink) } })
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(Copy.STRAIGHT_TO_PEOPLE, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.7.sp, color = AdhxColors.InkFaint)
+        Text(if (now.privateSend) "SEND PRIVATELY" else Copy.STRAIGHT_TO_PEOPLE, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.7.sp, color = AdhxColors.InkFaint)
+        if (now.people.any { it.direct }) Text("Tap a private send with a tick to remove access.", color = AdhxColors.InkSoft, fontSize = 13.sp)
         if (!now.sendable) {
             Text(Copy.SEND_PRIVATE, fontSize = 14.sp, lineHeight = 20.sp, color = AdhxColors.InkSoft)
             return@Column
@@ -141,14 +176,14 @@ fun SendToPeople(post: PhonePost, server: String, onShown: () -> Unit = {}) {
         // Four faces and the line fit across, as on the board; more scroll, with the line under them.
         if (now.people.size <= FACES_ACROSS) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                now.people.forEach { SendFace(it, server, sending = now.sending == it.username) { send(it) } }
+                now.people.forEach { SendFace(it, server, sending = now.sending == it.username) { choose(it) } }
                 if (already != null) {
                     Text(already, fontSize = 12.sp, lineHeight = 17.sp, color = AdhxColors.InkFaint, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
                 }
             }
         } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                now.people.forEach { SendFace(it, server, sending = now.sending == it.username) { send(it) } }
+                now.people.forEach { SendFace(it, server, sending = now.sending == it.username) { choose(it) } }
             }
             if (already != null) Text(already, fontSize = 12.sp, lineHeight = 17.sp, color = AdhxColors.InkFaint)
         }
@@ -161,14 +196,14 @@ private const val FACES_ACROSS = 4
 /** One person: their 52dp face and name. Dimmed when they have it; a tick once it's gone to them. */
 @Composable
 private fun SendFace(person: SendPerson, server: String, sending: Boolean, onClick: () -> Unit) {
-    val enabled = !person.has && !person.sent && !sending
+    val enabled = (person.direct || (!person.has && !person.sent)) && !sending
     Column(
         Modifier
             .width(56.dp)
             .clip(SquircleShape(14.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
-                contentDescription = Copy.sendTo(person.label, person.has, person.sent)
+                contentDescription = if (person.direct) "Remove private access for ${person.label}" else Copy.sendTo(person.label, person.has, person.sent)
                 role = Role.Button
                 if (!enabled) disabled()
             },

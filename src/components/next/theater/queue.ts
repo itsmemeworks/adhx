@@ -121,6 +121,7 @@ export function feedUrl(
   cursor?: string | null,
   limit = 20,
   types?: readonly FeedKind[] | null,
+  query?: string,
 ): string {
   const params = new URLSearchParams({
     mode: mode === 'new' ? 'lineup' : mode,
@@ -128,6 +129,7 @@ export function feedUrl(
   })
   if (types?.length) params.set('types', types.join(','))
   if (cursor) params.set('cursor', cursor)
+  if (mode === 'sent' && query?.trim()) params.set('q', query.trim())
   return `/api/feed/blend?${params}`
 }
 

@@ -490,9 +490,9 @@ function Features() {
         title="Ana and Ben saved this."
         short={
           <p className="m-0">
-            <span>Every post wears the faces of whoever kept it. Shared by default; flip </span>
-            <strong className="font-extrabold text-nx-cream">Just for me</strong>
-            <span> to keep one to yourself.</span>
+            <span>Keep it for yourself, send it to </span>
+            <strong className="font-extrabold text-nx-cream">One friend</strong>
+            <span> or share it with everyone here.</span>
           </p>
         }
         mock={
@@ -507,12 +507,12 @@ function Features() {
         }
       >
         <p className="m-0">
-          <span>
-            Every post wears the faces of whoever kept it, so you know who to thank. Saves go to
-            your people by default. Flip{' '}
-          </span>
+          <span>See who shared a favourite. Keep your own find private with </span>
           <strong className="font-extrabold text-nx-cream">Just for me</strong>
-          <span> and it stays out of everyone else’s feed, channels and search.</span>
+          <span>
+            , send it to one friend with a message or share it with the whole group. A private
+            message stays between the two of you.
+          </span>
         </p>
       </Feature>
 
@@ -541,10 +541,9 @@ function Features() {
         dark
       >
         <p className="m-0">
-          Home plays the moment you open it: what your people saved since you last looked, then
-          everything else you haven’t seen, newest first, then For you, more like what you keep.
-          Every post says why it’s next; Up next shows the whole lineup. Videos and photos by
-          default, text and articles when you want them. No guessing, no endless scroll.
+          Pick three videos to welcome a friend. Home plays those first, then what’s new. Find a
+          video again in Sent to me by the words your friend wrote. Short on time? Weekly highlights
+          picks up to seven posts your people shared in the last seven days.
         </p>
         <p className="m-0">
           Just want the latest? Switch Home to Everyone, Friends or Mine: the newest saves first,

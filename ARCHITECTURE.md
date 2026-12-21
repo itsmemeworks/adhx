@@ -57,8 +57,9 @@ Native iOS and Android apps put ADHX in the share sheet and play the same
 feed. An optional native Mac helper handles processing for a small NAS.
 
 The privacy rule is **named to friends, never to strangers**: members see who
-saved what (and their notes); signed-out visitors only ever see counts, and a
-Just for me save is never shown, counted or named to anyone else. See
+shared a post and what they wrote. Signed-out visitors see counts without
+names. A private save is visible only to its owner. A direct send grants
+that person access to the post and a separate message. See
 [Who sees what](#who-sees-what).
 
 The earlier X-first hosted product (the library grid, `TheaterShell`, Discover
@@ -139,6 +140,9 @@ Signed in, the primary navigation (`src/components/next/PrimaryNav.tsx`, and
 | **Channels**  | `/channels`               | From everyone (group channels), Your people (one per friend), Made for you, and your own tag channels.   |
 | **My saves**  | `/play?recent=1`          | Your own saves, newest first.                                                                            |
 | **Search**    | `/search`                 | Search by meaning across everyone's saves or yours: words, pictures, frames, speech and on-screen text.  |
+
+The Home menu and Channels link to **Sent to me** (`/play?feed=sent`) and
+**Weekly highlights** (`/play?feed=weekly`). They use the same player.
 
 Signed-in `/` redirects to New (`src/app/page.tsx`). Everything plays in one
 theater, `TheaterV2` at `/play`, whose queue comes from the query: `feed=`,
@@ -253,7 +257,11 @@ open of a preview autosaves it (`autosave-shared.ts`).
 
 A post counts as seen after 2 seconds on stage or a skip. Seen marks are
 batched through an account-scoped local outbox to `POST /api/views` (phones:
-`POST /api/app/seen`) and stored in `post_views`.
+`POST /api/app/seen`) and stored in `post_views`. The server records a
+private mark for a direct send, a private save or a post with no visible save.
+Clients also persist `privateView` in case a receipt arrives after withdrawal.
+Private marks still count for the member's feed. The viewer list and admin
+view counts exclude them.
 
 Watch counts are separate from seen: every player (the web theater's
 `useWatchCounts`, iOS `Playback`, Android `PlayerScreen`) counts plays,
@@ -284,7 +292,7 @@ flowchart LR
   V --> Score["Score: fresh 1, together 0.9, like 0.7, close 0.6, small jitter"]
   Score --> W["Weights: Show more x1.6, all savers Show less x0.4, seen x0.35, only yours x0.3"]
   W --> Var["Variety: at most 2 in a row per friend or topic, own posts at most 1 in 4"]
-  Var --> Lead["New: unseen sends first, newest send first"]
+  Var --> Lead["Ordered welcome clips, then unseen sends, newest first"]
   Lead --> Page["Page of up to 50 with why and whyReasons"]
   Page --> Seen["Seen after 2 s or a skip: post_views"]
   Seen -.->|"left out next time"| C
@@ -331,18 +339,55 @@ libraries use their historical view rows until a sitting is recorded.
 
 ## Sends
 
-"Send straight to your people" (`src/lib/sends/`, table `post_sends`):
-`GET|POST /api/posts/send` and `GET|POST /api/app/send`. The GET lists every
-other member with `has` (they have their own save of it) and `sent` (you
-already sent it). A post whose only save you can see is your own private one
-is not sendable ("Just for you. Share it first to send it."); someone else's
-private save is not found. Sends skip people who have it or were already sent
-it, accept an optional note cleaned like a save note, and are limited to 60 a
-minute.
+Web and phone share the same rules in `src/lib/sends/`. A row in
+`post_sends` identifies a sender, recipient, platform and post. The sender's
+bookmark and its note are separate. The send sheet reports shared savers
+only. Older clients never get a sendable private-only post.
 
-In New, unseen sends from approved, non-banned senders lead (newest first)
-with the reason "Pete sent you this" and the sender's note on their face,
-until the recipient sees the post; `markSeen` sets `post_sends.seen_at`.
+```mermaid
+flowchart TD
+  Pick{"Save audience"} -->|Just for me| Mine["Private bookmark"]
+  Pick -->|One friend| Own["Private bookmark + recipient ID"]
+  Pick -->|Everyone| Shared["Shared bookmark and optional note"]
+  Own --> Recheck{"Still allowed at completion?"}
+  Recheck -->|Yes| Direct["Private send + optional message"]
+  Recheck -->|No| Failed["Keep private and report delivery failure"]
+  Invite["Welcome selections"] --> Approve["Admission or approval"]
+  Approve --> Welcome["Recheck shared clips and store ordered sends"]
+  Direct --> Inbox["Recipient's New and Sent to me"]
+  Welcome --> Inbox
+  Shared --> Feed["Shared feeds and eligible weekly highlights"]
+  Inbox --> Seen["Seen or skipped"]
+  Seen --> History["Searchable in Sent to me while access lasts"]
+```
+
+- `GET /api/posts/send` or `/api/app/send` serves the member directory,
+  available welcome videos and per-post targets. Ordinary shared sends skip
+  existing shared savers. Private sends need an explicit choice, an owned
+  save and one approved recipient. Removing the send revokes its grant.
+- A one-person invite can carry up to three shared videos with messages.
+  Group approval can supply individual picks. Admission rechecks visibility,
+  moderation and availability in the join transaction. Pending invites never
+  display the selected posts. Welcome clips lead Home in the chosen order.
+- Only the recipient can use a delivery to load a private-only post.
+  `liveDelivery` rechecks the sender, source and moderation. `deliveredCopy`
+  identifies the exact source. The returned `directOnly` item omits the
+  sender's private metadata. File requests recheck permission after any wait.
+- `mode=sent` groups eligible deliveries by post, preserving each sender's
+  message and timestamp. `markSeen` removes priority in New and keeps
+  history searchable. `mode=weekly` selects up to seven distinct posts
+  shared by others over the last seven days, prioritising unseen items and
+  varying friends and topics. It runs on demand, without a scheduled job.
+- The existing web and phone SSE endpoints accept `scope=inbox`. After
+  commit the process wakes only the recipient, with an empty event. Clients
+  reconcile authenticated inbox IDs on connection, refresh and resume.
+  A recipient version counter invalidates seen deliveries after withdrawal.
+  This assumes one web process, as does live presence.
+- On a first feed page the request reuses its own ranking work. Cursor
+  requests recheck permissions. Quick search can return keyword matches
+  while meaning warms up. A settled query may refine the results. Players
+  can prepare one next shared video while the current one plays. They skip
+  private media and avoid speculative transfers on constrained connections.
 
 ## Right now: live moments
 
@@ -460,17 +505,18 @@ flowchart LR
   Save["A save"] --> Private{"Just for me?"}
   Private -->|"no"| Members["Members: post, saver name, face, note, time"]
   Private -->|"no"| Strangers["Signed-out visitors: post and a saver count"]
-  Private -->|"yes"| Owner["Owner only, plus has-it in the Send sheet and admin counts"]
+  Private -->|"yes"| Owner["Owner only, included in admin counts"]
   Send["A send"] --> Pair["Sender and recipient only"]
-  Personal["Views, weights, bells, alerts, archive"] --> Self["That account only"]
-  Files["Kept files at /api/files"] --> Anyone["Anyone who can reach the server, moderated posts excepted"]
+  Personal["Private views, weights, bells, alerts, archive"] --> Self["That account only"]
+  Files["Shared files"] --> Anyone["Anyone who can reach the server, moderated posts excepted"]
+  PrivateFiles["Private files"] --> Allowed["Owner or current direct recipient"]
   Admin["Admins"] --> Counts["Counts, invites, join requests, held sign-in links, audit"]
 ```
 
 In words: a shared save shows members the post, who saved it, their face,
 note and time; signed-out visitors see the post and a count only. A Just for
 me save is for its owner alone. Sends are between sender and recipient.
-Views, weights, bells and archive belong to one account. Kept files of
+Shared posts can list viewers. Private views, weights, bells and archive belong to one account. Kept files of
 shared posts are reachable by anyone who can reach the server. Admins see
 counts, never lists of private saves.
 
@@ -478,7 +524,8 @@ The rule is **named to friends, never to strangers**
 ([`docs/specs/friends-feed.md`](docs/specs/friends-feed.md),
 [`PRIVACY.md`](PRIVACY.md)). Members see other people’s shared saves only.
 `bookmarks.is_private` marks a save **Just for me**. Only the owner can
-search for the save and play it. It writes no activity pulse. Making a save
+see the save itself. A direct send grants separate playback access to one
+person. The save writes no activity pulse. Making a save
 private also deletes the owner's earlier `save` pulse rows for it.
 
 - **One condition.** `visibleSave()` / `visibleSaveFilter` is the SQL for "a
@@ -512,8 +559,9 @@ Both native share sheets can acknowledge a link before their privacy choice is
 settled: `deferPublish: true` stages new saves privately, then
 `PATCH /api/app/save { id, private? }` durably confirms the current choice.
 Changes made while metadata is being fetched are read at completion, in the
-same transaction that publishes the save. Closing the extension waits for the
-intent request; interrupted acknowledgements are retried from Shared lately.
+same transaction that publishes the save. The iPhone persists the final
+choice before dismissal, gives the request a short head start and retries an
+interrupted acknowledgement from Shared lately.
 Android delivery belongs to durable WorkManager and resumes the same receipt.
 Both persist a monotonic intent version, so retrying an accepted request with a
 lost response cannot undo a newer intent or a later web privacy change.
@@ -527,10 +575,11 @@ another person's pending request; the admin can still approve or decline it.
 
 **Just for me reaches files too.** `src/lib/keep/file-access.ts` decides who
 may fetch `/api/files/{platform}/{id}/{slot}`: a shared post (or a quoted copy)
-is served to anyone; a post whose only saves are Just for me only to an owner
+is served to anyone. A post with only private saves requires an owner
+or a current direct recipient
 (session, phone key, or an HMAC file token, which `toPhonePost` and Shared
-lately add to the owner's own URLs because phone video players can't send
-headers; it names the requesting phone key and expires in 24 hours, so
+lately add to authorised media URLs because phone players can't always send
+headers. The token names the requesting key and expires in 24 hours, so
 removing the phone revokes it), with `private, no-store`. Access is checked
 again after any wait (a download, a poster, a tile's resize), just before the
 bytes go out. Anyone else gets the answer for an
@@ -1322,8 +1371,8 @@ controls and include restart and database-health settings. The deployment guide
 covers permissions, private access, resource sizing and consistent backups.
 Kept-file URLs of shared posts and shared previews are intentionally
 unauthenticated; source post IDs are predictable, so network privacy must be
-selected by the operator. Files of Just for me-only posts are owner-only (see
-Who sees what).
+selected by the operator. Files of private-only posts require ownership
+or an active direct send (see Who sees what).
 
 ## Friends-feed reliability
 

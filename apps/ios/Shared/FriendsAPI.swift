@@ -174,6 +174,7 @@ enum FeedMode: String, CaseIterable {
     case friends
     /// Just yours.
     case mine
+    case sent, weekly
 }
 
 /// New's lineup (`mode=lineup`): always in this order, so opening the app is
@@ -240,7 +241,8 @@ struct FeedPage: Decodable {
 
     // Nil indicates a server without inbox reconciliation.
     let inbox: Set<String>?
-    private enum Keys: String, CodingKey { case items, nextCursor, caughtUp, hidden, nothingYet, sections, inbox }
+    let inboxVersion: Int?
+    private enum Keys: String, CodingKey { case items, nextCursor, caughtUp, hidden, nothingYet, sections, inbox, inboxVersion }
 
     init(items: [PhonePost], nextCursor: String?, caughtUp: Bool, hidden: [FeedType: Int] = [:],
          nothingYet: Bool = false, sections: [LineupSection: Int]? = nil) {
@@ -251,6 +253,7 @@ struct FeedPage: Decodable {
         self.nothingYet = nothingYet
         self.sections = sections
         self.inbox = nil
+        self.inboxVersion = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -260,6 +263,7 @@ struct FeedPage: Decodable {
         caughtUp = c.loose(Bool.self, .caughtUp) ?? (nextCursor == nil)
         nothingYet = c.loose(Bool.self, .nothingYet) ?? false
         inbox = c.loose(Set<String>.self, .inbox)
+        inboxVersion = c.loose(Int.self, .inboxVersion)
         var hidden: [FeedType: Int] = [:]
         for (key, value) in c.loose([String: Int].self, .hidden) ?? [:] {
             if let type = FeedType(rawValue: key), value > 0 { hidden[type] = value }
@@ -767,19 +771,20 @@ extension ADHXClient {
     /// The friends feed, a page at a time.
     /// `lineup`: New in its three parts (`mode=lineup`) instead of the blend.
     func feed(mode: FeedMode, cursor: String?, types: Set<FeedType> = FeedType.standard,
-              lineup: Bool = false) async throws -> FeedPage {
+              lineup: Bool = false, sentQuery: String = "") async throws -> FeedPage {
         let name = lineup && mode == .new ? "lineup" : mode.rawValue
         var query = [URLQueryItem(name: "mode", value: name),
-                     URLQueryItem(name: "types", value: FeedType.query(types))]
+                     URLQueryItem(name: "types", value: FeedType.query(mode == .sent ? Set(FeedType.allCases) : types))]
+        if mode == .sent, !sentQuery.isEmpty { query.append(URLQueryItem(name: "q", value: sentQuery)) }
         if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
         if cursor == nil { query.append(URLQueryItem(name: "withInbox", value: "1")) }
         return try await send("GET", "/api/app/feed", query: query)
     }
 
-    func inboxDeliveries() async throws -> Set<String> {
-        struct Snapshot: Decodable { let inbox: Set<String> }
+    func inboxDeliveries() async throws -> (deliveries: Set<String>, version: Int?) {
+        struct Snapshot: Decodable { let inbox: Set<String>; let inboxVersion: Int? }
         let result: Snapshot = try await send("GET", "/api/app/feed", query: [URLQueryItem(name: "inbox", value: "1")])
-        return result.inbox
+        return (result.inbox, result.inboxVersion)
     }
 
     /// Your saved feed filter (nil: none saved, or empty).
@@ -799,7 +804,12 @@ extension ADHXClient {
         // `-adhxDryRun YES`: look around a shared test server without changing it.
         if UserDefaults.standard.bool(forKey: "adhxDryRun") { return }
         #endif
-        let body: [String: Any] = ["posts": posts.prefix(50).map { ["platform": $0.platform, "id": $0.id] }]
+        let body: [String: Any] = ["posts": posts.prefix(50).map { post -> [String: Any] in
+            var ref: [String: Any] = ["platform": post.platform, "id": post.id]
+            if post.privateView { ref["privateView"] = true }
+            if let sentThrough = post.sentThrough { ref["sentThrough"] = sentThrough }
+            return ref
+        }]
         let _: Nothing = try await send("POST", "/api/app/seen", body: body)
     }
 
@@ -883,18 +893,34 @@ extension ADHXClient {
 /// One of your people in the send sheet's "Or straight to your people" row.
 /// `has`: they already have a save of it they can see. `sent`: you've sent it
 /// to them already.
+struct WelcomeVideo: Decodable, Hashable, Identifiable {
+    let platform: String
+    let id: String
+    let author: String
+    let text: String
+    let poster: String
+    var note: String? = nil
+    var key: String { "\(platform):\(id)" }
+    var pick: [String: String] {
+        var result = ["platform": platform, "id": id]
+        if let cleaned = Saver.clean(note) { result["note"] = cleaned }
+        return result
+    }
+}
+
 struct SendPerson: Decodable, Hashable, Identifiable {
     let username: String
     let name: String?
     let avatarUrl: String?
     var has: Bool
     var sent: Bool
+    var direct = false
 
     var id: String { username }
     var asSaver: Saver { Saver(username: username, name: name, avatarUrl: avatarUrl) }
     var displayName: String { asSaver.displayName }
 
-    private enum Keys: String, CodingKey { case username, name, avatarUrl, has, sent }
+    private enum Keys: String, CodingKey { case username, name, avatarUrl, has, sent, direct }
 
     init(username: String, name: String? = nil, avatarUrl: String? = nil, has: Bool = false, sent: Bool = false) {
         self.username = username
@@ -911,6 +937,7 @@ struct SendPerson: Decodable, Hashable, Identifiable {
         avatarUrl = c.loose(String.self, .avatarUrl)
         has = c.loose(Bool.self, .has) ?? false
         sent = c.loose(Bool.self, .sent) ?? false
+        direct = c.loose(Bool.self, .direct) ?? false
     }
 }
 
@@ -919,8 +946,9 @@ struct SendPerson: Decodable, Hashable, Identifiable {
 struct SendTargets: Decodable {
     let sendable: Bool
     let people: [SendPerson]
+    var privateSend = false
 
-    private enum Keys: String, CodingKey { case sendable, people }
+    private enum Keys: String, CodingKey { case sendable, people, privateSend }
 
     init(sendable: Bool, people: [SendPerson]) {
         self.sendable = sendable
@@ -931,6 +959,7 @@ struct SendTargets: Decodable {
         let c = try decoder.container(keyedBy: Keys.self)
         people = c.loose(Lossy<SendPerson>.self, .people)?.items ?? []
         sendable = c.loose(Bool.self, .sendable) ?? true
+        privateSend = c.loose(Bool.self, .privateSend) ?? false
     }
 
     /// "Jo already has it.", "Jo and Ben already have it.", nil when nobody does.
@@ -1115,12 +1144,40 @@ extension ADHXClient {
 
     func sendTargets(_ post: PostRef) async throws -> SendTargets {
         try await send("GET", "/api/app/send", query: [URLQueryItem(name: "platform", value: post.platform),
+                                                        URLQueryItem(name: "direct", value: "1"),
                                                         URLQueryItem(name: "id", value: post.id)])
     }
 
+    func recipients() async throws -> [SendPerson] {
+        struct Answer: Decodable { let direct: Bool; let people: [SendPerson] }
+        let result: Answer = try await send("GET", "/api/app/send", query: [URLQueryItem(name: "recipients", value: "1")])
+        return result.direct ? result.people : []
+    }
+
+    func welcomeVideos(_ query: String) async throws -> [WelcomeVideo] {
+        struct Answer: Decodable { let picks: [WelcomeVideo] }
+        let answer: Answer = try await send("GET", "/api/app/send", query: [
+            URLQueryItem(name: "picker", value: "1"), URLQueryItem(name: "q", value: String(query.prefix(120)))
+        ])
+        return answer.picks
+    }
+
+    func keepPost(_ post: PostRef, private isPrivate: Bool, to: String? = nil, message: String? = nil) async throws -> Bool {
+        struct Answer: Decodable { let saved: Bool; let sent: Bool }
+        var body: [String: Any] = ["keep": true, "platform": post.platform, "id": post.id, "private": isPrivate || to != nil]
+        if let to {
+            body["to"] = to
+            if let text = Saver.clean(message) { body["message"] = text }
+        }
+        let result: Answer = try await send("POST", "/api/app/send", body: body)
+        return result.saved && (to == nil || result.sent)
+    }
+
     /// Sends a post straight to some of your people (`POST /api/app/send`).
-    func sendPost(_ post: PostRef, to people: [String], note: String? = nil) async throws -> SendResult {
+    func sendPost(_ post: PostRef, to people: [String], note: String? = nil,
+                  direct: Bool = false, revoke: Bool = false) async throws -> SendResult {
         var body: [String: Any] = ["platform": post.platform, "id": post.id, "to": people]
+        if direct { body["direct"] = true; body["revoke"] = revoke }
         if let note = Saver.clean(note) { body["note"] = note }
         return try await send("POST", "/api/app/send", body: body)
     }

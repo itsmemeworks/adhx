@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { KeyRound, LogOut, RefreshCw, Settings, UserPlus } from 'lucide-react'
+import { CalendarDays, Inbox, KeyRound, LogOut, RefreshCw, Settings, UserPlus } from 'lucide-react'
 import { SIGN_IN_LINKS_HREF } from '@/lib/next-ui/routes'
 import { useAuthMe, type AuthMe } from '@/components/auth/useAuthMe'
 import { cn } from '@/lib/utils'
@@ -219,6 +219,26 @@ export function AccountMenu({
               <span>{me.xConnected ? 'Sync X bookmarks' : 'Connect X'}</span>
             </Link>
           )}
+          <Link
+            role="menuitem"
+            href="/play?feed=sent"
+            prefetch={false}
+            className={ROW}
+            onClick={() => setOpen(false)}
+          >
+            <Inbox aria-hidden className="h-4 w-4" />
+            <span>Sent to me</span>
+          </Link>
+          <Link
+            role="menuitem"
+            href="/play?feed=weekly"
+            prefetch={false}
+            className={ROW}
+            onClick={() => setOpen(false)}
+          >
+            <CalendarDays aria-hidden className="h-4 w-4" />
+            <span>Weekly highlights</span>
+          </Link>
           <Link role="menuitem" href="/settings" className={ROW} onClick={() => setOpen(false)}>
             <Settings aria-hidden className="h-4 w-4" />
             <span>Settings</span>

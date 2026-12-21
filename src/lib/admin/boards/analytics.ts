@@ -82,7 +82,7 @@ export function analyticsBoard(range: AdminRange, now = Date.now()): AnalyticsBo
   const links = Math.max(0, (ev.get('post.share') ?? 0) - (ev.get('post.send:share') ?? 0))
 
   const sends = one(sql`
-    SELECT COUNT(*) AS n FROM post_sends WHERE ${sinceClause(sql`created_at`, since)}`)
+    SELECT COUNT(*) AS n FROM post_sends WHERE direct=0 AND ${sinceClause(sql`created_at`, since)}`)
   const saveRows = db.all<{ source: string | null; n: number }>(sql`
     SELECT source, COUNT(*) AS n FROM bookmarks
     WHERE COALESCE(source, '') != 'quoted' AND ${sinceClause(sql`processed_at`, since)}
@@ -105,7 +105,9 @@ export function analyticsBoard(range: AdminRange, now = Date.now()): AnalyticsBo
   const sendDays = perDay(
     days,
     db
-      .all<{ at: string }>(sql`SELECT created_at AS at FROM post_sends WHERE created_at >= ${from}`)
+      .all<{ at: string }>(
+        sql`SELECT created_at AS at FROM post_sends WHERE direct=0 AND created_at >= ${from}`,
+      )
       .map((r) => r.at),
   )
 
@@ -141,7 +143,7 @@ export function analyticsBoard(range: AdminRange, now = Date.now()): AnalyticsBo
     SELECT COUNT(*) AS n FROM (SELECT DISTINCT b.platform, b.id FROM bookmarks b
       WHERE COALESCE(b.source, '') != 'quoted' AND ${sinceClause(sql`b.processed_at`, since)}
         AND (EXISTS (SELECT 1 FROM post_views v WHERE v.platform = b.platform AND v.post_id = b.id
-               AND v.user_id != b.user_id)
+               AND v.user_id != b.user_id AND v.is_private = 0)
           OR EXISTS (SELECT 1 FROM analytics_events e WHERE e.name = 'post.play'
                AND e.platform = b.platform AND e.bookmark_id = b.id)))`)
   const reacted = one(sql`
@@ -150,7 +152,7 @@ export function analyticsBoard(range: AdminRange, now = Date.now()): AnalyticsBo
   const sent = one(sql`
     SELECT COUNT(*) AS n FROM (SELECT DISTINCT b.platform, b.id FROM bookmarks b
       WHERE COALESCE(b.source, '') != 'quoted' AND ${sinceClause(sql`b.processed_at`, since)}
-        AND EXISTS (SELECT 1 FROM post_sends s WHERE s.platform = b.platform AND s.post_id = b.id))`)
+        AND EXISTS (SELECT 1 FROM post_sends s WHERE s.direct=0 AND s.platform = b.platform AND s.post_id = b.id))`)
 
   const sources = saveRows
     .map((r) => {

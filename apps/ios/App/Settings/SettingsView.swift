@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var inviting = false
     @State private var confirmRemove = false
     @State private var declining: JoinRequest?
+    @State private var picks: [String: [WelcomeVideo]] = [:]
     @State private var filtering = false
     @State private var justForMe = Prefs.justForMeByDefault
     @State private var soundOn = Prefs.soundOn
@@ -232,9 +233,14 @@ struct SettingsView: View {
                 }
             }
             .accessibilityElement(children: .combine)
+            WelcomePicker(picks: Binding(get: { picks[request.id] ?? [] }, set: { picks[request.id] = $0 }))
+                .disabled(busy)
             HStack(spacing: 8) {
                 Button {
-                    Task { await settings.answer(request, .approve) }
+                    Task {
+                        await settings.answer(request, .approve, picks: picks[request.id] ?? [])
+                        if settings.answerError == nil { picks[request.id] = nil }
+                    }
                 } label: {
                     HStack(spacing: 8) {
                         if busy { ProgressView().tint(.black) }

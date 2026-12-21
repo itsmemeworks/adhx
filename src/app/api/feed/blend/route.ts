@@ -3,6 +3,7 @@ import { withAuth } from '@/lib/api/with-auth'
 import { handleRouteError } from '@/lib/api/response'
 import { parseBlendQuery } from '@/lib/feed/blend'
 import { blendPage } from '@/lib/feed/blend-db'
+import { inboxSnapshot } from '@/lib/sends/sends'
 import { checkRateLimit } from '@/lib/rate-limit'
 
 // A first page computes a snapshot; later pages read it.
@@ -37,12 +38,20 @@ export const GET = withAuth(async (request: NextRequest, userId) => {
     )
   }
   try {
+    const params = request.nextUrl.searchParams
+    if (params.get('inbox') === '1')
+      return NextResponse.json(inboxSnapshot(userId), { headers: { 'Cache-Control': 'no-store' } })
+    const inbox =
+      !query.cursor && params.get('withInbox') === '1' ? inboxSnapshot(userId) : undefined
     const page = await blendPage(userId, query.mode, {
       limit: query.limit,
       cursor: query.cursor,
       types: query.types,
+      query: query.mode === 'sent' ? (params.get('q') ?? undefined) : undefined,
     })
-    return NextResponse.json(page, { headers: { 'Cache-Control': 'no-store' } })
+    return NextResponse.json(inbox ? { ...page, ...inbox } : page, {
+      headers: { 'Cache-Control': 'no-store' },
+    })
   } catch (error) {
     return handleRouteError(error, {
       endpoint: '/api/feed/blend',

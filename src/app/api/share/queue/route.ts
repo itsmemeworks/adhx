@@ -6,6 +6,8 @@ import { checkRateLimit } from '@/lib/rate-limit'
 import { enqueueSave, queuedSave, QueuedSaveConflict } from '@/lib/app/save-queue'
 import { appPost, savedPost } from '@/lib/app/phone-app'
 import { incomingPost } from '@/lib/utils/incoming-share'
+import { cleanNote } from '@/lib/people/note-text'
+import { recipientFor } from '@/lib/sends/access'
 
 const headers = { 'Cache-Control': 'private, no-store' }
 const problem = (status: number, error: string) => NextResponse.json({ error }, { status, headers })
@@ -15,15 +17,19 @@ export const POST = withAuth(async (request, userId) => {
   if (demoMode() || !isSameOriginPost(request) || request.headers.has('authorization'))
     return problem(403, 'Open this page in the browser where you joined.')
   const form = await readSmallForm(request, 16384)
-  if (!form || form.size !== 4 || form.get('account') !== userId)
+  if (!form || form.size !== (form.has('message') ? 5 : 4) || form.get('account') !== userId)
     return problem(403, 'Your account changed. Share the post again.')
   const id = form.get('requestId') ?? ''
   const post = incomingPost(form.get('url') ?? '')
   const audience = form.get('audience')
+  const recipientId = audience?.startsWith('direct:')
+    ? recipientFor(userId, audience.slice(7))
+    : null
   if (
     !/^[a-zA-Z0-9_-]{21}$/.test(id) ||
     !post ||
-    (audience !== 'private' && audience !== 'friends')
+    (audience !== 'private' && audience !== 'friends' && !recipientId) ||
+    (!recipientId && form.has('message'))
   )
     return problem(422, 'Share a link to a single supported post.')
   if (checkRateLimit('share-target:' + userId, { windowMs: 60000, max: 60 }).limited)
@@ -31,7 +37,10 @@ export const POST = withAuth(async (request, userId) => {
   try {
     // The first acknowledgement owns the intent. A retry never edits privacy.
     const receipt = enqueueSave(userId, post.url, undefined, {
-      private: audience === 'private',
+      private: audience !== 'friends',
+      ...(recipientId
+        ? { delivery: { recipientId, message: cleanNote(form.get('message') ?? '') } }
+        : {}),
       requestId: id,
     })
     return NextResponse.json({ id: receipt.id, state: receipt.state }, { status: 202, headers })
@@ -51,7 +60,18 @@ export const GET = withAuth(async (request, userId) => {
     const row = savedPost(userId, platform, postId)
     if (!row) return problem(404, 'This post is no longer saved.')
     const post = appPost(row, alreadySaved)
-    return NextResponse.json({ state, path: post.openPath, private: post.isPrivate }, { headers })
+    return NextResponse.json(
+      {
+        state,
+        path: post.openPath,
+        private: post.isPrivate,
+        platform,
+        postId,
+        alreadySaved,
+        author: row.author,
+      },
+      { headers },
+    )
   }
   return NextResponse.json({ state, error: state === 'failed' ? receipt.error : null }, { headers })
 })
