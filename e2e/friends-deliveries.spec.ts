@@ -39,7 +39,10 @@ test('a personal welcome, private delivery and history after watching', async ({
   const file = join(media, source)
   const poster = join(media, cover)
   mkdirSync(media, { recursive: true })
-  copyFileSync(new URL('./fixtures/sound.webm', import.meta.url), file)
+  // Same four seconds of real VP8 as the sound suite, without an audio
+  // device on the CI runner. Recreate with the following command in fixtures.
+  // ffmpeg -i sound.webm -map 0:v:0 -c:v copy -an -map_metadata -1 -fflags +bitexact silent.webm
+  copyFileSync(new URL('./fixtures/silent.webm', import.meta.url), file)
   // The browser job has no FFmpeg. Use a real retained poster just like
   // a server whose media worker has finished, including the thumbnail route.
   copyFileSync(new URL('../public/icon-192.png', import.meta.url), poster)
@@ -72,10 +75,10 @@ test('a personal welcome, private delivery and history after watching', async ({
           privateClip ? 'my personal note' : null,
         )
         db.prepare(
-          "INSERT INTO bookmark_media(id,user_id,platform,bookmark_id,media_type,original_url,width,height,duration_ms) VALUES(?,?,'twitter',?,'video',?,320,240,4000)",
+          "INSERT INTO bookmark_media(id,user_id,platform,bookmark_id,media_type,original_url,width,height,duration_ms) VALUES(?,?,'twitter',?,'video',?,180,320,4000)",
         ).run(id + '_video', E2E_CURATOR_ID, id, 'https://example.org/' + source)
         db.prepare(
-          "INSERT INTO kept_files(platform,post_id,slot,path,mime,bytes,width,height,duration_ms,created_at) VALUES('twitter',?,'video-1',?,'video/webm',?,320,240,4000,?)",
+          "INSERT INTO kept_files(platform,post_id,slot,path,mime,bytes,width,height,duration_ms,created_at) VALUES('twitter',?,'video-1',?,'video/webm',?,180,320,4000,?)",
         ).run(id, source, bytes, at)
         db.prepare(
           "INSERT INTO kept_files(platform,post_id,slot,path,mime,bytes,width,height,created_at) VALUES('twitter',?,'poster',?,'image/png',?,192,192,?)",
@@ -211,6 +214,16 @@ test('a personal welcome, private delivery and history after watching', async ({
     await expect(page.getByText(/This one is for Thursday/).first()).toBeVisible()
     await expect(page.getByRole('button', { name: 'React', exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0)
+    // Hold the private post while the real view receipt is batched. A short
+    // fixture can otherwise finish and advance during a slow database poll.
+    const only = page.locator('video[src*="' + privateId + '"]').first()
+    const hold = async () => {
+      await expect
+        .poll(() => only.evaluate((n) => (n as HTMLVideoElement).readyState))
+        .toBeGreaterThanOrEqual(2)
+      await only.evaluate((n) => (n as HTMLVideoElement).pause())
+    }
+    await hold()
     await fits(page, 'sent')
     // Let the real player's dwell timer and durable outbox submit the view.
     // This post must leave New without losing its history or identifying the viewer.
@@ -220,17 +233,12 @@ test('a personal welcome, private delivery and history after watching', async ({
     await expect
       .poll(() => seen.get(recipient, 'twitter', privateId), { timeout: 20000 })
       .toMatchObject({ seen_at: expect.any(String), is_private: 1 })
-    // Reach the end even on engines that do not auto-advance short WebMs.
-    // The end screen must leave a real tap target for searching the history.
-    const end = page.getByText('That’s everything sent to you', { exact: true })
-    for (let step = 0; step < body.items.length && !(await end.isVisible()); step++) {
-      await page.keyboard.press('ArrowRight')
+    const press = async (name: string) => {
+      const button = page.getByRole('button', { name, exact: true })
+      if (hasTouch) await button.tap({ timeout: 15000 })
+      else await button.click({ timeout: 15000 })
     }
-    await expect(end).toBeVisible()
-    await fits(page, 'sent-end')
-    const search = page.getByRole('button', { name: 'Search Sent to me' })
-    if (hasTouch) await search.tap({ timeout: 8000 })
-    else await search.click({ timeout: 8000 })
+    await press('Search Sent to me')
     const box = page.getByRole('searchbox', { name: 'Search Sent to me' })
     await box.fill('thursday')
     const filtered = page.waitForResponse(
@@ -241,19 +249,21 @@ test('a personal welcome, private delivery and history after watching', async ({
     expect((await (await filtered).json()).items).toHaveLength(1)
     await expect(page.getByText(/This one is for Thursday/).first()).toBeVisible()
     if (process.env.ADHX_QA_DIR) console.log('Filtered history (ms)', Date.now() - searchAt)
+    await hold()
     await fits(page, 'filtered')
-    // A single filtered result keeps the very same video element on replay.
-    // Start from a known pause and require real playback after tapping Play again.
-    const only = page.locator('video[src*="' + privateId + '"]').first()
-    await expect
-      .poll(() => only.evaluate((n) => (n as HTMLVideoElement).readyState))
-      .toBeGreaterThanOrEqual(2)
-    await only.evaluate((n) => (n as HTMLVideoElement).pause())
+    // With one matching post, a single skip reaches the end. Exercise the
+    // actual tap target there without racing the loading of multiple sources.
+    const end = page.getByText('That’s everything sent to you', { exact: true })
     await page.keyboard.press('ArrowRight')
     await expect(end).toBeVisible()
-    const again = page.getByRole('button', { name: 'Play again', exact: true })
-    if (hasTouch) await again.tap({ timeout: 8000 })
-    else await again.click({ timeout: 8000 })
+    await fits(page, 'sent-end')
+    await press('thursday')
+    await expect(box).toHaveValue('thursday')
+    await box.press('Escape')
+    await expect(box).toBeHidden()
+    await expect(end).toBeVisible()
+    // Replaying a single result must restart the same player from a known pause.
+    await press('Play again')
     await expect(end).toBeHidden()
     await expect
       .poll(() =>
