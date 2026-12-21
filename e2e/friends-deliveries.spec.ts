@@ -220,7 +220,17 @@ test('a personal welcome, private delivery and history after watching', async ({
     await expect
       .poll(() => seen.get(recipient, 'twitter', privateId), { timeout: 20000 })
       .toMatchObject({ seen_at: expect.any(String), is_private: 1 })
-    await page.getByRole('button', { name: 'Search Sent to me' }).click()
+    // Reach the end even on engines that do not auto-advance short WebMs.
+    // The end screen must leave a real tap target for searching the history.
+    const end = page.getByText('That’s everything sent to you', { exact: true })
+    for (let step = 0; step < body.items.length && !(await end.isVisible()); step++) {
+      await page.keyboard.press('ArrowRight')
+    }
+    await expect(end).toBeVisible()
+    await fits(page, 'sent-end')
+    const search = page.getByRole('button', { name: 'Search Sent to me' })
+    if (hasTouch) await search.tap({ timeout: 8000 })
+    else await search.click({ timeout: 8000 })
     const box = page.getByRole('searchbox', { name: 'Search Sent to me' })
     await box.fill('thursday')
     const filtered = page.waitForResponse(
@@ -232,6 +242,27 @@ test('a personal welcome, private delivery and history after watching', async ({
     await expect(page.getByText(/This one is for Thursday/).first()).toBeVisible()
     if (process.env.ADHX_QA_DIR) console.log('Filtered history (ms)', Date.now() - searchAt)
     await fits(page, 'filtered')
+    // A single filtered result keeps the very same video element on replay.
+    // Start from a known pause and require real playback after tapping Play again.
+    const only = page.locator('video[src*="' + privateId + '"]').first()
+    await expect
+      .poll(() => only.evaluate((n) => (n as HTMLVideoElement).readyState))
+      .toBeGreaterThanOrEqual(2)
+    await only.evaluate((n) => (n as HTMLVideoElement).pause())
+    await page.keyboard.press('ArrowRight')
+    await expect(end).toBeVisible()
+    const again = page.getByRole('button', { name: 'Play again', exact: true })
+    if (hasTouch) await again.tap({ timeout: 8000 })
+    else await again.click({ timeout: 8000 })
+    await expect(end).toBeHidden()
+    await expect
+      .poll(() =>
+        only.evaluate((n) => {
+          const video = n as HTMLVideoElement
+          return !video.paused && video.currentTime > 0
+        }),
+      )
+      .toBe(true)
     const revoke = await admin.request.post('/api/posts/send', {
       data: { ...params, revoke: true },
     })

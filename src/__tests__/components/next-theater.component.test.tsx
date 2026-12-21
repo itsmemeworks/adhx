@@ -897,6 +897,46 @@ describe('TheaterV2', () => {
     ).toBe(true)
   })
 
+  it.each(['sent', 'weekly'] as const)(
+    'restarts a single %s clip and pauses it when skipping past the end',
+    async (feed) => {
+      const pause = vi.fn()
+      const seek = vi.fn()
+      const resume = vi.fn()
+      window.addEventListener('theater-pause', pause)
+      window.addEventListener('theater-seek', seek)
+      window.addEventListener('theater-resume', resume)
+      try {
+        fetchMock.mockImplementation(async (url: string) =>
+          Response.json(
+            url.startsWith('/api/feed/blend?mode=')
+              ? { items: [v1.post], total: 1, nextCursor: null }
+              : {},
+          ),
+        )
+        render(<TheaterV2 source={{ ...source, feed }} />)
+        await waitFor(() => expect(screen.getByTestId('stage')).toHaveTextContent('1'))
+        await act(async () => {})
+        fireEvent.keyDown(window, { key: 'ArrowRight' })
+        const again = await screen.findByRole('button', { name: 'Play again' })
+        expect(pause).toHaveBeenCalled()
+        if (feed === 'sent') {
+          const end = screen.getByRole('region', { name: 'That’s everything sent to you' })
+          expect(within(end).getByRole('button', { name: 'Search Sent to me' })).toBeVisible()
+          expect(screen.getAllByRole('button', { name: 'Search Sent to me' })).toHaveLength(1)
+        }
+        fireEvent.click(again)
+        expect(seek).toHaveBeenCalledWith(expect.objectContaining({ detail: { progress: 0 } }))
+        expect(resume).toHaveBeenCalled()
+        expect(screen.queryByRole('button', { name: 'Play again' })).toBeNull()
+      } finally {
+        window.removeEventListener('theater-pause', pause)
+        window.removeEventListener('theater-seek', seek)
+        window.removeEventListener('theater-resume', resume)
+      }
+    },
+  )
+
   it('plays the last post again when Repeat is switched on after it ran out', async () => {
     const resume = vi.fn()
     window.addEventListener('theater-resume', resume)

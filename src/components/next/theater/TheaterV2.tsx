@@ -1268,7 +1268,9 @@ export function TheaterV2({
         setCaughtUp(true)
         return
       }
-      if ((source.feed === 'weekly' || source.feed === 'sent') && repeat === 'off') {
+      if (finite && repeat === 'off') {
+        // A swipe can finish the list before the clip itself has stopped.
+        if (isVideo) stage.pause()
         markSeen(currentKeyRef.current)
         setEnded(true)
         return
@@ -1318,6 +1320,8 @@ export function TheaterV2({
     addWander,
     loadMoreFeed,
     markSeen,
+    finite,
+    isVideo,
   ])
 
   // A reaction can stay open beyond the end of a short clip. Resolve the
@@ -1421,10 +1425,26 @@ export function TheaterV2({
   const progress = isVideo ? video.progress : timed ? dwell.progress : reading ? articleProgress : 0
   const shownMuted = video.muted ?? muted
 
+  const replayQueue = useCallback(() => {
+    goTo(0)
+    // A single result keeps the same player and timer. No source change
+    // will rewind them. Resume inside the tap while activation is available.
+    if (index !== 0) return
+    if (isVideo) {
+      stage.seek(0)
+      stage.resume()
+    } else if (reading) {
+      articleSeek.current?.(0)
+    } else {
+      dwell.seek(0)
+    }
+  }, [goTo, index, isVideo, reading, dwell.seek])
+
   const togglePlay = useCallback(() => {
+    if (ended) return replayQueue()
     if (isVideo) return video.playing ? stage.pause() : stage.resume()
     setTimedPaused((p) => !p)
-  }, [isVideo, video.playing])
+  }, [ended, replayQueue, isVideo, video.playing])
 
   const toggleMute = useCallback(() => {
     const nextMuted = !shownMuted
@@ -2359,6 +2379,12 @@ export function TheaterV2({
         ? `${index + 1} of ${Math.max(feedTotal, items.length)}`
         : `${position.n} of ${position.of}`
   const cover = postCoverSrc(current.post)
+  const endText =
+    source.feed === 'weekly'
+      ? 'You’re caught up for the week'
+      : source.feed === 'sent'
+        ? 'That’s everything sent to you'
+        : `That’s all ${items.length}`
   const channelKind = source.groupChannel
     ? 'From everyone'
     : source.reacted
@@ -2840,7 +2866,7 @@ export function TheaterV2({
                     )}
                     {layout === 'list' && !source.recent && !source.shared && backChip}
                     {!wide && layout === 'panel' && !source.moment && backChip}
-                    {!wide && source.feed === 'sent' && historySearch}
+                    {!wide && !ended && historySearch}
                     {!wide && source.feed === 'weekly' && (
                       <span className="nx-plate rounded-full px-3 py-2 text-sm font-extrabold">
                         {'Weekly highlights · ' + countLine}
@@ -3223,15 +3249,22 @@ export function TheaterV2({
                     </div>
                   )}
                   {ended && (
-                    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/75 px-6 text-center">
-                      <span className="font-nx-serif text-[32px]">
-                        {source.feed === 'weekly'
-                          ? 'You’re caught up for the week'
-                          : source.feed === 'sent'
-                            ? 'That’s everything sent to you'
-                            : `That’s all ${items.length}`}
+                    <div
+                      role="region"
+                      aria-label={endText}
+                      data-theater-no-swipe
+                      className={cn(
+                        'absolute inset-0 z-20 flex flex-col items-center gap-4 overflow-y-auto bg-black/75 px-4 pb-5 text-center',
+                        wide ? 'pt-5' : 'pt-[max(68px,calc(env(safe-area-inset-top)+60px))]',
+                      )}
+                    >
+                      <span className="mt-auto shrink-0 font-nx-serif text-[32px] leading-tight">
+                        {endText}
                       </span>
-                      <div className="flex flex-wrap justify-center gap-2">
+                      {/* The end screen covers the phone's search chip. Keep one
+                          usable search control here. Desktop keeps its sidebar. */}
+                      {!wide && historySearch}
+                      <div className="mb-auto flex shrink-0 flex-wrap justify-center gap-2">
                         {finite || directOnly ? (
                           <Link
                             href={feedPlayHref('new')}
@@ -3254,7 +3287,7 @@ export function TheaterV2({
                         )}
                         <button
                           type="button"
-                          onClick={() => goTo(0)}
+                          onClick={replayQueue}
                           className="rounded-full border border-white/30 px-5 py-3 text-sm"
                         >
                           Play again
