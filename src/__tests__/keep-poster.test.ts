@@ -2,7 +2,7 @@ import { execFile } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { ffmpegPath } from '@/lib/media/ffmpeg'
 import { brightness, DARK_POSTER, posterFrame, posterTimes } from '@/lib/keep/poster'
 
@@ -10,6 +10,17 @@ import { brightness, DARK_POSTER, posterFrame, posterTimes } from '@/lib/keep/po
 describe('posterFrame', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adhx-poster-'))
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+  it('leaves playback available when the local decoder is missing', async () => {
+    vi.stubEnv('FFMPEG_PATH', path.join(dir, 'missing-decoder'))
+    try {
+      const poster = path.join(dir, 'no-decoder.jpg')
+      await expect(posterFrame(path.join(dir, 'skipped.webm'), 4000, poster)).resolves.toBeNull()
+      expect(fs.existsSync(poster)).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
 
   it('takes a still from a short clip, and gives up quietly on a broken file', async () => {
     const bin = await ffmpegPath()

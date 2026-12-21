@@ -124,7 +124,7 @@ export function WelcomeStrip({
             onClick={() => onPlay(n)}
             aria-label={'Play pick ' + (n + 1) + ' of ' + clips.length}
             aria-pressed={n === index}
-            className="relative h-11 min-w-0 flex-1 overflow-hidden rounded-[8px] bg-nx-plate opacity-75 aria-pressed:opacity-100 aria-pressed:ring-2 aria-pressed:ring-nx-accent"
+            className="relative h-11 min-w-0 flex-1 touch-manipulation overflow-hidden rounded-[8px] bg-nx-plate opacity-75 aria-pressed:opacity-100 aria-pressed:ring-2 aria-pressed:ring-nx-accent"
           >
             <NxImage
               src={postCoverSrc(clip.post)}
@@ -141,7 +141,7 @@ export function WelcomeStrip({
           type="button"
           disabled={saved || busy}
           onClick={onKeep}
-          className="ml-1 flex min-h-11 max-w-[42%] items-center gap-1 rounded-[10px] bg-nx-accent px-2 text-[13px] font-extrabold leading-tight text-black disabled:bg-white/10 disabled:text-nx-ink"
+          className="ml-1 flex min-h-11 max-w-[42%] touch-manipulation items-center gap-1 rounded-[10px] bg-nx-accent px-2 text-[13px] font-extrabold leading-tight text-black disabled:bg-white/10 disabled:text-nx-ink"
         >
           <Icon aria-hidden className="h-3.5 w-3.5 shrink-0" />
           <span>{saved ? 'Saved' : busy ? 'Saving…' : 'Save just for me'}</span>

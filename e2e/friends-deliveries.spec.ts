@@ -23,6 +23,7 @@ async function fits(page: Page, label: string) {
 test('a personal welcome, private delivery and history after watching', async ({
   browser,
   page,
+  hasTouch,
 }) => {
   test.setTimeout(150000)
   const db = new Database(E2E_DB_PATH, { fileMustExist: true })
@@ -33,12 +34,20 @@ test('a personal welcome, private delivery and history after watching', async ({
   const admin = await owner.newPage()
   const username = 'friend' + randomBytes(4).toString('hex')
   const source = 'delivery-' + username + '.webm'
+  const cover = 'delivery-' + username + '.png'
   const media = join(dirname(E2E_DB_PATH), 'media')
   const file = join(media, source)
+  const poster = join(media, cover)
   mkdirSync(media, { recursive: true })
   copyFileSync(new URL('./fixtures/sound.webm', import.meta.url), file)
+  // The browser job has no FFmpeg. Use a real retained poster just like
+  // a server whose media worker has finished, including the thumbnail route.
+  copyFileSync(new URL('../public/icon-192.png', import.meta.url), poster)
   const bytes = statSync(file).size
-  const ids = ['9510098271552101', '9510098271552102', '9510098271552103', '9510098271552104']
+  const posterBytes = statSync(poster).size
+  // Every run owns its rows even if a process dies during a previous run.
+  const prefix = String(Date.now()) + String(randomBytes(2).readUInt16BE()).padStart(5, '0')
+  const ids = [1, 2, 3, 4].map((n) => prefix + n)
   const role = (
     db.prepare('SELECT role FROM users WHERE id=?').get(E2E_CURATOR_ID) as { role: string }
   ).role
@@ -68,6 +77,9 @@ test('a personal welcome, private delivery and history after watching', async ({
         db.prepare(
           "INSERT INTO kept_files(platform,post_id,slot,path,mime,bytes,width,height,duration_ms,created_at) VALUES('twitter',?,'video-1',?,'video/webm',?,320,240,4000,?)",
         ).run(id, source, bytes, at)
+        db.prepare(
+          "INSERT INTO kept_files(platform,post_id,slot,path,mime,bytes,width,height,created_at) VALUES('twitter',?,'poster',?,'image/png',?,192,192,?)",
+        ).run(id, cover, posterBytes, at)
         db.prepare(
           "INSERT INTO keep_jobs(platform,post_id,status,bytes,updated_at) VALUES('twitter',?,'done',?,?)",
         ).run(id, bytes, at)
@@ -99,6 +111,9 @@ test('a personal welcome, private delivery and history after watching', async ({
     recipient = (await (await page.request.get('/api/auth/me')).json()).user.id
     const connected = page.waitForResponse((r) => r.url().includes('/api/feed/blend?inbox=1'))
     const lineup = page.waitForResponse((r) => r.url().includes('/api/feed/blend?mode=lineup'))
+    const startup: string[] = []
+    const onStartup = (r: { url(): string }) => startup.push(new URL(r.url()).pathname)
+    page.on('request', onStartup)
     const firstAt = Date.now()
     await enter.click()
     expect(
@@ -113,10 +128,25 @@ test('a personal welcome, private delivery and history after watching', async ({
       .poll(() => first.evaluate((n) => (n as HTMLVideoElement).readyState))
       .toBeGreaterThanOrEqual(2)
     if (process.env.ADHX_QA_DIR) console.log('First ready (ms)', Date.now() - firstAt)
+    page.off('request', onStartup)
+    // A client navigation can reuse the invitation's account check. A new
+    // document needs one, shared between the shell and the reading settings.
+    expect(startup.filter((p) => p === '/api/auth/me').length).toBeLessThanOrEqual(1)
+    expect(startup.filter((p) => ['/', '/channels', '/now', '/search'].includes(p))).toEqual([])
+    const uiFace = await page.evaluate(() => {
+      const body = getComputedStyle(document.body)
+      const firstFace = (value: string) => value.split(',')[0].trim().replace(/["']/g, '')
+      const ui = firstFace(body.getPropertyValue('--font-hanken-grotesk'))
+      return !!ui && firstFace(body.fontFamily) === ui
+    })
+    expect(uiFace).toBe(true)
     await first.evaluate((n) => (n as HTMLVideoElement).pause())
     await fits(page, 'welcome')
     const swipeAt = Date.now()
-    await page.getByRole('button', { name: 'Play pick 2 of 3' }).click()
+    const pick = page.getByRole('button', { name: 'Play pick 2 of 3' })
+    if (hasTouch) await pick.tap()
+    else await pick.click()
+    await expect(pick).toHaveAttribute('aria-pressed', 'true')
     await expect
       .poll(() =>
         page
@@ -126,12 +156,23 @@ test('a personal welcome, private delivery and history after watching', async ({
       )
       .toBeGreaterThanOrEqual(2)
     if (process.env.ADHX_QA_DIR) console.log('Second ready (ms)', Date.now() - swipeAt)
-    await expect(page.locator('video[src*="' + ids[0] + '"]').first()).toBeVisible()
-    const keep = page.waitForResponse(
-      (r) => r.url().endsWith('/api/posts/send') && r.request().method() === 'POST',
-    )
-    await page.getByRole('button', { name: 'Save just for me', exact: true }).click()
-    expect(await (await keep).json()).toMatchObject({ saved: true, private: true })
+    const second = page.locator('video[src*="' + ids[0] + '"]').first()
+    await expect(second).toBeVisible()
+    await second.evaluate((n) => (n as HTMLVideoElement).pause())
+    const save = page
+      .getByRole('region', { name: 'Your welcome' })
+      .getByRole('button', { name: 'Save just for me', exact: true })
+    await expect(save).toBeVisible()
+    await expect(save).toBeEnabled()
+    const [keep] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith('/api/posts/send') && r.request().method() === 'POST',
+        { timeout: 20000 },
+      ),
+      hasTouch ? save.tap() : save.click(),
+    ])
+    expect(keep.request().postDataJSON()).toMatchObject({ id: ids[0], keep: true, private: true })
+    expect(await keep.json()).toMatchObject({ saved: true, private: true })
     await expect(
       page.getByRole('region', { name: 'Your welcome' }).getByText('Saved', { exact: true }),
     ).toBeVisible()
@@ -222,7 +263,8 @@ test('a personal welcome, private delivery and history after watching', async ({
     const check = await admin.request.get('/api/feed/blend?mode=sent&q=friday')
     expect((await check.json()).items[0]?.id).toBe(ids[2])
   } finally {
-    await owner.close()
+    // Context teardown can fail after a browser crash. Clean the shared
+    // fixture database and restore the curator's role before awaiting it.
     db.transaction(() => {
       db.prepare('UPDATE users SET role=? WHERE id=?').run(role, E2E_CURATOR_ID)
       const guest =
@@ -257,5 +299,7 @@ test('a personal welcome, private delivery and history after watching', async ({
     })()
     db.close()
     unlinkSync(file)
+    unlinkSync(poster)
+    await owner.close()
   }
 })

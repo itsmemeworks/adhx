@@ -1,6 +1,14 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useCallback,
+  type ReactNode,
+} from 'react'
 import type { AvatarSource } from '@/lib/avatar/generated-avatar'
 import {
   readStoredSoundPreference,
@@ -56,35 +64,41 @@ const defaultPreferences: Preferences = {
 
 const PreferencesContext = createContext<PreferencesContextType | undefined>(undefined)
 
-export function PreferencesProvider({ children }: { children: ReactNode }) {
+export function PreferencesProvider({
+  children,
+  accountId,
+}: {
+  children: ReactNode
+  /** Verified by AppShell. Undefined while the two account scopes disagree. */
+  accountId: string | null | undefined
+}) {
   const [preferences, setPreferences] = useState<Preferences>(defaultPreferences)
   const [loading, setLoading] = useState(true)
+  const loadedFor = useRef<string | null | undefined>(undefined)
 
-  // Fetch preferences on mount (only if authenticated)
+  // Share AppShell's auth check. A delayed reply for a previous account
+  // must never change the current font or browser sound default.
   useEffect(() => {
+    if (accountId === undefined || accountId === loadedFor.current) return
+    const controller = new AbortController()
     async function fetchPreferences() {
       const localSoundOn = readStoredSoundPreference(
         localStorage,
         THEATER_SOUND_DEFAULT_STORAGE_KEY,
       )
       try {
-        // Check auth status first to avoid 401 on landing page. /api/auth/me
-        // (not the X-only /api/auth/twitter/status) so email-only accounts
-        // fetch their preferences too instead of being treated as signed out.
-        const authResponse = await fetch('/api/auth/me')
-        const authData = await authResponse.json()
-
-        if (!authData.authenticated) {
-          if (localSoundOn !== null) {
-            setPreferences((current) => ({ ...current, soundOn: localSoundOn }))
-          }
-          setLoading(false)
+        if (!accountId) {
+          setPreferences({ ...defaultPreferences, soundOn: localSoundOn ?? false })
           return
         }
 
-        const response = await fetch('/api/preferences')
+        const response = await fetch('/api/preferences', {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+        })
+        if (controller.signal.aborted) return
         if (response.ok) {
           const data = await response.json()
+          if (controller.signal.aborted) return
           const soundOn = data.soundOn === 'true'
           writeStoredSoundPreference(localStorage, THEATER_SOUND_DEFAULT_STORAGE_KEY, soundOn)
           setPreferences({
@@ -98,17 +112,22 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
           setPreferences((current) => ({ ...current, soundOn: localSoundOn }))
         }
       } catch (error) {
+        if (controller.signal.aborted) return
         console.error('Failed to fetch preferences:', error)
         if (localSoundOn !== null) {
           setPreferences((current) => ({ ...current, soundOn: localSoundOn }))
         }
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) {
+          loadedFor.current = accountId
+          setLoading(false)
+        }
       }
     }
 
-    fetchPreferences()
-  }, [])
+    void fetchPreferences()
+    return () => controller.abort()
+  }, [accountId])
 
   const updatePreference = useCallback(
     async <K extends keyof Preferences>(key: K, value: Preferences[K]) => {
@@ -129,6 +148,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       try {
         const response = await fetch('/api/preferences', {
           method: 'PATCH',
+          signal: AbortSignal.timeout(10_000),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ [key]: String(value) }),
         })

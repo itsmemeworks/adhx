@@ -144,11 +144,12 @@ export function AppShell({
   return (
     <AppAccountScopeContext.Provider value={accountScope}>
       <Fragment key={trustedScopeKeyRef.current}>
-        <PreferencesProvider>
+        <PreferencesProvider accountId={trusted ? clientAccountId : undefined}>
           <FontProvider>
             {/* Every page draws its own header (the new design's NxHeader). */}
             <div
               className="contents"
+              data-playback={pathname === '/play' ? '' : undefined}
               data-app-account-scope={scopeBlocked ? 'blocked' : 'trusted'}
               inert={scopeBlocked ? true : undefined}
               aria-busy={scopeBlocked || undefined}

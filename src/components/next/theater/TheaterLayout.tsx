@@ -602,6 +602,7 @@ export function PhoneTabs({
           <Link
             key={tab.id}
             href={tab.href}
+            prefetch={false}
             aria-current={on ? 'page' : undefined}
             className={cn(
               // Tighter under 380px so the header keeps its 16px edge on the smallest phones.
@@ -629,7 +630,12 @@ export function PhoneTabs({
 /** Gob, linking home: the phone header's first mark. */
 export function PhoneGob({ className }: { className?: string }) {
   return (
-    <Link href="/" aria-label="adhx home" className={cn('gob-host flex shrink-0', className)}>
+    <Link
+      href="/"
+      prefetch={false}
+      aria-label="adhx home"
+      className={cn('gob-host flex shrink-0', className)}
+    >
       <Gob size={34} />
     </Link>
   )
