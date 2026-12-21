@@ -10,7 +10,7 @@ import { captureException } from '@/lib/sentry'
 const LIMIT = { windowMs: 60_000, max: 60 }
 
 /**
- * GET /api/app/feed?mode=new|everyone|friends|mine|lineup&types=video,photo&cursor&limit
+ * GET /api/app/feed?mode=new|lineup|everyone|friends|mine|sent|weekly&types=video,photo&cursor&limit
  * — the blended feed for the phone: `{ items: PhonePost[], nextCursor,
  * caughtUp, nothingYet, total, types, waiting, hidden }`. `types` (video, photo, text,
  * article; audio plays with video) defaults to the stored choice
@@ -19,6 +19,7 @@ const LIMIT = { windowMs: 60_000, max: 60 }
  * `POST /api/app/seen`. `hidden` is `waiting` again under the name the
  * iPhone and Android apps read ("4 text posts waiting · Show them").
  *
+ * `sent` (optional `q`) and `weekly` include every kind.
  * `mode=lineup` is New on the phones: Just saved (since you last looked),
  * Not seen yet, then For you, always in that order. Each item says its
  * `section` (`just`, `unseen`, `foryou`) and `sections` counts each part.

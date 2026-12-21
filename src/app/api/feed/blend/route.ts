@@ -10,11 +10,12 @@ import { checkRateLimit } from '@/lib/rate-limit'
 const LIMIT = { windowMs: 60_000, max: 60 }
 
 /**
- * GET /api/feed/blend?mode=new|everyone|friends|mine&limit&cursor — the
+ * GET /api/feed/blend?mode=new|lineup|everyone|friends|mine|sent|weekly&limit&cursor — the
  * blended feed (docs/specs/friends-feed.md): `{ items, nextCursor, caughtUp,
  * nothingYet, total, types, waiting }`. Items are `FeedItem`s with `savers`, `isPrivate`,
  * `why` (the headline reason) and `whyReasons`. Members only.
  *
+ * - `sent` (optional `q`) and `weekly` include every kind.
  * - `new`: only posts you haven't seen; `caughtUp` once there are no more.
  *   `nothingYet`: your people haven't saved anything lately at all.
  * - `everyone`: all members' saves, yours sparingly.

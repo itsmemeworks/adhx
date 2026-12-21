@@ -306,7 +306,7 @@ where every post says why it's there. Posts you've seen drop out next time.
 
 `src/lib/feed/blend.ts` is pure (signals, `BLEND_WEIGHTS`, variety, why words,
 cursor); `blend-db.ts` loads candidates and context. Routes:
-`GET /api/feed/blend?mode=new|everyone|friends|mine&types=…` and the phone's
+`GET /api/feed/blend?mode=new|lineup|everyone|friends|mine|sent|weekly&types=…` and the phone's
 `GET /api/app/feed`; `GET|PUT /api/feed/weights` and `/api/feed/types` (and
 their `/api/app/` twins) store Show more / Show less and "What's in your feed"
 in `user_preferences` (`feed.weights`, `feed.types`). A bounded `feed.sitting`
@@ -374,7 +374,9 @@ flowchart TD
   identifies the exact source. The returned `directOnly` item omits the
   sender's private metadata. File requests recheck permission after any wait.
 - `mode=sent` groups eligible deliveries by post, preserving each sender's
-  message and timestamp. `markSeen` removes priority in New and keeps
+  message and timestamp. Inbox pages continue after the last delivery time,
+  platform and post ID so withdrawing earlier sends cannot skip a post.
+  `markSeen` removes priority in New and keeps
   history searchable. `mode=weekly` selects up to seven distinct posts
   shared by others over the last seven days, prioritising unseen items and
   varying friends and topics. It runs on demand, without a scheduled job.

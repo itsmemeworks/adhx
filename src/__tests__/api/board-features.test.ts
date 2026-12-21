@@ -1140,6 +1140,56 @@ describe('one person, a personal welcome and a permanent inbox', () => {
     expect(reasons.every((r) => r.at && r.username)).toBe(true)
   })
 
+  it('continues Sent to me past a withdrawn page boundary even with tied send times', async () => {
+    const { sendPost } = await import('@/lib/sends/sends')
+    const { blendPage } = await import('@/lib/feed/blend-db')
+    const { parseBlendQuery } = await import('@/lib/feed/blend')
+    const at = Date.now() - 30_000
+    const ids = ['alpha', 'b'.repeat(128), 'charlie', 'delta', 'echo']
+    const intent = (id: string) => ({ platform, id, to: ['ana'], direct: true, note: 'visit' })
+    for (const id of ids) {
+      clip(id, true)
+      sendPost(PETE, intent(id), new Date(at))
+    }
+    const first = await blendPage(ANA, 'sent', { limit: 2, query: 'visit', now: at + 10 })
+    expect(first.items.map((p) => p.id)).toEqual(ids.slice(0, 2))
+    const cursor = first.nextCursor!
+    expect(parseBlendQuery(new URLSearchParams({ mode: 'sent', cursor }))).toMatchObject({
+      mode: 'sent',
+      cursor,
+    })
+    sendPost(PETE, { ...intent(ids[1]), revoke: true }, new Date(at + 20))
+    clip('later', true)
+    sendPost(PETE, intent('later'), new Date(at + 30))
+    const second = await inbox(ANA, 'visit', 2, cursor)
+    expect(second.items.map((p) => p.id)).toEqual(['charlie', 'delta'])
+    expect(second.total).toBe(4)
+    expect(second.caughtUp).toBe(false)
+    expect((await inbox(BEN, 'visit', 2, cursor)).items).toEqual([])
+    viewer = ANA
+    const { GET: webFeed } = await import('@/app/api/feed/blend/route')
+    const { GET: phoneFeed } = await import('@/app/api/app/feed/route')
+    const phone = createAccessKey(ANA, 'test', 'phone')!
+    const params = new URLSearchParams({ mode: 'sent', q: 'visit', limit: '2', cursor })
+    const web = await webFeed(json('/api/feed/blend?' + params, 'GET'))
+    const fromApp = await phoneFeed(
+      json('/api/app/feed?' + params, 'GET', undefined, {
+        authorization: 'Bearer ' + phone.key,
+      }),
+    )
+    for (const response of [web, fromApp]) {
+      expect(response.status).toBe(200)
+      const data = await response.json()
+      expect(data.items.map((p: { id: string }) => p.id)).toEqual(['charlie', 'delta'])
+      expect(data.nextCursor).toBe(second.nextCursor)
+    }
+    const last = await inbox(ANA, 'visit', 2, second.nextCursor)
+    expect(last.items.map((p) => p.id)).toEqual(['echo'])
+    expect(last.nextCursor).toBeNull()
+    expect(last.caughtUp).toBe(true)
+    expect((await inbox(ANA, 'visit', 1)).items[0].id).toBe('later')
+  })
+
   it('sends up to three shared clips in the chosen order on admission and never puts them on a public invite', async () => {
     const { createInvite, redeemInvite, readInvite } = await import('@/lib/auth/invites')
     const { welcomeOptions } = await import('@/lib/sends/welcome')

@@ -25,6 +25,8 @@
  * post — these are the only reasons.
  */
 
+import { decodeSentCursor } from '@/lib/sends/cursor'
+
 export type BlendMode = 'new' | 'everyone' | 'friends' | 'mine' | 'lineup' | 'sent' | 'weekly'
 export const BLEND_MODES: readonly BlendMode[] = [
   'new',
@@ -690,7 +692,8 @@ export function parseBlendQuery(
     ? Math.min(BLEND_PAGE.max, Math.max(1, raw))
     : BLEND_PAGE.default
   const cursor = params.get('cursor')
-  if (cursor && !decodeCursor(cursor)) return { error: 'That page link has expired. Start again.' }
+  if (cursor && !(mode === 'sent' ? decodeSentCursor(cursor) : decodeCursor(cursor)))
+    return { error: 'That page link has expired. Start again.' }
   // Omitted: the person's stored choice (`feed.types`).
   const typesParam = params.get('types')
   const types = typesParam === null ? null : parseFeedTypes(typesParam)

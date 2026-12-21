@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { decodeSentCursor, encodeSentCursor } from '@/lib/sends/cursor'
 import {
   BLEND_WEIGHTS,
   MAX_RUN,
@@ -370,6 +371,36 @@ describe('stable pages', () => {
     expect(decodeCursor(encodeCursor({ s: 'ABC!', o: 1 }))).toBeNull()
     expect(decodeCursor(encodeCursor({ s: 'abcd', o: -1 }))).toBeNull()
     expect(decodeCursor(null)).toBeNull()
+  })
+
+  it('keeps the inbox cursor separate from ordinary feed snapshots', () => {
+    const position = { until: NOW, at: NOW - H, platform: 'twitter', id: '.~_-'.repeat(32) }
+    const cursor = encodeSentCursor(position)
+    expect(decodeSentCursor(cursor)).toEqual(position)
+    const read = (mode: string, cursor: string) =>
+      parseBlendQuery(new URLSearchParams({ mode, cursor }))
+    expect(read('sent', cursor)).toMatchObject({ mode: 'sent', cursor })
+    expect(read('new', cursor)).toHaveProperty('error')
+    expect(read('sent', encodeCursor({ s: 'abc123', o: 20 }))).toHaveProperty('error')
+  })
+
+  it('rejects invalid inbox boundaries before constructing a query', () => {
+    const position = { until: NOW, at: NOW - H, platform: 'twitter', id: 'start' }
+    for (const change of [
+      { at: NOW + 1 },
+      { at: -1 },
+      { until: 1e17 },
+      { id: 'bad/id' },
+      { id: 123 },
+      { platform: 'other:path' },
+      { id: 'b'.repeat(129) },
+    ]) {
+      expect(
+        decodeSentCursor(btoa(JSON.stringify({ ...position, ...change })).replace(/=+$/, '')),
+      ).toBeNull()
+    }
+    expect(decodeSentCursor('bad')).toBeNull()
+    expect(decodeSentCursor('a'.repeat(341))).toBeNull()
   })
 
   it('reads mode, limit and cursor from a query', () => {

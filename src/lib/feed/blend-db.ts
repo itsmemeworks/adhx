@@ -43,6 +43,7 @@ import { coverImage } from './cover'
 import { unseenSendsTo, type IncomingSend } from '@/lib/sends/sends'
 import { postKinds, readFeedTypes } from './kinds'
 import { sentPage } from '@/lib/sends/history'
+import { decodeSentCursor } from '@/lib/sends/cursor'
 
 /**
  * "What's in your feed" filters by kind, except a post someone sent you: it
@@ -675,6 +676,13 @@ export async function blendPage(
   },
 ): Promise<BlendPage> {
   const now = opts.now ?? Date.now()
+  // History uses its own stable boundary and always includes every kind.
+  // It needs neither the Home filter query nor a ranking snapshot.
+  if (mode === 'sent') {
+    const cursor = opts.cursor ? decodeSentCursor(opts.cursor) : null
+    if (opts.cursor && !cursor) throw new BadCursorError()
+    return sentPage(viewerId, { limit: opts.limit, query: opts.query, cursor, now })
+  }
   // Omitted: the person's stored choice, else videos and photos.
   const types = mode === 'weekly' ? [...FEED_KINDS] : (opts.types ?? readFeedTypes(viewerId))
   let seed: string
@@ -687,7 +695,6 @@ export async function blendPage(
   } else {
     seed = newSeed()
   }
-  if (mode === 'sent') return sentPage(viewerId, opts)
   const cacheKey = `${viewerId}|${mode}|${types.join(',')}|${seed}`
   let first: Awaited<ReturnType<typeof computeBlend>> | undefined
   let snapshot = snapshots.get(cacheKey)

@@ -2,22 +2,21 @@ import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { keysToHits } from '@/lib/channels/channels'
 import { postKeyWhere } from '@/lib/db/post-keys'
-import { decodeCursor, encodeCursor, FEED_KINDS, type WhyReason } from '@/lib/feed/blend'
+import { FEED_KINDS, type WhyReason } from '@/lib/feed/blend'
 import type { BlendPage } from '@/lib/feed/blend-db'
 import { visibleSave } from '@/lib/people/savers'
 import { loadSearchItems } from '@/lib/semantic/items'
 import { liveDelivery } from './access'
+import { encodeSentCursor, type SentCursor } from './cursor'
 
 /** History is independent of read state. A play queue has one entry per
  * post, with every sender's own words, even for equal display names. */
 export async function sentPage(
   viewer: string,
-  opts: { limit: number; cursor?: string | null; query?: string; now?: number },
+  opts: { limit: number; cursor: SentCursor | null; query?: string; now: number },
 ): Promise<BlendPage> {
-  const cursor = decodeCursor(opts.cursor)
-  const offset = cursor?.o ?? 0
-  const now = opts.now ?? Date.now()
-  const until = cursor ? Math.min(Number.parseInt(cursor.s, 36), now) : now
+  const { cursor, now } = opts
+  const until = cursor ? Math.min(cursor.until, now) : now
   const at = new Date(until).toISOString()
   const query = opts.query?.trim().slice(0, 120)
   const match = query
@@ -30,12 +29,25 @@ export async function sentPage(
       AND instr(lower(b.author||' '||b.text), lower(${query})))
   )`
     : sql``
-  const rows = db.all<{ platform: string; id: string; total: number }>(sql`
-    SELECT s.platform, s.post_id AS id, count(*) OVER () AS total
-    FROM post_sends s WHERE ${liveDelivery(viewer)} AND s.created_at <= ${at} ${match}
-    GROUP BY s.platform,s.post_id ORDER BY max(s.created_at) DESC,s.platform,s.post_id
-    LIMIT ${opts.limit} OFFSET ${offset}
+  // Count before seeking so page two still describes the entire history.
+  // Matching on time alone would lose welcome picks from the same approval.
+  const boundary = cursor && new Date(cursor.at).toISOString()
+  const after = cursor
+    ? sql`WHERE latest < ${boundary} OR (latest = ${boundary}
+        AND (platform, id) > (${cursor.platform}, ${cursor.id}))`
+    : sql``
+  const rows = db.all<{ platform: string; id: string; latest: string; total: number }>(sql`
+    WITH history AS (
+      SELECT s.platform, s.post_id AS id, max(s.created_at) AS latest, count(*) OVER () AS total
+      FROM post_sends s WHERE ${liveDelivery(viewer)} AND s.created_at <= ${at} ${match}
+      GROUP BY s.platform, s.post_id
+    )
+    SELECT * FROM history ${after} ORDER BY latest DESC, platform, id
+    LIMIT ${opts.limit + 1}
   `)
+  const more = rows.length > opts.limit
+  if (more) rows.pop()
+  const last = rows.at(-1)
   const items = await loadSearchItems(
     keysToHits(rows.map((r) => r.platform + ':' + r.id)),
     viewer,
@@ -80,15 +92,22 @@ export async function sentPage(
     }
   }
   const total = rows[0]?.total ?? 0
-  const next = offset + rows.length
   return {
     items: items.flatMap(({ post }) => {
       const whyReasons = reasons.get(post.platform + ':' + post.id)
       return whyReasons?.length ? [{ ...post, whyReasons, why: whyReasons[0].text }] : []
     }),
     total,
-    nextCursor: next < total ? encodeCursor({ s: until.toString(36), o: next }) : null,
-    caughtUp: next >= total,
+    nextCursor:
+      more && last
+        ? encodeSentCursor({
+            until,
+            at: Date.parse(last.latest),
+            platform: last.platform,
+            id: last.id,
+          })
+        : null,
+    caughtUp: !more,
     nothingYet: !total,
     types: [...FEED_KINDS],
     waiting: {},

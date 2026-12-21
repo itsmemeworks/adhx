@@ -49,7 +49,8 @@ The manifest's GET share target accepts Android text and URL fields at
 `#url=` fragment. The page parses one supported post, clears the address,
 checks the signed-in account and asks who may see the save. A same-origin
 `POST /api/share/queue` takes form fields `account`, `requestId`, `url` and
-`audience` (`private` or `friends`). The receipt belongs to that account.
+`audience` (`private`, `friends` or `direct:username`). Only a direct share
+accepts an optional `message`. The receipt belongs to that account.
 A retry with the same request ID cannot edit privacy. The foreground page
 checks `GET /api/share/queue?id=…` for completion for a limited time.
 New group members start with private saves. Existing preferences survive.
@@ -523,19 +524,17 @@ skipped rather than failing the page, and a 404 means "this ADHX doesn't have
 it yet" (Home falls back to My saves, Channels and Live say the server needs
 an update).
 
-- `GET /api/app/feed?mode=new|lineup|everyone|friends|mine|sent|weekly&types=video,photo,text,article&cursor` →
-  `{ items: (PhonePost & { why, whyReasons })[], nextCursor, caughtUp,
-nothingYet, total, types, waiting, hidden }`. `types` defaults to
-  `video,photo` (a sound counts as a video); `hidden` (the same as `waiting`)
-  counts the unseen posts the filter left out (`{ text: 4 }`). Apps filter by
-  `{ items: (PhonePost & { why })[], nextCursor, caughtUp, hidden? }`. `types`
-  defaults to `video,photo` (a sound counts as a video); `hidden`, when
-  given, counts what the filter left out (`{ text: 4 }`). Apps filter by
-  `kind` too, so an older server that ignores `types` still plays the
-  right things.
+- `GET /api/app/feed?mode=new|lineup|everyone|friends|mine|sent|weekly&types=video,photo,text,article&cursor&limit`
+  returns `{ items: (PhonePost & { why, whyReasons })[], nextCursor, caughtUp, nothingYet, total, types, waiting, hidden }`.
+  Sent to me and Weekly highlights include all kinds. In Sent to me, pass
+  optional `q` to search and keep it unchanged when using `nextCursor`.
+  Other feeds use the saved filter or default to `video,photo` (sound
+  counts as video). `hidden` repeats `waiting`, the number of unseen posts
+  the filter left out by kind, such as `{ text: 4 }`. The apps also check
+  `kind` locally when an older server ignores `types`.
 - `GET /api/app/feed/types` → `{ types }` and `PUT` the same body: the saved
   filter. On a 404 the phone keeps it on its own.
-- `POST /api/app/seen` `{ posts: [{ platform, id }] }` (at most 50) → 204. A
+- `POST /api/app/seen` `{ posts: [{ platform, id, privateView?, sentThrough? }] }` (at most 50) → 204. A
   post counts as seen after 2 s on screen or when you swipe past it; apps send
   them in batches (10, or 5 s after the last, or on leaving Home or the app).
 - `GET /api/app/channels` → `{ group: [{ slug, name, size, covers, savers? }],
@@ -725,8 +724,9 @@ it; on a server without these endpoints (404) the app falls back as noted.
   (`just` · `unseen` · `foryou`) and the page carries
   `sections: { just, unseen, foryou }` for the whole lineup. An older server
   answers 400 `bad_query`; the apps then ask for `mode=new` from then on.
-- `GET /api/app/feed?mode=new|everyone|friends|mine&cursor&types=video,photo,text,article`
+- `GET /api/app/feed?mode=new|everyone|friends|mine|sent|weekly&cursor&types=video,photo,text,article`
   → `{ items: PhonePost[] (each with why?), nextCursor, caughtUp, hidden? }`.
+  Use `q` to search Sent to me. This mode and Weekly highlights include every kind.
   `hidden` (also sent as `waiting`) counts what the filter left out, `{ text: 4 }`. The
   app also filters on the phone, for a server that ignores `types`. `why` is
   read loosely: a line, a list of lines, or objects with `text`. A 404 means
@@ -745,7 +745,7 @@ it; on a server without these endpoints (404) the app falls back as noted.
   name). Only other members: yourself or no such member is 404
   `no_member`; a bad body is 400 `bad_weight`. Home's `whyReasons` then say
   "You asked for more from Ana".
-- `POST /api/app/seen { posts: [{ platform, id }] }` → 204. The app sends at
+- `POST /api/app/seen { posts: [{ platform, id, privateView?, sentThrough? }] }` → 204. The app sends at
   most 50 at a time, as soon as 10 are waiting, else within 5 s, and when it
   goes to the background. A batch that fails is sent again.
 - `POST /api/app/watched { posts: [{ platform, id, plays, finishes, seconds }] }`
@@ -1185,8 +1185,9 @@ leaves the iPhone card open so you can still choose the save's audience.
 7. **Not connected**. Open ADHX and connect this phone first.
 
 The audience stays editable while saving, after a save and when sharing an
-existing post. **Done** persists the final choice and note,
-then acknowledges the receipt before adding the note. Closing without Done
+existing post. **Done** or **Send privately** records the choice on the phone
+before confirming it with ADHX. A private message goes with the recipient
+choice. A saver note is written separately. Closing without confirming
 keeps new posts private and preserves the audience of an existing save.
 Interrupted requests retry the same version. On recovery, the phone checks
 whether the post was a repeat before resolving an abandoned sheet. A later
