@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.17.0](https://github.com/itsmemeworks/adhx/compare/v2.16.1...v2.17.0) (2026-12-21)
+
+
+### Features
+
+* add welcome picks, private sends and weekly highlights ([#718](https://github.com/itsmemeworks/adhx/issues/718)) ([3969d29](https://github.com/itsmemeworks/adhx/commit/3969d295ae42627431a23e4c864a6d144a486c0b))
+
 ## [2.16.1](https://github.com/itsmemeworks/adhx/compare/v2.16.0...v2.16.1) (2026-12-18)
 
 
