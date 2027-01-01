@@ -6,9 +6,9 @@
   "license": "MIT",
   "type": "module",
   "devDependencies": {
-    "@types/chrome": "^0.3.6",
-    "extension": "^4.1.35",
-    "typescript": "^7.0.2"
+    "@types/chrome": "^0.3.10",
+    "extension": "^4.6.0",
+    "typescript": "^7.1.2"
   },
   "scripts": {
     "dev": "extension dev",
